@@ -1,342 +1,110 @@
 {% extends "base.html" %}
-
 {% set active_page = "config" %}
-
 {% block title %}Configuración{% endblock %}
-{% block header_title %}CONFIGURACIÓN DE SISTEMA{% endblock %}
+{% block header_title %}CONFIGURACIÓN{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{{ url_for('static', path='css/settings.css') }}">{% endblock %}
+
+{# Campo accesible reutilizado por conexiones; solo renderiza valores escapados. #}
+{% macro field(id, label, value='', placeholder='', type='text', help='') %}
+<div class="settings-field"><label for="{{ id }}">{{ label }}</label><div class="settings-control">
+    <input id="{{ id }}" type="{{ type }}" value="{{ value if value is not none else '' }}" placeholder="{{ placeholder }}" autocomplete="{{ 'new-password' if type == 'password' else 'off' }}" {% if type == 'number' %}min="0" max="2147483647" step="1" inputmode="numeric"{% endif %} {% if help %}aria-describedby="{{ id }}_help"{% endif %}>
+    {% if help %}<p id="{{ id }}_help" class="settings-help">{{ help }}</p>{% endif %}
+</div></div>
+{% endmacro %}
 
 {% block content %}
-<div class="h-full grid grid-cols-1 xl:grid-cols-2 gap-6 items-start overflow-y-auto custom-scrollbar pb-6">
-    
-    <div class="flex flex-col space-y-6">
-        
-        <div class="k-panel p-6 w-full flex flex-col h-full">
-            <h2 class="text-xl font-bold text-white mb-2"><i class="fa-solid fa-shield-halved text-yellow-500 mr-2"></i> Seguridad (Kitsunarr API)</h2>
-            <p class="text-sm text-gray-400 mb-6">Clave de acceso API requerida para enlazar aplicaciones externas como Sonarr o Radarr con Kitsunarr.</p>
-            
-            <label class="block text-xs font-bold text-purple-400 uppercase tracking-wider mb-2">Clave API Torznab</label>
-            <div class="flex items-center space-x-3 mb-6">
-                <input type="text" id="api_key_display" readonly value="{{ api_key }}" class="flex-1 bg-black border border-gray-700 rounded p-3 text-yellow-500 font-mono text-sm outline-none shadow-inner" />
-                <button onclick="copyApiKey()" class="bg-gray-800 hover:bg-gray-700 text-white px-4 py-3 rounded border border-gray-600 transition flex items-center" title="Copiar al portapapeles">
-                    <i class="fa-solid fa-copy mr-2"></i> Copiar
-                </button>
-                <button onclick="openRestartModal()" class="btn-primary glow-yellow px-6 py-3 flex items-center" title="Regenerar Nueva Clave">
-                    <i class="fa-solid fa-rotate mr-2"></i> Regenerar
-                </button>
-            </div>
-
-            <label class="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">URL Interna (Docker / Proxy)</label>
-            <div class="relative">
-                <i class="fa-solid fa-network-wired absolute left-3 top-3.5 text-gray-600"></i>
-                <input type="text" id="kitsunarr_internal_url" value="{{ sys_config.internal_url if sys_config.internal_url else '' }}" placeholder="Ej: http://10.0.1.100:4080" class="w-full bg-black border border-gray-700 focus:border-yellow-500 rounded p-3 pl-10 text-gray-300 text-sm outline-none transition shadow-inner">
-            </div>
-            <p class="text-[10px] text-gray-500 mt-2 italic">Opcional: Rellena esta casilla con la IP/Hostname interno si accedes mediante un dominio personalizado y Sonarr no puede verlo.</p>
-        </div>
-
-        <div class="k-panel p-6 w-full flex flex-col h-full">
-            <div class="flex items-start justify-between mb-6">
-                <div class="flex-1">
-                    <h2 class="text-xl font-bold text-white mb-2"><i class="fa-solid fa-tv text-blue-400 mr-2"></i> Conexión Sonarr</h2>
-                    <p class="text-sm text-gray-400">Vincula tu instancia para auto-añadir Kitsunarr como indexador.</p>
-                </div>
-                <div class="relative group cursor-pointer w-16 h-16 rounded-lg overflow-hidden shrink-0 ml-4">
-                    <img src="/static/img/Sonarr-logo-256.png" class="w-full h-full object-contain p-2 transition-transform duration-300 hover:scale-110">
-                    <a href="{{ sys_config.sonarr_url }}" target="_blank" class="absolute inset-0 bg-blue-600/80 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-300 text-[10px] font-bold text-white uppercase text-center p-1">Abrir Sonarr</a>
-                </div>
-            </div>
-            
-            <div class="space-y-4">
-                <div class="rounded border border-yellow-500/40 bg-yellow-500/10 p-3 text-xs text-yellow-100 leading-relaxed">
-                    <div class="font-bold uppercase tracking-wide text-yellow-400 mb-1">
-                        <i class="fa-solid fa-triangle-exclamation mr-2"></i> Aviso beta
-                    </div>
-                    Kitsunarr esta en fase beta. Al autoagregar el indexador a Sonarr, revisa los campos RSS y busqueda automatica antes de dejarlos activos: si Kitsunarr identifica mal una ficha, Sonarr podria descargar algo incorrecto.
-                </div>
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
-                        <label class="block text-xs font-bold text-gray-500 uppercase mb-2">URL Instancia</label>
-                        <input type="text" id="sonarr_url" value="{{ sys_config.sonarr_url if sys_config.sonarr_url else '' }}" placeholder="http://localhost:8989" class="w-full bg-black border border-gray-700 rounded p-2.5 text-white text-sm outline-none focus:border-blue-500 transition shadow-inner">
-                    </div>
-                    <div>
-                        <label class="block text-xs font-bold text-gray-500 uppercase mb-2">API Key Sonarr</label>
-                        <input type="password" id="sonarr_key" value="{{ sys_config.sonarr_key if sys_config.sonarr_key else '' }}" placeholder="Clave de Sonarr" class="w-full bg-black border border-gray-700 rounded p-2.5 text-white text-sm outline-none focus:border-blue-500 transition shadow-inner">
-                    </div>
-                </div>
-                <button onclick="syncApp('sonarr')" class="w-full bg-blue-600/10 hover:bg-blue-600 text-blue-400 hover:text-white py-2.5 rounded border border-blue-600/50 transition font-bold text-sm">
-                    <i class="fa-solid fa-sync mr-2"></i> Sincronizar Indexador
-                </button>
-            </div>
-        </div>
-
-        <div class="k-panel p-6 w-full flex flex-col h-full">
-            <div class="flex items-start justify-between mb-6">
-                <div class="flex-1">
-                    <h2 class="text-xl font-bold text-white mb-2"><i class="fa-solid fa-film text-yellow-500 mr-2"></i> Conexión Radarr</h2>
-                    <p class="text-sm text-gray-400">Auto-configura Kitsunarr en tu instancia de cine.</p>
-                </div>
-                <div class="relative group cursor-pointer w-16 h-16 rounded-lg overflow-hidden shrink-0 ml-4">
-                    <img src="/static/img/Radarr-logo-256.png" class="w-full h-full object-contain p-2 transition-transform duration-300 hover:scale-110">
-                    <a href="{{ sys_config.radarr_url }}" target="_blank" class="absolute inset-0 bg-yellow-600/80 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-300 text-[10px] font-bold text-white uppercase text-center p-1">Abrir Radarr</a>
-                </div>
-            </div>
-            
-            <div class="space-y-4">
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
-                        <label class="block text-xs font-bold text-gray-500 uppercase mb-2">URL Instancia</label>
-                        <input type="text" id="radarr_url" value="{{ sys_config.radarr_url if sys_config.radarr_url else '' }}" placeholder="http://localhost:7878" class="w-full bg-black border border-gray-700 rounded p-2.5 text-white text-sm outline-none focus:border-yellow-500 transition shadow-inner">
-                    </div>
-                    <div>
-                        <label class="block text-xs font-bold text-gray-500 uppercase mb-2">API Key Radarr</label>
-                        <input type="password" id="radarr_key" value="{{ sys_config.radarr_key if sys_config.radarr_key else '' }}" placeholder="Clave de Radarr" class="w-full bg-black border border-gray-700 rounded p-2.5 text-white text-sm outline-none focus:border-yellow-500 transition shadow-inner">
-                    </div>
-                </div>
-                <button onclick="syncApp('radarr')" class="w-full bg-yellow-600/10 hover:bg-yellow-600 text-yellow-500 hover:text-white py-2.5 rounded border border-yellow-600/50 transition font-bold text-sm">
-                    <i class="fa-solid fa-sync mr-2"></i> Sincronizar Indexador
-                </button>
-            </div>
-        </div>
-
-        <div class="k-panel p-6 w-full flex flex-col h-full">
-            <div class="flex items-start justify-between mb-6">
-                <div class="flex-1">
-                    <h2 class="text-xl font-bold text-white mb-2"><i class="fa-solid fa-download text-blue-500 mr-2"></i> Cliente qBittorrent</h2>
-                    <p class="text-sm text-gray-400">Vincula tu cliente de descargas para habilitar la telemetría y el rescate de torrents.</p>
-                </div>
-                <div class="relative group cursor-pointer w-16 h-16 rounded-lg overflow-hidden shrink-0 ml-4 border border-gray-700 bg-black/30 flex items-center justify-center p-2">
-                    <img src="/static/img/qbittorrent-tray.svg" alt="qBittorrent Logo" class="max-w-full max-h-full object-contain">
-                    <a href="{{ sys_config.qbittorrent_url }}" target="_blank" class="absolute inset-0 bg-blue-600/80 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-300 text-[10px] font-bold text-white uppercase text-center p-1">Abrir WebUI</a>
-                </div>
-            </div>
-            
-            <div class="space-y-4 flex-1">
-                <div>
-                    <label class="block text-xs font-bold text-gray-500 uppercase mb-2">URL WebUI (con puerto)</label>
-                    <input type="text" id="qbittorrent_url" value="{{ sys_config.qbittorrent_url if sys_config.qbittorrent_url else '' }}" placeholder="Ej: http://192.168.1.100:8080" class="w-full bg-black border border-gray-700 rounded p-2.5 text-white text-sm outline-none focus:border-blue-500 transition shadow-inner">
-                </div>
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
-                        <label class="block text-xs font-bold text-gray-500 uppercase mb-2">Usuario</label>
-                        <input type="text" id="qbittorrent_user" value="{{ sys_config.qbittorrent_user if sys_config.qbittorrent_user else '' }}" placeholder="admin" class="w-full bg-black border border-gray-700 rounded p-2.5 text-white text-sm outline-none focus:border-blue-500 transition shadow-inner">
-                    </div>
-                    <div>
-                        <label class="block text-xs font-bold text-gray-500 uppercase mb-2">Contraseña</label>
-                        <input type="password" id="qbittorrent_password" value="{{ '********' if sys_config.qbittorrent_password else '' }}" placeholder="Contraseña" class="w-full bg-black border border-gray-700 rounded p-2.5 text-white text-sm outline-none focus:border-blue-500 transition shadow-inner">
-                    </div>
-                </div>
-            </div>
-
-            <div class="flex space-x-3 pt-6 mt-auto">
-                <button onclick="testQbittorrent()" id="btn_test_qb" class="w-1/3 bg-gray-800 hover:bg-gray-700 text-white py-2.5 rounded border border-gray-600 transition font-bold text-sm flex items-center justify-center">
-                    <i class="fa-solid fa-plug mr-2 text-blue-400"></i> Probar
-                </button>
-                <button onclick="saveQbittorrent()" id="btn_save_qb" class="w-2/3 bg-blue-600/10 hover:bg-blue-600 text-blue-500 hover:text-white py-2.5 rounded border border-blue-600/50 transition font-bold text-sm flex items-center justify-center">
-                    <i class="fa-solid fa-floppy-disk mr-2"></i> Guardar Cliente
-                </button>
-            </div>
-        </div>
-
-        <div class="k-panel p-6 w-full flex flex-col h-full">
-            <h2 class="text-xl font-bold text-white mb-2"><i class="fa-solid fa-sliders text-yellow-500 mr-2"></i> Comportamiento de la IA</h2>
-            <p class="text-sm text-gray-400 mb-6">Controla el motor LLM para habilitar el procesamiento inteligente de los títulos del tracker.</p>
-            
-            <div class="space-y-4 flex-1">
-                <label for="ai_is_enabled" class="flex items-center justify-between p-4 bg-black border border-gray-800 rounded-lg cursor-pointer hover:border-yellow-500/50 transition">
-                    <div class="pr-4">
-                        <div class="text-white font-bold text-sm">Habilitar Procesamiento IA</div>
-                        <div class="text-xs text-gray-500 mt-1">Habilita las funciones de LLM (IA)</div>
-                    </div>
-                    <div class="relative inline-flex items-center cursor-pointer shrink-0">
-                        <input type="checkbox" id="ai_is_enabled" onclick="handleAIToggleClick(event)" {% if ai_config.is_enabled %}checked{% endif %} class="sr-only peer">
-                        <div class="w-11 h-6 bg-gray-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-yellow-500"></div>
-                    </div>
-                </label>
-
-                <label for="ai_is_automated" class="flex items-center justify-between p-4 bg-black border border-gray-800 rounded-lg cursor-pointer hover:border-yellow-500/50 transition">
-                    <div class="pr-4">
-                        <div class="text-white font-bold text-sm">Formateo en Segundo Plano (Auto)</div>
-                        <div class="text-xs text-gray-500 mt-1">Kitsunarr enviará a la IA los torrents automáticamente para convertirlos en formato *ARR.</div>
-                    </div>
-                    <div class="relative inline-flex items-center cursor-pointer shrink-0">
-                        <input type="checkbox" id="ai_is_automated" onchange="saveAdvancedSettings()" {% if ai_config.is_automated %}checked{% endif %} class="sr-only peer">
-                        <div class="w-11 h-6 bg-gray-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-yellow-500"></div>
-                    </div>
-                </label>
-            </div>
-
-            <div class="pt-6 mt-6 border-t border-gray-800 shrink-0">
-                <button onclick="openPromptWarning()" class="w-full bg-[#0a0f18] hover:bg-[#111827] text-gray-300 hover:text-white py-3 px-4 rounded-lg border border-purple-900/30 hover:border-purple-500 transition-all shadow-inner flex items-center justify-center font-bold text-sm group">
-                    <i class="fa-solid fa-code mr-2 text-purple-500 group-hover:text-purple-400 transition-colors"></i> Editar Prompt Custom
-                </button>
-            </div>
-        </div>
-
+<div id="settings_page" class="settings-page">
+    <div class="settings-toolbar k-panel" role="region" aria-label="Acciones de configuración">
+        <button id="settings_advanced_toggle" type="button" aria-pressed="false" class="settings-secondary"><i class="fa-solid fa-sliders" aria-hidden="true"></i> Avanzados</button>
+        <span id="settings_save_status" role="status" aria-live="polite">Sin cambios pendientes</span>
+        <button id="settings_save_all" type="button" class="btn-primary glow-yellow" disabled><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Guardar cambios</button>
     </div>
+    <nav class="settings-shortcuts" aria-label="Secciones de ajustes">
+        <a href="#internal_settings">General</a><a href="#sonarr_settings">Sonarr</a><a href="#radarr_settings">Radarr</a><a href="#client_settings">qBittorrent</a><a href="#ai_settings">IA</a><a href="#artwork_settings">Imágenes</a><a href="#metadata_settings">Metadatos</a>
+    </nav>
 
-    <div class="flex flex-col space-y-6">
+    <section id="internal_settings" class="settings-section" data-settings-section="general" aria-labelledby="general_title">
+        <h2 id="general_title"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i> General y seguridad <span data-settings-status="general"></span></h2>
+        {{ field('kitsunarr_internal_url', 'URL interna de KITSUNARR', sys_config.internal_url, 'http://kitsunarr:4080', help='Dirección accesible desde Sonarr o Radarr. Incluye el puerto y la subruta del proxy si los utilizas.') }}
+        <div class="settings-field"><label for="api_key_display">Clave API Torznab</label><div class="settings-control">
+            <input id="api_key_display" type="password" readonly value="{{ api_key }}" autocomplete="off">
+            <div class="settings-actions"><button type="button" onclick="copyApiKey()" class="settings-secondary"><i class="fa-solid fa-copy" aria-hidden="true"></i> Copiar</button><button id="settings_regenerate" type="button" onclick="openRestartModal()" class="settings-secondary"><i class="fa-solid fa-rotate" aria-hidden="true"></i> Regenerar</button></div>
+            <p class="settings-help">Clave de KITSUNARR para las aplicaciones Arr. Regenerarla es una acción independiente del guardado.</p>
+        </div></div>
+    </section>
 
-        <div class="k-panel p-6 w-full relative overflow-hidden group flex flex-col h-full">
-            
-            <div class="flex flex-col md:flex-row gap-8 items-start relative z-10">
-                <div class="w-full md:w-1/4 flex justify-center md:justify-start shrink-0 pt-2">
-                    <a href="https://thetvdb.com/api-information" target="_blank" class="block transition transform hover:scale-105 hover:drop-shadow-[0_0_15px_rgba(46,204,113,0.3)]">
-                        <div class="p-2 inline-block">
-                            <img src="/static/img/tvdb.png" alt="TheTVDB" class="w-24 object-contain drop-shadow-md">
-                        </div>
-                    </a>
+    <section id="sonarr_settings" class="settings-section" data-settings-section="sonarr" aria-labelledby="sonarr_title">
+        <h2 id="sonarr_title"><img src="/static/img/Sonarr-logo-256.png" alt="">Sonarr <span data-settings-status="sonarr"></span></h2>
+        <p class="settings-intro">Identidad de series, temporadas y episodios a partir de tu biblioteca.</p>
+        {{ field('sonarr_url', 'URL de Sonarr', sys_config.sonarr_url, 'http://sonarr:8989') }}
+        {{ field('sonarr_key', 'Clave API de Sonarr', sys_config.sonarr_key, 'Clave de Sonarr', 'password', 'Si cambias el destino, introduce la clave correspondiente a esa instancia.') }}
+        <div class="settings-field"><span>Comprobar e integrar</span><div class="settings-control">
+            <div class="settings-actions"><button type="button" data-sonarr-action onclick="sonarrAction('test')" class="settings-secondary">Probar conexión</button><button id="settings_register_sonarr" type="button" data-sonarr-action onclick="sonarrAction('register')" class="settings-secondary">Registrar indexador</button></div>
+            <p class="settings-help">Probar utiliza los campos actuales sin guardarlos. Registrar requiere la URL interna y la conexión guardadas.</p>
+            <p id="sonarr_connection_status" class="settings-help" role="status" aria-live="polite">Conexión no comprobada en esta sesión.</p>
+            <p class="settings-warning">Versión beta: revisa RSS y búsqueda automática en Sonarr antes de dejarlos activos.</p>
+        </div></div>
+    </section>
+
+    <section id="radarr_settings" class="settings-section" data-settings-section="radarr" aria-labelledby="radarr_title">
+        <h2 id="radarr_title"><img src="/static/img/Radarr-logo-256.png" alt="">Radarr <span data-settings-status="radarr"></span></h2>
+        {{ field('radarr_url', 'URL de Radarr', sys_config.radarr_url, 'http://radarr:7878') }}
+        {{ field('radarr_key', 'Clave API de Radarr', sys_config.radarr_key, 'Clave de Radarr', 'password') }}
+        <div class="settings-field"><span>Integración</span><div class="settings-control"><button id="settings_register_radarr" type="button" onclick="syncApp('radarr')" class="settings-secondary">Registrar indexador en Radarr</button><p class="settings-help">Guarda primero la conexión y la URL interna. El registro es una acción separada.</p></div></div>
+    </section>
+
+    <section id="client_settings" class="settings-section" data-settings-section="qbittorrent" aria-labelledby="qb_title">
+        <h2 id="qb_title"><img src="/static/img/qbittorrent-tray.svg" alt="">qBittorrent <span data-settings-status="qbittorrent"></span></h2>
+        <p class="settings-intro">Envío al cliente, hash y telemetría de descargas.</p>
+        {{ field('qbittorrent_url', 'URL de la WebUI', sys_config.qbittorrent_url, 'http://qbittorrent:8080') }}
+        {{ field('qbittorrent_user', 'Usuario', sys_config.qbittorrent_user, 'admin') }}
+        {{ field('qbittorrent_password', 'Contraseña', '********' if sys_config.qbittorrent_password else '', 'Contraseña', 'password') }}
+        <div class="settings-field"><span>Comprobar conexión</span><div class="settings-control"><button type="button" id="btn_test_qb" onclick="testQbittorrent()" class="settings-secondary">Probar conexión</button><p class="settings-help">No guarda cambios ni envía torrents.</p></div></div>
+    </section>
+
+    <section id="ai_settings" class="settings-section" data-settings-section="ai" aria-labelledby="ai_title">
+        <h2 id="ai_title"><i class="fa-solid fa-microchip" aria-hidden="true"></i> Inteligencia artificial <span data-settings-status="ai"></span></h2>
+        <p class="settings-intro">Opcional. Sin IA se mantiene la identificación determinista con Sonarr.</p>
+        <div class="settings-field"><label for="ai_is_enabled">Habilitar IA</label><div class="settings-control"><input id="ai_is_enabled" type="checkbox" onclick="handleAIToggleClick(event)" {% if ai_config.is_enabled %}checked{% endif %}><p class="settings-help">El cambio se aplica al guardar. Las consultas pueden consumir cuota del proveedor.</p></div></div>
+        <div class="settings-field"><label for="ai_is_automated">Procesamiento automático</label><div class="settings-control"><input id="ai_is_automated" type="checkbox" {% if ai_config.is_automated %}checked{% endif %}><p class="settings-help">Permite utilizar IA en segundo plano cuando está habilitada.</p></div></div>
+        <div class="settings-field"><label for="ai_provider">Proveedor</label><div class="settings-control"><select id="ai_provider"><option value="gemini" {% if ai_config.provider == 'gemini' %}selected{% endif %}>Google Gemini</option><option value="openai" {% if ai_config.provider == 'openai' %}selected{% endif %}>OpenAI</option><option value="ollama" {% if ai_config.provider == 'ollama' %}selected{% endif %}>Ollama (local)</option></select></div></div>
+        <div class="settings-field"><label for="ai_profile">Perfil orientativo</label><div class="settings-control"><select id="ai_profile"><option value="custom">Manual</option></select><p class="settings-help">Adapta los límites al modelo y a tu cuenta. El perfil no garantiza disponibilidad ni cuota.</p></div></div>
+        <div id="ai_custom_model_container">{{ field('ai_model', 'Modelo', ai_config.model_name, 'Nombre del modelo') }}</div>
+        <div id="ai_key_container" class="{% if ai_config.provider == 'ollama' %}hidden{% endif %}">{{ field('ai_key', 'Clave API del proveedor', ai_config.api_key, 'Clave del proveedor', 'password') }}</div>
+        <div id="ai_url_container" class="{% if ai_config.provider != 'ollama' %}hidden{% endif %}">{{ field('ai_url', 'URL de Ollama', ai_config.base_url, 'http://ollama:11434') }}</div>
+        <section id="ai_limits_container" aria-labelledby="ai_limits_title">
+            <h3 id="ai_limits_title" class="settings-subheading">Límites y consumo de IA</h3>
+            <p class="settings-intro">Se aplican a todos los proveedores, incluido Ollama. Usa 0 para desactivar un límite local. El presupuesto de tokens es estimado; la cuota del proveedor es independiente. El límite diario se renueva a las 00:00 UTC.</p>
+            {{ field('ai_rpm', 'Peticiones por minuto (RPM)', ai_config.rpm_limit, '0 = sin límite local', 'number', 'Máximo de llamadas al modelo por ventana de 60 segundos.') }}
+            {{ field('ai_tpm', 'Tokens estimados por minuto (TPM)', ai_config.tpm_limit, '0 = sin límite local', 'number', 'Reserva conservadora del prompt y de la respuesta antes de ejecutar la petición.') }}
+            {{ field('ai_rpd', 'Peticiones por día (RPD)', ai_config.rpd_limit, '0 = sin límite local', 'number') }}
+            <div class="settings-field"><span>Consumo del modelo</span><div class="settings-control">
+                <div class="settings-usage-grid">
+                    <div><span>Peticiones / minuto</span><strong id="ai_stats_rpm_used">—</strong></div>
+                    <div><span>Tokens estimados / minuto</span><strong id="ai_stats_tpm_used">—</strong></div>
+                    <div><span>Peticiones / día</span><strong id="ai_stats_rpd_used">—</strong></div>
                 </div>
-                
-                <div class="w-full md:w-3/4 space-y-4">
-                    <div>
-                        <h2 class="text-2xl font-normal text-white mb-2 tracking-wide">TheTVDB</h2>
-                        <p class="text-sm text-gray-400">
-                            La información oficial de las series y los pósters es proporcionada por TheTVDB.com.
-                            <a href="https://thetvdb.com/api-information" target="_blank" class="text-blue-400 hover:text-blue-300 transition">Regístrate como desarrollador</a> para obtener una clave gratuita.
-                        </p>
-                    </div>
-                    
-                    <div class="pt-2 border-b border-gray-800 pb-4 mb-4">
-                        <label class="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">Clave API v4 (UUID)</label>
-                        <div class="flex items-center space-x-3">
-                            <div class="relative w-full">
-                                <i class="fa-solid fa-key absolute left-3 top-3 text-gray-600"></i>
-                                <input type="text" id="tvdb_api_key_input" value="{{ sys_config.tvdb_api_key if sys_config.tvdb_api_key else '' }}" placeholder="Ej: 12345678-abcd..." class="w-full bg-black border border-gray-700 focus:border-green-500 rounded p-2.5 pl-10 text-white font-mono text-sm outline-none transition">
-                            </div>
-                            <button onclick="testTVDB()" id="btn_test_tvdb" class="bg-gray-800 hover:bg-gray-700 text-white px-4 py-2.5 rounded border border-gray-600 transition flex items-center whitespace-nowrap shadow-inner"><i class="fa-solid fa-satellite-dish mr-2 text-green-500"></i> Testear</button>
-                            <button onclick="saveTVDB()" id="btn_save_tvdb" class="bg-green-600/10 hover:bg-green-600 text-green-500 hover:text-white px-4 py-2.5 rounded border border-green-600/50 transition flex items-center whitespace-nowrap font-bold"><i class="fa-solid fa-floppy-disk mr-2"></i> Guardar</button>
-                        </div>
-                        <div id="tvdb_status_msg" class="mt-3 text-sm hidden p-3 rounded bg-black border border-gray-800 shadow-inner"></div>
-                    </div>
+                <p class="settings-help">Ventana: <span id="ai_stats_window">—</span> · Día UTC: <span id="ai_stats_day">—</span></p>
+                <p class="settings-help" role="status" aria-live="polite"><span id="ai_model_runtime_state">—</span> <span id="ai_model_runtime_until"></span></p>
+                <div class="settings-actions"><button type="button" onclick="loadLimitsForSelectedModel()" class="settings-secondary">Actualizar consumo</button><button type="button" onclick="resetAIQuota()" class="settings-secondary">Reiniciar contadores</button></div>
+            </div></div>
+        </section>
+        <div class="settings-field" data-settings-advanced hidden><span>Instrucciones personalizadas</span><div class="settings-control"><button type="button" onclick="openPromptWarning()" class="settings-secondary">Editar prompt personalizado</button></div></div>
+    </section>
 
-                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                        <div>
-                            <div class="font-bold text-gray-200 text-sm mb-1">Búsqueda Automática TVDB</div>
-                            <div class="text-xs text-gray-500">Busca metadatos y IDs en segundo plano (Requiere Clave API guardada).</div>
-                        </div>
-                        <label class="relative inline-flex items-center cursor-pointer shrink-0" title="Activa TheTVDB">
-                            <input type="checkbox" id="tvdb_is_enabled" class="sr-only peer" onchange="saveTVDB()" {% if sys_config.tvdb_is_enabled %}checked{% endif %} {% if not sys_config.tvdb_api_key %}disabled{% endif %}>
-                            <div class="w-11 h-6 bg-gray-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-500 peer-disabled:opacity-30"></div>
-                        </label>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <div class="k-panel p-6 w-full flex flex-col h-full">
-            <h2 class="text-xl font-bold text-white mb-2"><i class="fa-solid fa-microchip text-yellow-500 mr-2"></i> Conexión del Motor LLM</h2>
-            <p class="text-sm text-gray-400 mb-6">Configura tu proveedor de Inteligencia Artificial y establece sus límites.</p>
-            
-            <div class="space-y-4 mb-6 flex-1">
-                <div class="grid grid-cols-2 gap-4">
-                    <div>
-                        <label class="block text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">Proveedor</label>
-                        <select id="ai_provider" onchange="toggleAIFields()" class="w-full bg-black border border-gray-700 rounded p-3 text-white text-sm outline-none focus:border-yellow-500 transition">
-                            <option value="gemini" {% if ai_config.provider == 'gemini' %}selected{% endif %}>Google Gemini</option>
-                            <option value="openai" {% if ai_config.provider == 'openai' %}selected{% endif %}>OpenAI</option>
-                            <option value="ollama" {% if ai_config.provider == 'ollama' %}selected{% endif %}>Ollama (Local)</option>
-                        </select>
-                    </div>
-                    <div>
-                        <label class="block text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">Perfil de Modelo</label>
-                        <select id="ai_profile" class="w-full bg-black border border-gray-700 rounded p-3 text-white text-sm outline-none focus:border-yellow-500 transition">
-                            <option value="default">Seleccionar perfil...</option>
-                        </select>
-                    </div>
-                </div>
-
-                <div id="ai_custom_model_container">
-                    <label class="block text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">Modelo Específico</label>
-                    <input type="text" id="ai_model" value="{{ ai_config.model_name }}" placeholder="ej. gemini-2.5-flash / gpt-4.1-mini / llama3.1:8b" class="w-full bg-black border border-gray-700 rounded p-3 text-white text-sm outline-none focus:border-yellow-500 transition shadow-inner" />
-                    <p class="text-[11px] text-gray-500 mt-2">Siempre puedes elegir el modelo manualmente. El perfil solo sugiere límites base por plan.</p>
-                </div>
-
-                <div id="ai_key_container" class="{% if ai_config.provider == 'ollama' %}hidden{% endif %}">
-                    <label class="block text-xs font-bold text-purple-400 uppercase tracking-wider mb-2">API Key del Proveedor</label>
-                    <input type="password" id="ai_key" value="{{ ai_config.api_key }}" placeholder="sk-..." class="w-full bg-black border border-gray-700 rounded p-3 text-white text-sm outline-none focus:border-yellow-500 transition shadow-inner" />
-                </div>
-
-                <div id="ai_url_container" class="{% if ai_config.provider != 'ollama' %}hidden{% endif %}">
-                    <label class="block text-xs font-bold text-purple-400 uppercase tracking-wider mb-2">URL Base (Local)</label>
-                    <input type="text" id="ai_url" value="{{ ai_config.base_url }}" placeholder="http://localhost:11434" class="w-full bg-black border border-gray-700 rounded p-3 text-white text-sm outline-none focus:border-yellow-500 transition shadow-inner" />
-                </div>
-            </div>
-
-            <div id="ai_limits_container" class="{% if ai_config.provider == 'ollama' %}hidden{% endif %} mt-2 pt-6 border-t border-gray-800">
-                <h3 class="text-sm font-bold text-gray-300 mb-4"><i class="fa-solid fa-scale-unbalanced text-yellow-500 mr-2"></i> Límites de Peticiones (Rate Limits)</h3>
-                
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
-                    <div>
-                        <label class="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">Req. por Minuto</label>
-                        <div class="relative">
-                            <input type="number" id="ai_rpm" value="{{ ai_config.rpm_limit }}" class="w-full bg-black border border-gray-700 rounded p-2 pr-10 text-white text-sm outline-none focus:border-yellow-500 transition" />
-                            <span class="absolute right-3 top-2.5 text-xs text-gray-500 font-bold">RPM</span>
-                        </div>
-                    </div>
-                    <div>
-                        <label class="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">Tokens por Minuto</label>
-                        <div class="relative">
-                            <input type="number" id="ai_tpm" value="{{ ai_config.tpm_limit }}" class="w-full bg-black border border-gray-700 rounded p-2 pr-10 text-white text-sm outline-none focus:border-yellow-500 transition" />
-                            <span class="absolute right-3 top-2.5 text-xs text-gray-500 font-bold">TPM</span>
-                        </div>
-                    </div>
-                    <div>
-                        <label class="block text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">Req. por Día</label>
-                        <div class="relative">
-                            <input type="number" id="ai_rpd" value="{{ ai_config.rpd_limit }}" class="w-full bg-black border border-gray-700 rounded p-2 pr-10 text-white text-sm outline-none focus:border-yellow-500 transition" />
-                            <span class="absolute right-3 top-2.5 text-xs text-gray-500 font-bold">RPD</span>
-                        </div>
-                    </div>
-                </div>
-                
-                <div class="bg-yellow-900/20 border border-yellow-700/50 rounded p-3">
-                    <p class="text-[11px] text-gray-400 leading-relaxed text-justify">
-                        Estos límites evitan bloqueos temporales por exceso de peticiones.<br>
-                        <span class="block mt-1"><strong class="text-yellow-500 font-bold">💡 Consejo:</strong> Consulta los límites oficiales de tu <strong>modelo</strong> y <strong>proveedor</strong> (según tu plan gratuito o de pago) y configura aquí valores acordes, especialmente si compartes la misma API Key con otras aplicaciones.</span>
-                    </p>
-                </div>
-
-                <div class="mt-4 bg-black/40 border border-gray-800 rounded p-3">
-                    <div class="flex items-center justify-between mb-2">
-                        <h4 class="text-xs font-bold text-cyan-300 uppercase tracking-wider">
-                            <i class="fa-solid fa-chart-line mr-1"></i> Uso Actual del Modelo
-                        </h4>
-                        <button type="button" onclick="loadLimitsForSelectedModel(true)" class="text-[10px] px-2 py-1 rounded border border-cyan-700 text-cyan-300 hover:bg-cyan-900/20 transition">
-                            Refrescar
-                        </button>
-                    </div>
-                    <div class="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs font-mono">
-                        <div class="bg-gray-900/70 border border-gray-800 rounded px-2 py-2 text-gray-300">Req/min usadas: <span id="ai_stats_rpm_used" class="text-white">-</span></div>
-                        <div class="bg-gray-900/70 border border-gray-800 rounded px-2 py-2 text-gray-300">Tokens/min usados: <span id="ai_stats_tpm_used" class="text-white">-</span></div>
-                        <div class="bg-gray-900/70 border border-gray-800 rounded px-2 py-2 text-gray-300">Req/día usadas: <span id="ai_stats_rpd_used" class="text-white">-</span></div>
-                    </div>
-                    <div class="mt-2 text-[10px] text-gray-500 font-mono">Ventana: <span id="ai_stats_window">-</span> | Día cuota: <span id="ai_stats_day">-</span></div>
-                    <div class="mt-2 text-[10px] font-mono">
-                        Estado del modelo:
-                        <span id="ai_model_runtime_state" class="text-green-400 font-bold">Activo</span>
-                        <span id="ai_model_runtime_until" class="text-yellow-400 ml-2"></span>
-                    </div>
-                </div>
-            </div>
-
-            <div class="pt-6 mt-6 flex justify-between border-t border-gray-800 shrink-0">
-                <button onclick="resetAIQuota()" class="bg-gray-800 hover:bg-red-900 text-gray-300 hover:text-white px-6 py-2.5 rounded transition flex items-center font-bold">
-                    <i class="fa-solid fa-rotate-left mr-2"></i> Resetear Cuota
-                </button>
-                                <button id="btn_save_ai_config" onclick="saveAIConfig()" class="btn-primary glow-yellow px-6 py-2.5 shadow-lg flex items-center">
-                    <i class="fa-solid fa-floppy-disk mr-2"></i> Guardar LLM
-                </button>
-            </div>
-        </div>
-    </div>
+    <section id="artwork_settings" class="settings-section" data-settings-section="images" aria-labelledby="artwork_settings_title">
+        <h2 id="artwork_settings_title"><i class="fa-solid fa-images" aria-hidden="true"></i> Imágenes <span data-settings-status="images"></span></h2>
+        <div class="settings-field"><label for="artwork_mode">Obtención y almacenamiento</label><div class="settings-control">
+            {% set artwork_mode = sys_config.artwork_mode or 'cache' %}
+            <select id="artwork_mode" aria-describedby="artwork_mode_help"><option value="requests" {% if artwork_mode == 'requests' %}selected{% endif %}>Peticiones bajo demanda</option><option value="cache" {% if artwork_mode == 'cache' %}selected{% endif %}>Caché temporal (recomendado)</option><option value="download" {% if artwork_mode == 'download' %}selected{% endif %}>Descarga local</option></select>
+            <p id="artwork_mode_help" class="settings-help">Peticiones: sin almacenar binarios. Caché: hasta 32 MiB en memoria durante 5 minutos. Descarga: hasta 256 MiB en disco, renovación tras 24 horas. Siempre bajo demanda y mediante proxy seguro.</p><p class="settings-help">Prioridad: Sonarr, tracker y logo KITSUNARR. Cambiar de modo no borra archivos anteriores.</p><p id="artwork_settings_status" class="settings-help" role="status" aria-live="polite"></p>
+        </div></div>
+    </section>
+    <section id="metadata_settings" class="settings-section settings-attribution" aria-label="Atribución de metadatos">
+        <a href="https://thetvdb.com/" target="_blank" rel="noopener noreferrer"><img src="/static/img/tvdb.png" alt="TheTVDB"></a>
+        <p>Los metadatos y la identificación de series son posibles gracias a TheTVDB, a través de Sonarr.</p>
+    </section>
 </div>
 {% endblock %}
-
-{% block modals %}
-    {% include 'components/modal_system.html' %}
-    {% include 'components/modal_ai.html' %}
-{% endblock %}
-
-{% block extra_js %}
-<script src="{{ url_for('static', path='js/core/modals.js') }}"></script>
-<script src="{{ url_for('static', path='js/views/config.js') }}"></script>
-{% endblock %}
+{% block modals %}{% include 'components/modal_system.html' %}{% include 'components/modal_ai.html' %}{% endblock %}
+{% block extra_js %}<script src="{{ url_for('static', path='js/views/config.js') }}"></script><script src="{{ url_for('static', path='js/views/settings.js') }}"></script>{% endblock %}

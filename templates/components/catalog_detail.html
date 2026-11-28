@@ -1,0 +1,66 @@
+{# Página de metadatos: arte, información y episodios en tres zonas. Sin modal. #}
+<article id="catalog_detail_page" class="catalog-series-page" data-tvdb-id="{{ tvdb_id }}" data-mode="{{ 'preview' if preview else 'library' }}" aria-labelledby="catalog_detail_title">
+    <nav class="catalog-series-toolbar" aria-label="Acciones de la serie">
+        <a href="{{ '/series_search' if preview else '/library' }}" class="catalog-action"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i>{{ 'Buscar metadatos' if preview else 'Biblioteca de metadatos' }}</a>
+        <div class="catalog-detail-actions">
+            <button id="catalog_detail_refresh" type="button" class="catalog-action"><i class="fa-solid fa-rotate" aria-hidden="true"></i>{{ 'Consultar de nuevo' if preview else 'Actualizar desde Sonarr' }}</button>
+            {% if preview %}
+            <a id="catalog_detail_saved" class="catalog-action" href="/library/{{ tvdb_id }}" hidden>Ver ficha guardada</a>
+            <button id="catalog_detail_save" type="button" class="btn-primary glow-yellow" disabled>Guardar en biblioteca TVDB</button>
+            {% else %}
+            {% include 'components/delete_series_button.html' %}
+            {% endif %}
+            <button id="sonarr_add_open" type="button" class="btn-primary glow-yellow" hidden>Añadir a Sonarr</button>
+        </div>
+    </nav>
+    <div class="catalog-series-layout">
+        <aside class="catalog-series-art" aria-label="Portada y fichas vinculadas">
+            <div class="catalog-cover-frame">
+                <img id="catalog_detail_poster" class="catalog-series-cover" src="/static/img/Kitsunarr-logo-512x512.png" alt="" width="280" height="420">
+            </div>
+            <a id="catalog_detail_torrents" href="/cache" class="catalog-linked-card" {% if preview %}hidden{% endif %}>
+                <span class="catalog-linked-label"><i class="fa-solid fa-link" aria-hidden="true"></i>En tu biblioteca</span>
+                <strong id="catalog_detail_linked_count">—</strong>
+                <span id="catalog_detail_linked">Fichas torrent vinculadas</span>
+                <span class="catalog-linked-cta">Ver fichas torrent<i class="fa-solid fa-arrow-right" aria-hidden="true"></i></span>
+            </a>
+            <div class="catalog-attribution">
+                <a href="https://thetvdb.com/" target="_blank" rel="noopener noreferrer"><img src="/static/img/tvdb.png" alt="TheTVDB" width="70" height="26"></a>
+                <span>Metadatos a través de Sonarr</span>
+            </div>
+        </aside>
+        <div class="catalog-series-info">
+            <header class="catalog-title-block">
+                <span class="catalog-series-kicker">{{ 'Vista previa de Sonarr' if preview else 'Biblioteca de metadatos' }}</span>
+                <h2 id="catalog_detail_title">Cargando serie…</h2>
+                <span id="catalog_detail_state" class="catalog-detail-state"></span>
+            </header>
+            <dl id="catalog_detail_metrics" class="catalog-metrics" aria-label="Resumen de la serie"></dl>
+            <section class="catalog-panel catalog-synopsis" aria-labelledby="catalog_synopsis_title">
+                <h3 id="catalog_synopsis_title"><i class="fa-solid fa-align-left" aria-hidden="true"></i>Sinopsis</h3>
+                <p id="catalog_detail_overview" class="catalog-series-overview"></p>
+                <button id="catalog_detail_overview_toggle" type="button" class="catalog-text-button" aria-controls="catalog_detail_overview" aria-expanded="false" hidden>Leer sinopsis completa</button>
+            </section>
+            <section class="catalog-panel" aria-labelledby="catalog_data_title">
+                <h3 id="catalog_data_title"><i class="fa-solid fa-circle-info" aria-hidden="true"></i>Datos de la serie</h3>
+                <dl id="catalog_detail_facts" class="catalog-detail-facts"></dl>
+            </section>
+            <details id="catalog_detail_aliases_panel" class="catalog-panel catalog-aliases-panel" hidden>
+                <summary>Otros nombres<span id="catalog_detail_alias_count"></span></summary>
+                <div id="catalog_detail_aliases" class="catalog-detail-aliases"></div>
+            </details>
+            <details class="catalog-panel catalog-sync-panel">
+                <summary>Origen y sincronización<i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i></summary>
+                <dl id="catalog_detail_sync" class="catalog-detail-facts"></dl>
+            </details>
+        </div>
+        <section class="catalog-panel catalog-series-seasons" aria-labelledby="catalog_detail_episodes_title">
+            <header class="catalog-episodes-header">
+                <h3 id="catalog_detail_episodes_title"><i class="fa-solid fa-list" aria-hidden="true"></i>Temporadas y episodios</h3>
+                <span id="catalog_detail_episode_count"></span>
+            </header>
+            <p id="catalog_detail_status" class="catalog-status" role="status" aria-live="polite">Leyendo metadatos…</p>
+            <div id="catalog_detail_seasons"></div>
+        </section>
+    </div>
+</article>

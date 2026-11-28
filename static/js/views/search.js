@@ -1,14 +1,19 @@
 /*
  * BLOQUE BUSQUEDA INTERACTIVA
  */
+let searchRequestRevision = 0;
 
 /*
- * Ejecuta una búsqueda manual en los indexadores y renderiza los resultados raspados.
+ * Lee consulta y ejecuta búsqueda M6; muestra resultados/progreso y aviso parcial.
+ * Actualiza DOM/sessionStorage con helpers existentes, escapa errores remotos.
+ * Libera intervalo/restaura botón ante fallo HTTP/JSON/red. Invalida restauración
+ * anterior para no pisar una búsqueda nueva; guarda solo GUIDs, sin altas/descargas.
  */
 async function runInteractiveSearch() {
     const query = document.getElementById('interactiveSearchInput').value.trim();
     if(!query) return showToast("Escribe un término de búsqueda.", false);
     
+    ++searchRequestRevision;
     const btn = document.getElementById('btn_run_search');
     const grid = document.getElementById('search-results-grid');
     const progressContainer = document.getElementById('search_progress_container');
@@ -26,7 +31,15 @@ async function runInteractiveSearch() {
     progressText.innerText = `${progress}%`;
     statusText.innerText = 'Conectando al Tracker y raspando páginas...';
 
-    const fakeProgressInterval = setInterval(() => {
+    const fakeProgressInterval = setInterval(
+        /*
+         * Ejecuta { if (progress < 90) { const remaining = 90 - progress; const increment =
+         * Math.max(0.25, remaining * 0.12); progress = Math.min(90, progress + i… al activarse
+         * setInterval en runInteractiveSearch; usa el estado capturado y la cancelación queda en
+         * el controlador dueño del temporizador. Entradas: ninguna; usa su cierre léxico.
+         * Depende de max, min, floor.
+         */
+        () => {
         if (progress < 90) {
             const remaining = 90 - progress;
             const increment = Math.max(0.25, remaining * 0.12);
@@ -46,13 +59,22 @@ async function runInteractiveSearch() {
         progressText.innerText = '100%';
         statusText.innerText = '¡Metadatos extraídos!';
         
-        setTimeout(() => progressContainer.classList.add('hidden'), 1500);
+        setTimeout(
+            /*
+             * Ejecuta progressContainer.classList.add('hidden') al activarse setTimeout en
+             * runInteractiveSearch; usa el estado capturado y la cancelación queda en el controlador
+             * dueño del temporizador. Entradas: ninguna; usa su cierre léxico. Depende de add.
+             */
+            () => progressContainer.classList.add('hidden'), 1500);
         
         if(data.success) {
+            if (data.partial) {
+                statusText.innerText = 'Búsqueda parcial: se muestran los resultados obtenidos.';
+                showToast('Búsqueda parcial: algún indexador falló o se agotó el plazo de trabajo.', false);
+            }
             window.currentSearchData = data.results;
             window.activeTagFilters.clear();
-            sessionStorage.setItem('interactiveSearchQuery', query);
-            sessionStorage.setItem('interactiveSearchResults', JSON.stringify(window.currentSearchData || []));
+            rememberInteractiveSearch(query, window.currentSearchData);
 
             extractAndRenderSearchTags(window.currentSearchData);
             filterSearchGrid();
@@ -60,7 +82,7 @@ async function runInteractiveSearch() {
             grid.innerHTML = `
                 <div class="col-span-full p-8 text-center text-red-500 font-bold bg-red-900/10 border border-red-900/50 rounded-lg">
                     <i class="fa-solid fa-triangle-exclamation text-4xl mb-3 block"></i> 
-                    Atención: ${data.error || "No se pudo realizar la búsqueda."}<br>
+                    Atención: ${escapeHtml(data.error || "No se pudo realizar la búsqueda.")}<br>
                     <span class="text-sm text-gray-400 font-normal mt-2 block">Ve a la pestaña 'Indexadores' y asegúrate de tener al menos uno añadido y habilitado.</span>
                 </div>`;
             showToast(data.error, false);
@@ -80,76 +102,22 @@ async function runInteractiveSearch() {
  */
 
 /*
- * Extrae etiquetas únicas de los resultados de búsqueda y crea los botones de filtro.
+ * Monta el formulario compartido sobre resultados locales, sin consultar tracker.
  */
 function extractAndRenderSearchTags(torrents) {
-    const container = document.getElementById('search_filter_tags_container');
-    if (!container) return;
-
-    const tagsSet = new Set();
-    (torrents || []).forEach(t => {
-        if (!t.tags) return;
-        try {
-            const parsed = JSON.parse(t.tags);
-            if (Array.isArray(parsed)) parsed.forEach(tag => tagsSet.add(tag));
-        } catch (e) {}
-    });
-
-    const tagsArray = Array.from(tagsSet).sort(sortTags);
-    container.innerHTML = '';
-
-    if (tagsArray.length === 0) {
-        container.innerHTML = '<span class="text-[10px] text-gray-600 italic">Sin etiquetas detectadas en esta búsqueda</span>';
-        return;
-    }
-
-    tagsArray.forEach(tag => {
-        const tData = getTagData(tag);
-        const btn = document.createElement('button');
-        btn.className = `px-3 py-1 rounded-full text-[10px] font-bold border transition-all ${tData.style} opacity-50 hover:opacity-100`;
-        btn.innerHTML = `${tData.icon} ${tag}`;
-        btn.onclick = () => toggleSearchTagFilter(tag, btn);
-        container.appendChild(btn);
-    });
+    window.TorrentFilters.mount(torrents || [], filterSearchGrid);
 }
 
 /*
- * Activa o desactiva un filtro de etiqueta en la búsqueda interactiva.
- */
-function toggleSearchTagFilter(tag, btnElement) {
-    if (window.activeTagFilters.has(tag)) {
-        window.activeTagFilters.delete(tag);
-        btnElement.classList.remove('opacity-100', 'ring-2', 'ring-white');
-        btnElement.classList.add('opacity-50');
-    } else {
-        window.activeTagFilters.add(tag);
-        btnElement.classList.remove('opacity-50');
-        btnElement.classList.add('opacity-100', 'ring-2', 'ring-white');
-    }
-
-    filterSearchGrid();
-}
-
-/*
- * Aplica los filtros activos de etiquetas sobre los resultados de búsqueda.
+ * Aplica texto y categorías del formulario compartido; renderiza sin I/O remoto.
  */
 function filterSearchGrid() {
-    const filtered = (window.currentSearchData || []).filter(t => {
-        if (window.activeTagFilters.size === 0) return true;
-        if (!t.tags) return false;
-
-        try {
-            const tTags = JSON.parse(t.tags);
-            if (!Array.isArray(tTags)) return false;
-
-            for (let activeTag of window.activeTagFilters) {
-                if (!tTags.includes(activeTag)) return false;
-            }
-            return true;
-        } catch (e) {
-            return false;
-        }
-    });
+    const filtered = (window.currentSearchData || []).filter(
+        /*
+         * Selecciona los elementos que cumplen window.TorrentFilters.matches(t) en
+         * filterSearchGrid; devuelve el predicado sin sustituir la colección de origen.
+         */
+        t => window.TorrentFilters.matches(t));
 
     renderSearchResults(filtered);
 }
@@ -172,7 +140,13 @@ function renderCardTags(tagsJson) {
          * string, no tiene efectos y depende de getTagData/escapeHtml. Cualquier
          * error del catálogo o escape queda capturado por el try/catch exterior.
          */
-        return sortedTags.map(tag => {
+        return sortedTags.map(
+            /*
+             * Proyecta cada entrada como { const tData = getTagData(tag); const safeTag =
+             * escapeHtml(tag); return ` <span class="px-1.5 py-0.5 rounded text-[9px] font-bold
+             * border ${tDat… en renderCardTags; devuelve el valor que formará la nueva colección.
+             */
+            tag => {
             const tData = getTagData(tag);
             const safeTag = escapeHtml(tag);
             return `
@@ -196,7 +170,8 @@ function renderCardTags(tagsJson) {
  * metadata tracker, helpers de título/tags y navegación local. Tolera vacío, pero
  * presupone objetos validados y propaga errores DOM/helpers; no hace I/O adicional.
  * Depende de getCleanTorrentTitle, generateWorkerIconsHtml, escapeHtml,
- * renderCardTags y refreshPosterLayouts.
+ * buildTorrentPosterUrl, renderCardTags y refreshPosterLayouts; un resultado
+ * vinculado usa artwork local y uno nuevo conserva el proxy del tracker.
  */
 function renderSearchResults(results) {
     const grid = document.getElementById('search-results-grid');
@@ -238,7 +213,7 @@ function renderSearchResults(results) {
             ? '<div class="absolute top-2 left-2 bg-yellow-500 text-black text-[10px] font-black px-2 py-0.5 rounded shadow-lg z-30 tracking-wider">FREELEECH</div>'
             : '';
 
-        const posterUrl = t.poster_url ? `/api/ui/poster?url=${encodeURIComponent(t.poster_url)}` : '/static/img/Kitsunarr-logo-512x512.png';
+        const posterUrl = buildTorrentPosterUrl(t);
         const fallbackImg = "this.onerror=null; this.src='/static/img/Kitsunarr-logo-512x512.png';";
 
         card.innerHTML = `
@@ -290,7 +265,12 @@ function renderSearchResults(results) {
  * Abre la ficha detallada de un resultado de búsqueda usando su GUID.
  */
 function openInfoModalFromSearch(guid) {
-    const t = window.currentSearchData.find(x => x.guid === guid);
+    const t = window.currentSearchData.find(
+        /*
+         * Localiza el primer elemento que cumple x.guid === guid en openInfoModalFromSearch; el
+         * callback devuelve su coincidencia, sin cambiar el orden.
+         */
+        x => x.guid === guid);
     if (t) window.location.href = `/cache/torrent/${t.guid}`;
 }
 
@@ -299,24 +279,65 @@ function openInfoModalFromSearch(guid) {
  */
 
 /*
- * Restaura la última búsqueda interactiva guardada al volver a la vista.
+ * Conserva consulta y GUIDs, nunca snapshots/títulos obsoletos. La cuota o bloqueo
+ * de sessionStorage no convierte una búsqueda correcta en error de red. Sin HTTP
+ * ni efectos sobre DB; devuelve bool para diagnosticar persistencia opcional.
  */
-document.addEventListener('DOMContentLoaded', () => {
+function rememberInteractiveSearch(query, rows) {
+    try {
+        const guids = [];
+        for (const row of rows) guids.push(row.guid);
+        sessionStorage.setItem('interactiveSearchQuery', query);
+        sessionStorage.setItem('interactiveSearchResults', JSON.stringify(guids));
+        return true;
+    } catch (_) { return false; }
+}
+
+/*
+ * Restaura consulta y relee GUIDs guardados en lotes200 desde SQLite mediante
+ * endpoint local sin tracker/qB/IA. Acepta formato antiguo de objetos. Omite
+ * borrados y publica solo al completar; revisión evita pisar búsquedas nuevas.
+ * Error de red no reutiliza nombres obsoletos como si fueran actuales. No polling
+ * ni tareas/intervalos persistentes; dependencias fetch/SessionStorage/renderers.
+ */
+async function restoreInteractiveSearchState() {
     const input = document.getElementById('interactiveSearchInput');
     if (!input) return;
-
-    const savedQuery = sessionStorage.getItem('interactiveSearchQuery') || '';
-    const savedResultsRaw = sessionStorage.getItem('interactiveSearchResults');
-
-    if (savedQuery) input.value = savedQuery;
-
-    if (!savedResultsRaw) return;
+    const revision = ++searchRequestRevision;
+    let requested = false;
     try {
-        const savedResults = JSON.parse(savedResultsRaw);
-        if (!Array.isArray(savedResults) || savedResults.length === 0) return;
-
-        window.currentSearchData = savedResults;
-        extractAndRenderSearchTags(window.currentSearchData);
+        const savedQuery = sessionStorage.getItem('interactiveSearchQuery') || '';
+        const savedResultsRaw = sessionStorage.getItem('interactiveSearchResults');
+        if (savedQuery) input.value = savedQuery;
+        if (!savedResultsRaw) return;
+        const saved = JSON.parse(savedResultsRaw);
+        if (!Array.isArray(saved) || !saved.length) return;
+        const identifiers = new Set();
+        for (const row of saved) {
+            const guid = typeof row === 'string' ? row : row?.guid;
+            if (typeof guid === 'string' && guid.length > 0 && guid.length <= 500) identifiers.add(guid);
+        }
+        const guids = [...identifiers];
+        const refreshed = [];
+        for (let offset = 0; offset < guids.length; offset += 200) {
+            if (revision !== searchRequestRevision) return;
+            requested = true;
+            const response = await fetch('/api/ui/search/cached', {method: 'POST',
+                headers: {'Content-Type': 'application/json'}, body: JSON.stringify({guids: guids.slice(offset, offset + 200)})});
+            const data = await response.json();
+            if (!response.ok || !data.success || !Array.isArray(data.results)) throw new Error('cache_refresh');
+            refreshed.push(...data.results);
+        }
+        if (revision !== searchRequestRevision) return;
+        window.currentSearchData = refreshed;
+        rememberInteractiveSearch(savedQuery, refreshed);
+        extractAndRenderSearchTags(refreshed);
         filterSearchGrid();
-    } catch (e) {}
-});
+    } catch (_) {
+        if (requested && revision === searchRequestRevision) {
+            showToast('No se pudieron actualizar las fichas guardadas. Repite la búsqueda o inténtalo de nuevo.', false);
+        }
+    }
+}
+
+document.addEventListener('DOMContentLoaded', restoreInteractiveSearchState, {once: true});

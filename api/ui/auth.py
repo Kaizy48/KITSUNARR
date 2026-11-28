@@ -29,8 +29,10 @@ class SetupForm(BaseModel):
     admin_password: str
 
 # ------------------------------------------------------------
-# Crea el primer administrador de Kitsunarr y deja la instalación
-# protegida para empezar a usar el panel web.
+# Recibe SetupForm y devuelve success/redirect o rechazo si ya existe
+# administrador. En Session propia crea configuración si falta y guarda
+# hash_password Argon2; no abre una sesión web todavía. Registra el alta sin
+# contraseña y propaga fallos SQL/hash.
 # ------------------------------------------------------------
 @router.post("/setup")
 async def setup_system(data: SetupForm):
@@ -52,8 +54,11 @@ async def setup_system(data: SetupForm):
         return {"success": True, "redirect": "/login"}
 
 # ------------------------------------------------------------
-# Valida las credenciales del administrador y abre una sesión web
-# para acceder a la interfaz de Kitsunarr.
+# Recibe LoginForm y Response; valida usuario y verify_password sobre
+# SystemConfig. Devuelve error local o JSONResponse con JWT HS256 de siete días
+# en cookie HttpOnly/SameSite=Lax. Cierra Session y registra resultado sin
+# contraseña; depende de MASTER_KEY y PyJWT, cuyos fallos inesperados se
+# propagan.
 # ------------------------------------------------------------
 @router.post("/login")
 async def login(data: LoginForm, response: Response):
@@ -84,8 +89,9 @@ async def login(data: LoginForm, response: Response):
         return response
 
 # ------------------------------------------------------------
-# Cierra la sesión del administrador y devuelve al usuario a la
-# pantalla de login de Kitsunarr.
+# Devuelve JSON con destino login y orden de borrar la cookie kitsunarr_session,
+# registrando el cierre de sesión. No revoca tokens ya emitidos ni modifica la
+# contraseña o la DB; la expiración del JWT mantiene su contrato.
 # ------------------------------------------------------------
 @router.post("/logout")
 async def logout(response: Response):

@@ -21,6 +21,37 @@ class QBittorrentResponseError(QBittorrentError):
     """La WebAPI respondió con HTTP o JSON que incumple el contrato esperado."""
 
 
+QB_DIAGNOSTICS = {
+    "configuration": "Completa la URL HTTP(S) de la WebUI de qBittorrent, usuario y contraseña. No uses el puerto de conexiones torrent.",
+    "auth": "qBittorrent rechazó el usuario o la contraseña. Revísalos en las opciones de su WebUI.",
+    "forbidden": "qBittorrent o su proxy denegó el acceso (403). Puede haber un bloqueo por intentos fallidos o restricciones de WebUI/proxy; no demuestra por sí solo que la contraseña sea incorrecta.",
+    "timeout": "qBittorrent no respondió a tiempo. Revisa que esté iniciado y su URL/puerto sean accesibles desde KITSUNARR.",
+    "unavailable": "No se pudo conectar con qBittorrent. Revisa URL y puerto WebUI, proxy y red desde KITSUNARR. En Docker, localhost apunta al propio contenedor.",
+    "protocol": "El destino respondió, pero no como una WebAPI de qBittorrent compatible. Revisa URL, puerto WebUI, subruta y proxy (puede estar devolviendo una página de login).",
+    "credentials_required": "Para probar otro destino o usuario debes introducir de nuevo la contraseña de qBittorrent; la máscara solo reutiliza la conexión guardada.",
+}
+
+
+class QBittorrentDiagnosticError(QBittorrentError):
+    # ------------------------------------------------------------
+    # Construye error con código y mensaje locales cerrados; sin I/O ni datos
+    # remotos. Solo el diagnóstico opt-in lo propaga; login legacy retorna None.
+    # ------------------------------------------------------------
+    def __init__(self, code: str):
+        self.code = code if code in QB_DIAGNOSTICS else "unavailable"
+        super().__init__(QB_DIAGNOSTICS[self.code])
+
+
+# ------------------------------------------------------------
+# Adapta fallo de login: modo diagnóstico eleva error seguro, modo compatible
+# retorna None. No guarda datos ni hace I/O; evita conservar un último error global.
+# ------------------------------------------------------------
+def _login_failure(code: str, raise_errors: bool):
+    if raise_errors:
+        raise QBittorrentDiagnosticError(code)
+    return None
+
+
 # ------------------------------------------------------------
 # Representa la única sesión WebAPI cacheada por proceso. La clave contiene URL,
 # usuario y huella SHA-256 de la contraseña, nunca el secreto en claro; cookies es
@@ -93,7 +124,8 @@ async def invalidate_qbittorrent_session(cache_key: tuple[str, str, str] | None 
 # devuelve todas las cookies de sesión compatibles, {} si una whitelist autoriza
 # sin cookie o None ante login/red inválidos. Hace POST form a auth/login, envía
 # Referer conforme a la WebAPI, conserva un único slot O(1) sin contraseña y
-# reconoce 200 Ok. legacy y 204 de qBittorrent 5.2. No expone cookies/secretos en log.
+# reconoce 200 Ok. legacy y 204 de qBittorrent 5.2. raise_errors permite diagnóstico
+# tipado sin cambiar callers legacy; no expone cookies/secretos ni respuesta remota.
 # ------------------------------------------------------------
 async def qbittorrent_login(
     url: str,
@@ -101,6 +133,7 @@ async def qbittorrent_login(
     password: str,
     *,
     force_refresh: bool = False,
+    raise_errors: bool = False,
 ) -> dict[str, str] | None:
     global _cached_session
 
@@ -108,7 +141,7 @@ async def qbittorrent_login(
         base_url = _normalize_base_url(url)
     except QBittorrentResponseError as exc:
         logger.error(f"❌ qBittorrent Login fallido: {exc}")
-        return None
+        return _login_failure("configuration", raise_errors)
     cache_key = _build_cache_key(base_url, username, password)
 
     async with _session_lock:
@@ -123,7 +156,7 @@ async def qbittorrent_login(
                 )
         except httpx.HTTPError as exc:
             logger.error(f"❌ qBittorrent Error de conexión durante login: {type(exc).__name__}")
-            return None
+            return _login_failure("timeout" if isinstance(exc, httpx.TimeoutException) else "unavailable", raise_errors)
 
         body = response.text.strip()
         login_ok = response.status_code == 204 or (
@@ -142,7 +175,45 @@ async def qbittorrent_login(
             logger.error(
                 f"❌ qBittorrent Login fallido: respuesta inesperada HTTP {response.status_code}."
             )
-        return None
+        code = "forbidden" if response.status_code == 403 else "protocol"
+        if response.status_code == 401 or (response.status_code == 200 and body in {"Fails.", "Ban."}):
+            code = "auth" if body != "Ban." else "forbidden"
+        if response.status_code >= 500:
+            code = "unavailable"
+        return _login_failure(code, raise_errors)
+
+
+# ------------------------------------------------------------
+# Prueba conexión sin guardar: exige campos, fuerza login real y valida versión
+# WebAPI para no aceptar 204 de un servicio ajeno. Clientes se cierran por helpers;
+# puede sustituir el slot O(1). Devuelve diagnóstico local sin bodies/credenciales.
+# ------------------------------------------------------------
+async def test_qbittorrent_connection(url: str, username: str, password: str) -> dict:
+    try:
+        if not url.strip() or not username.strip() or not password or password == "********":
+            raise QBittorrentDiagnosticError("configuration")
+        await qbittorrent_login(url, username, password, force_refresh=True, raise_errors=True)
+        response = await _authenticated_get(url, username, password, "/api/v2/app/version")
+        if not re.fullmatch(r"v?\d+\.\d+\.\d+(?:[\w.+-]*)", response.text.strip()):
+            raise QBittorrentDiagnosticError("protocol")
+        return {"success": True}
+    except QBittorrentDiagnosticError as error:
+        return {"success": False, "code": error.code, "error": str(error)}
+    except QBittorrentError as error:
+        cause = error.__cause__
+        code = "protocol"
+        if isinstance(error, QBittorrentAuthenticationError):
+            code = "forbidden"
+        elif isinstance(cause, httpx.TimeoutException):
+            code = "timeout"
+        elif isinstance(cause, httpx.RequestError):
+            code = "unavailable"
+        elif isinstance(cause, httpx.HTTPStatusError):
+            if cause.response.status_code in (401, 403):
+                code = "forbidden"
+            elif cause.response.status_code >= 500:
+                code = "unavailable"
+        return {"success": False, "code": code, "error": QB_DIAGNOSTICS[code]}
 
 
 # ------------------------------------------------------------

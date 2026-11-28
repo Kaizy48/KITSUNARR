@@ -89,7 +89,14 @@ class TorrentProxyDownloadTests(unittest.IsolatedAsyncioTestCase):
                     "get_indexer",
                     return_value=fake_indexer,
                 ),
-                patch.object(download_module, "decrypt_secret", side_effect=lambda value: value),
+                patch.object(download_module, "decrypt_secret", side_effect=(
+                    # ------------------------------------------------------------
+                    # Adaptador de prueba: recibe el supuesto secreto y devuelve
+                    # el mismo valor, sin acceder a Fernet ni al archivo de
+                    # secretos; aísla la descarga autenticada.
+                    # ------------------------------------------------------------
+                    lambda value: value
+                )),
                 patch.object(download_module.jwt, "decode", return_value={"sub": "admin"}),
             ):
                 sonarr_response = await download_module.proxy_download_torrent(

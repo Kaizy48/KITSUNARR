@@ -5,7 +5,8 @@ window.currentTorrents = [];
  */
 
 /*
- * Funcion para traducir estados TVDB en la estanteria de una serie.
+ * Traduce estados de Sonarr/TVDB como texto, tolerando capitalización distinta.
+ * Sin efectos; desconocidos conservan el valor recibido para no inventar estado.
  */
 function translateTvdbStatus(status) {
     const map = {
@@ -19,7 +20,14 @@ function translateTvdbStatus(status) {
         Canceled: 'Cancelada',
         OnHiatus: 'En pausa'
     };
-    return map[status] || status || 'Desconocido';
+    const key = Object.keys(map).find(
+        /*
+         * Localiza el primer elemento que cumple value.toLowerCase() === String(status ||
+         * '').toLowerCase() en translateTvdbStatus; el callback devuelve su coincidencia, sin
+         * cambiar el orden.
+         */
+        value => value.toLowerCase() === String(status || '').toLowerCase());
+    return map[key] || status || 'Desconocido';
 }
 
 /*
@@ -27,22 +35,34 @@ function translateTvdbStatus(status) {
  */
 
 /*
- * Funcion de renderizado de etiquetas dentro de las tarjetas de una serie.
+ * Renderiza etiquetas tracker como fragmento de tarjeta. Recibe JSON y devuelve
+ * solo markup local con cada valor convertido a texto y escapado; no modifica el
+ * DOM ni estado y degrada JSON ausente/corrupto a un placeholder. Depende de
+ * sortTags, getTagData y escapeHtml; nunca interpreta una etiqueta como HTML.
  */
 function renderCardTags(tagsJson) {
     if (!tagsJson) return '<span class="text-[9px] text-gray-700 italic px-1">Sin etiquetas</span>';
     try {
         const parsed = JSON.parse(tagsJson);
         if (!Array.isArray(parsed) || parsed.length === 0) return '<span class="text-[9px] text-gray-700 italic px-1">Sin etiquetas</span>';
-        const sortedTags = parsed.sort(sortTags);
-        return sortedTags.map(tag => {
+        const normalizedTags = [];
+        for (const tag of parsed) {
+            const normalizedTag = String(tag ?? '').trim();
+            if (normalizedTag) normalizedTags.push(normalizedTag);
+        }
+        if (normalizedTags.length === 0) return '<span class="text-[9px] text-gray-700 italic px-1">Sin etiquetas</span>';
+        const sortedTags = normalizedTags.sort(sortTags);
+        const renderedTags = [];
+        for (const tag of sortedTags) {
             const tData = getTagData(tag);
-            return `
-                <span class="px-1.5 py-0.5 rounded text-[9px] font-bold border ${tData.style} flex items-center shadow-sm" title="${tag}">
-                    <span class="mr-1">${tData.icon}</span> <span>${tag}</span>
+            const safeTag = escapeHtml(tag);
+            renderedTags.push(`
+                <span class="px-1.5 py-0.5 rounded text-[9px] font-bold border ${tData.style} flex items-center shadow-sm" title="${safeTag}">
+                    <span class="mr-1">${tData.icon}</span> <span>${safeTag}</span>
                 </span>
-            `;
-        }).join('');
+            `);
+        }
+        return renderedTags.join('');
     } catch (e) {
         return '<span class="text-[9px] text-red-900/50 italic px-1">Error JSON</span>';
     }
@@ -53,7 +73,10 @@ function renderCardTags(tagsJson) {
  */
 
 /*
- * Funcion de carga de una serie TVDB y todos sus torrents vinculados.
+ * Carga una serie TVDB y sus torrents vinculados. No recibe ni devuelve datos;
+ * hace una petición autenticada, actualiza el estado/render o muestra un error
+ * fijo con el detalle remoto escapado. Fallos de red/JSON no persisten cambios y
+ * dependen de fetch, escapeHtml y los renderizadores de esta vista.
  */
 async function loadSeriesShelf() {
     const tvdbId = document.getElementById('current_tvdb_id').value;
@@ -70,15 +93,21 @@ async function loadSeriesShelf() {
             applyFiltersAndRender();
             toggleSeriesBatchSelection();
         } else {
-            container.innerHTML = `<div class="text-center p-8 text-red-500"><i class="fa-solid fa-triangle-exclamation text-4xl mb-4"></i><br>${data.error || 'Error al cargar la serie.'}</div>`;
+            const safeError = escapeHtml(data.error || 'Error al cargar la serie.');
+            container.innerHTML = `<div class="text-center p-8 text-red-500"><i class="fa-solid fa-triangle-exclamation text-4xl mb-4"></i><br>${safeError}</div>`;
         }
     } catch (e) {
         console.error("Error al montar la estantería:", e);
-        container.innerHTML = `<div class="text-center p-8 text-red-500"><i class="fa-solid fa-bug text-4xl mb-4"></i><br>Error interno de Javascript: <b>${e.message}</b></div>`;
+        const safeError = escapeHtml(e?.message || 'Error inesperado');
+        container.innerHTML = `<div class="text-center p-8 text-red-500"><i class="fa-solid fa-bug text-4xl mb-4"></i><br>Error interno de Javascript: <b>${safeError}</b></div>`;
     }
 }
 /*
- * Funcion para pintar el banner principal de la serie con metadatos TVDB.
+ * Pinta el hero de una serie con metadatos TVDB. Recibe su DTO, no devuelve
+ * datos y actualiza portada, fondo, textos, aliases y visibilidad; tolera una
+ * serie ausente y JSON de aliases inválido. Depende de los endpoints locales a
+ * través de buildSeriesPosterUrl/buildSeriesBannerUrl y del DOM de la vista.
+ * Conserva sinopsis original si no hay traducción, sin presentarla como español.
  */
 function renderHeroBanner(series) {
     const banner = document.getElementById('series_hero_banner');
@@ -88,8 +117,8 @@ function renderHeroBanner(series) {
         return;
     }
 
-    const posterUrl = series.poster_path ? `/api/ui/poster?url=${encodeURIComponent(series.poster_path)}` : '/static/img/Kitsunarr-logo-512x512.png';
-    document.getElementById('hero_bg').src = series.banner_path ? `/api/ui/poster?url=${encodeURIComponent(series.banner_path)}` : posterUrl;
+    const posterUrl = buildSeriesPosterUrl(series);
+    document.getElementById('hero_bg').src = buildSeriesBannerUrl(series);
     document.getElementById('hero_poster').src = posterUrl;
     document.getElementById('hero_tvdb_checkbox').value = series.tvdb_id;
 
@@ -98,8 +127,8 @@ function renderHeroBanner(series) {
 
     let statusText = translateTvdbStatus(series.status);
     let statusColor = "text-gray-400";
-    if (series.status === 'Ended') { statusColor = "text-red-400"; }
-    else if (series.status === 'Continuing') { statusColor = "text-green-400"; }
+    if (['ended', 'finished', 'canceled', 'cancelled'].includes(String(series.status || '').toLowerCase())) { statusColor = "text-red-400"; }
+    else if (['continuing', 'airing', 'returning series'].includes(String(series.status || '').toLowerCase())) { statusColor = "text-green-400"; }
 
     const sBadge = document.getElementById('hero_status');
     sBadge.innerText = statusText;
@@ -114,17 +143,17 @@ function renderHeroBanner(series) {
             const aliasList = JSON.parse(series.aliases);
             if (aliasList.length > 0) {
                 aliasesContainer.classList.remove('hidden');
-                aliasList.slice(0, 8).forEach(alias => {
+                for (const alias of aliasList.slice(0, 8)) {
                     const span = document.createElement('span');
                     span.className = "text-[8px] font-mono bg-purple-900/30 text-purple-300 border border-purple-800 px-1.5 py-0.5 rounded";
                     span.innerText = alias;
                     aliasesContainer.appendChild(span);
-                });
+                }
             }
         } catch (e) {}
     }
 
-    const synopsis = series.overview_es || 'No hay sinopsis oficial en español disponible para esta serie.';
+    const synopsis = series.overview_es || series.overview_original || 'No hay sinopsis disponible para esta serie.';
     document.getElementById('hero_synopsis').innerText = synopsis;
 
     banner.classList.remove('hidden');
@@ -135,88 +164,23 @@ function renderHeroBanner(series) {
  */
 
 /*
- * Funcion para extraer etiquetas de los torrents de la serie y crear filtros.
+ * Construye categorías desde las fichas de esta serie; conserva filtros válidos
+ * al recargar, sin red ni escritura. Depende del componente TorrentFilters.
  */
 function extractAndRenderSeriesTags(torrents) {
-    const allTagsSet = new Set();
-
-    torrents.forEach(t => {
-        if (t.tags) {
-            try { JSON.parse(t.tags).forEach(tag => allTagsSet.add(tag)); } catch (e) {}
-        }
-        if (t.is_freeleech) allTagsSet.add("Freeleech 🎁");
-    });
-
-    const container = document.getElementById('filter_tags_container');
-    if (!container) return;
-    container.innerHTML = '';
-
-    const sortedTags = Array.from(allTagsSet).sort(sortTags);
-
-    Array.from(window.activeTagFilters).forEach(tag => {
-        if (!allTagsSet.has(tag)) window.activeTagFilters.delete(tag);
-    });
-
-    if (sortedTags.length === 0) {
-        container.innerHTML = '<span class="text-[10px] text-gray-600 italic">No hay etiquetas activas en esta serie</span>';
-        return;
-    }
-
-    sortedTags.forEach(tag => {
-        const btn = document.createElement('button');
-        const tagData = getTagData(tag);
-
-        btn.className = "flex items-center px-3 py-1 text-[9px] font-bold rounded-full border border-gray-700 bg-gray-900 text-gray-400 hover:bg-gray-800 hover:text-white transition shadow-sm whitespace-nowrap";
-        btn.innerHTML = `<span class="mr-1.5 grayscale opacity-60">${tagData.icon}</span> ${tag}`;
-        btn.dataset.activeClasses = tagData.style;
-
-        if (window.activeTagFilters.has(tag)) {
-            btn.classList.remove('bg-gray-900', 'text-gray-400', 'border-gray-700');
-            btn.classList.add(...tagData.style.split(' '));
-            btn.querySelector('span').classList.remove('grayscale', 'opacity-60');
-        }
-
-        btn.onclick = () => toggleSeriesTagFilter(tag, btn);
-        container.appendChild(btn);
-    });
+    window.TorrentFilters.mount(torrents, applyFiltersAndRender);
 }
 /*
- * Funcion para activar o desactivar filtros de etiqueta en la estanteria.
- */
-function toggleSeriesTagFilter(tag, btnElement) {
-    const activeClasses = btnElement.dataset.activeClasses.split(' ');
-    const inactiveClasses = ['bg-gray-900', 'text-gray-400', 'border-gray-700'];
-    const iconSpan = btnElement.querySelector('span');
-
-    if (window.activeTagFilters.has(tag)) {
-        window.activeTagFilters.delete(tag);
-        btnElement.classList.remove(...activeClasses);
-        btnElement.classList.add(...inactiveClasses);
-        if (iconSpan) iconSpan.classList.add('grayscale', 'opacity-60');
-    } else {
-        window.activeTagFilters.add(tag);
-        btnElement.classList.remove(...inactiveClasses);
-        btnElement.classList.add(...activeClasses);
-        if (iconSpan) iconSpan.classList.remove('grayscale', 'opacity-60');
-    }
-    applyFiltersAndRender();
-}
-/*
- * Funcion para aplicar filtros activos y refrescar las estanterias visibles.
+ * Aplica búsqueda y categorías a cada torrent sin alterar los grupos de temporada
+ * ni la selección batch. El renderer mantiene S00 y desconocida separados.
  */
 function applyFiltersAndRender() {
-    let filtered = window.currentTorrents;
-
-    if (window.activeTagFilters.size > 0) {
-        filtered = window.currentTorrents.filter(t => {
-            let tTags = [];
-            if (t.tags) { try { tTags = JSON.parse(t.tags); } catch (e) {} }
-            if (t.is_freeleech) tTags.push("Freeleech 🎁");
-
-            return Array.from(window.activeTagFilters).every(filterTag => tTags.includes(filterTag));
-        });
-    }
-    renderShelves(filtered);
+    renderShelves(window.currentTorrents.filter(
+        /*
+         * Selecciona los elementos que cumplen window.TorrentFilters.matches(row) en
+         * applyFiltersAndRender; devuelve el predicado sin sustituir la colección de origen.
+         */
+        row => window.TorrentFilters.matches(row)));
 }
 
 /*
@@ -224,7 +188,10 @@ function applyFiltersAndRender() {
  */
 
 /*
- * Funcion para agrupar torrents por temporada y pintar las estanterias.
+ * Agrupa fichas por el contrato -1 desconocida, 0 especiales y >0 temporada.
+ * Recibe el array, reemplaza el DOM de estanterías y no devuelve valor; tolera
+ * datos legacy inválidos y depende de normalizeSeasonNumber,
+ * createShelfElement y refreshPosterLayouts.
  */
 function renderShelves(torrents) {
     const container = document.getElementById('shelves_container');
@@ -237,16 +204,34 @@ function renderShelves(torrents) {
 
     const groups = { 'unidentified': [], 'specials': [], 'seasons': {} };
 
-    torrents.forEach(t => {
-        if (t.parsed_season === null || t.parsed_season === undefined) groups.unidentified.push(t);
-        else if (t.parsed_season === 0) groups.specials.push(t);
+    torrents.forEach(
+        /*
+         * Recorre los elementos en renderShelves para actualizar el estado capturado; no
+         * construye otra colección ni consume el valor de retorno. Entradas: t. Depende de
+         * normalizeSeasonNumber, push.
+         */
+        t => {
+        const season = normalizeSeasonNumber(t.parsed_season);
+        if (season < 0) groups.unidentified.push(t);
+        else if (season === 0) groups.specials.push(t);
         else {
-            if (!groups.seasons[t.parsed_season]) groups.seasons[t.parsed_season] = [];
-            groups.seasons[t.parsed_season].push(t);
+            if (!groups.seasons[season]) groups.seasons[season] = [];
+            groups.seasons[season].push(t);
         }
     });
 
-    Object.keys(groups.seasons).sort((a, b) => parseInt(a) - parseInt(b)).forEach(seasonNum => {
+    Object.keys(groups.seasons).sort(
+        /*
+         * Compara dos elementos mediante parseInt(a) - parseInt(b) en renderShelves; devuelve el
+         * signo de orden que consume sort, no una colección nueva.
+         */
+        (a, b) => parseInt(a) - parseInt(b)).forEach(
+        /*
+         * Recorre los elementos en renderShelves para actualizar el estado capturado; no
+         * construye otra colección ni consume el valor de retorno. Entradas: seasonNum. Depende
+         * de toString, padStart, appendChild, createShelfElement.
+         */
+        seasonNum => {
         const title = `Temporada ${seasonNum} <span class="text-gray-500 text-[10px] ml-2 font-mono">(S${seasonNum.toString().padStart(2, '0')})</span>`;
         container.appendChild(createShelfElement(title, groups.seasons[seasonNum], 'fa-tv', 'text-blue-400'));
     });
@@ -266,7 +251,10 @@ function renderShelves(torrents) {
     }
 }
 /*
- * Funcion para crear una estanteria con las tarjetas de torrents de una temporada.
+ * Crea una estantería con tarjetas de una temporada. Recibe título HTML interno,
+ * lista, icono y color controlados por la aplicación, devuelve un nodo DOM y
+ * configura navegación/selección; datos opcionales degradan a placeholders. Usa
+ * buildTorrentPosterUrl para priorizar artwork TVDB local y helpers de badges.
  */
 function createShelfElement(titleHtml, torrentsList, iconClass, colorClass) {
     const shelfWrapper = document.createElement('div');
@@ -284,21 +272,35 @@ function createShelfElement(titleHtml, torrentsList, iconClass, colorClass) {
     const grid = document.createElement('div');
     grid.className = "p-5 responsive-poster-grid";
 
-    torrentsList.forEach(t => {
+    for (const t of torrentsList) {
         const card = document.createElement('div');
-        card.onclick = (e) => {
-            if (e.target.closest('button') || e.target.closest('a') || e.target.tagName === 'INPUT') return;
-            window.location.href = `/cache/torrent/${t.guid}`;
-        };
         card.className = "k-card group relative flex flex-col justify-between overflow-hidden shadow-lg border border-gray-800 hover:border-yellow-500/50 transition-all bg-[#0d0415] cursor-pointer";
 
         const isFreeleech = t.freeleech_until && new Date(t.freeleech_until) > new Date();
         const displayName = getCleanTorrentTitle(t);
-        const posterUrl = t.poster_url ? `/api/ui/poster?url=${encodeURIComponent(t.poster_url)}` : '/static/img/Kitsunarr-logo-512x512.png';
+        const posterUrl = buildTorrentPosterUrl(t);
         const fallbackImg = "this.onerror=null; this.src='/static/img/Kitsunarr-logo-512x512.png';";
 
         const iconsHtml = generateWorkerIconsHtml(t);
         const fansubName = t.fansub_name || 'TRACKER';
+        const safeGuid = escapeHtml(t.guid);
+        const encodedGuid = encodeURIComponent(String(t.guid ?? ''));
+        const safeDisplayName = escapeHtml(displayName);
+        const safeFansubName = escapeHtml(fansubName);
+        const safePosterUrl = escapeHtml(posterUrl);
+
+        card.addEventListener('click',
+            /*
+             * Navega a la ficha al pulsar el cuerpo de la tarjeta. Recibe MouseEvent, no devuelve
+             * datos y cambia location solo fuera de controles interactivos; usa el GUID ya
+             * codificado y no inserta texto remoto ni espera errores. Entradas: event. Depende de
+             * closest.
+             */
+            function handleSeriesTorrentCardClick(event) {
+            if (event.target.closest('button') || event.target.closest('a') || event.target.tagName === 'INPUT') return;
+            window.location.href = `/cache/torrent/${encodedGuid}`;
+        });
+
         const fansubOverlayHtml = `
             <div class="absolute bottom-0 left-0 w-full bg-gradient-to-t from-black via-black/80 to-transparent p-2 pt-8 z-20 pointer-events-none">
                 <div class="text-[10px] font-bold uppercase tracking-widest drop-shadow-[0_2px_4px_rgba(0,0,0,0.6)]">
@@ -306,7 +308,7 @@ function createShelfElement(titleHtml, torrentsList, iconClass, colorClass) {
                         <span class="fansub-badge inline-flex items-center rounded-sm bg-yellow-500/15 border border-yellow-500/50 text-yellow-300 font-black tracking-widest">FANSUB</span>
                     </div>
                     <div class="fansub-shell inline-block rounded">
-                        <span class="fansub-label text-yellow-300 tracking-widest">${fansubName}</span>
+                        <span class="fansub-label text-yellow-300 tracking-widest">${safeFansubName}</span>
                     </div>
                 </div>
             </div>
@@ -321,34 +323,33 @@ function createShelfElement(titleHtml, torrentsList, iconClass, colorClass) {
             ${trackerBadge}
             
             <div class="absolute top-2 right-2 z-30">
-                <input type="checkbox" value="${t.guid}" data-type="torrent" onchange="toggleSeriesBatchSelection()" class="series-batch-checkbox w-5 h-5 accent-yellow-500 bg-gray-900 border-gray-600 rounded cursor-pointer shadow-md" onclick="event.stopPropagation()">
+                <input type="checkbox" value="${safeGuid}" data-type="torrent" onchange="toggleSeriesBatchSelection()" class="series-batch-checkbox w-5 h-5 accent-yellow-500 bg-gray-900 border-gray-600 rounded cursor-pointer shadow-md" onclick="event.stopPropagation()">
             </div>
             
             <div class="relative aspect-[2/3] w-full overflow-hidden block bg-[#05080c]">
-                <img src="${posterUrl}" onerror="${fallbackImg}" alt="Poster" class="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105 opacity-90 group-hover:opacity-100">
+                <img src="${safePosterUrl}" onerror="${fallbackImg}" alt="Poster" class="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105 opacity-90 group-hover:opacity-100">
                 
                 ${fansubOverlayHtml}
 
                 <div class="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center space-x-6 z-20 backdrop-blur-[2px]">
-                    ${''}
-                    <a href="/cache/torrent/${t.guid}" title="Ver Ficha" class="text-white hover:text-yellow-500 transition transform hover:scale-125" onclick="event.stopPropagation()">
+                    <a href="/cache/torrent/${encodedGuid}" title="Ver Ficha" class="text-white hover:text-yellow-500 transition transform hover:scale-125">
                         <i class="fa-solid fa-eye text-4xl drop-shadow-lg"></i>
                     </a>
-                    <button onclick="event.stopPropagation(); openEditModal('${t.guid}')" title="Editar Manualmente" class="text-white hover:text-blue-500 transition transform hover:scale-125 bg-transparent border-none">
+                    <a href="/cache/edit/${encodedGuid}" title="Editar Manualmente" class="text-white hover:text-blue-500 transition transform hover:scale-125 bg-transparent border-none">
                         <i class="fa-solid fa-pen text-4xl drop-shadow-lg"></i>
-                    </button>
+                    </a>
                 </div>
             </div>
             
             <div class="p-3 flex flex-col flex-1 bg-gradient-to-b from-[#11051c] to-[#0a0310]">
                 
-                <div class="poster-card-title mb-2" title="${displayName}">
-                    ${displayName}
+                <div class="poster-card-title mb-2" title="${safeDisplayName}">
+                    ${safeDisplayName}
                 </div>
                 
                 <div class="flex justify-between items-center mb-3">
-                    <div class="poster-card-meta text-gray-400 font-mono bg-black/50 px-2 py-0.5 rounded border border-gray-800 shadow-inner flex-1 mr-2" title="ID en el Tracker: ${t.guid}">
-                        <i class="fa-solid fa-fingerprint mr-1"></i> ${t.guid}
+                    <div class="poster-card-meta text-gray-400 font-mono bg-black/50 px-2 py-0.5 rounded border border-gray-800 shadow-inner flex-1 mr-2" title="ID en el Tracker: ${safeGuid}">
+                        <i class="fa-solid fa-fingerprint mr-1"></i> ${safeGuid}
                     </div>
                     <div class="flex space-x-1.5 text-sm shrink-0 bg-black/30 px-1.5 py-0.5 rounded border border-gray-800">
                         ${iconsHtml}
@@ -361,7 +362,7 @@ function createShelfElement(titleHtml, torrentsList, iconClass, colorClass) {
             </div>
         `;
         grid.appendChild(card);
-    });
+    }
 
     shelfWrapper.appendChild(header);
     shelfWrapper.appendChild(grid);
@@ -373,13 +374,15 @@ function createShelfElement(titleHtml, torrentsList, iconClass, colorClass) {
  */
 
 /*
- * Funcion para abrir la edicion manual de un torrent vinculado a la serie.
+ * abrir la edicion manual de un torrent vinculado a la serie. Entradas: guid.
  */
 function openEditModal(guid) {
     window.location.href = `/cache/edit/${guid}`;
 }
 /*
- * Funcion para eliminar un torrent concreto desde la estanteria de serie.
+ * eliminar un torrent concreto desde la estanteria de serie. Entradas: guid. Depende de
+ * appConfirm, fetch, json, showToast, clear, loadSeriesShelf. Puede enviar HTTP mediante
+ * el transporte local;
  */
 async function deleteCacheEntry(guid) {
     const accepted = await appConfirm(
@@ -407,7 +410,8 @@ async function deleteCacheEntry(guid) {
  */
 
 /*
- * Funcion para seleccionar o deseleccionar la serie completa desde el banner.
+ * seleccionar o deseleccionar la serie completa desde el banner. Entradas: e. Depende de
+ * getElementById, toggleSeriesBatchSelection.
  */
 function toggleHeroCheckbox(e) {
     if (e.target.tagName === 'INPUT') return;
@@ -416,7 +420,8 @@ function toggleHeroCheckbox(e) {
     toggleSeriesBatchSelection();
 }
 /*
- * Funcion para habilitar acciones en lote segun la seleccion de la serie.
+ * habilitar acciones en lote segun la seleccion de la serie. Entradas: ninguna; usa su
+ * cierre léxico. Depende de querySelectorAll, getElementById, remove, add.
  */
 function toggleSeriesBatchSelection() {
     const checkedBoxes = document.querySelectorAll('.series-batch-checkbox:checked');
@@ -432,53 +437,45 @@ function toggleSeriesBatchSelection() {
     }
 }
 /*
- * Funcion para eliminar torrents o la serie TVDB seleccionada desde la estanteria.
+ * Determina si se eligió la serie o fichas individuales. Para la serie usa el
+ * mismo diálogo y commit indivisible que las bibliotecas; en caso contrario
+ * borra los GUIDs seleccionados con sus acuses separados. No opera en Sonarr.
  */
 async function deleteSelectedItems() {
-    const checkedBoxes = document.querySelectorAll('.series-batch-checkbox:checked');
-    if (checkedBoxes.length === 0) return;
-
-    const tvdbIds = [];
-    const torrentGuids = [];
-
-    checkedBoxes.forEach(cb => {
-        if (cb.getAttribute('data-type') === 'tvdb') tvdbIds.push(cb.value);
-        if (cb.getAttribute('data-type') === 'torrent') torrentGuids.push(cb.value);
-    });
-
-    let msg = `¿Estás seguro de eliminar los elementos seleccionados?\n`;
-    if (tvdbIds.length > 0) msg += `- La Serie Maestra completa (TVDB).\n`;
-    if (torrentGuids.length > 0) msg += `- ${torrentGuids.length} Torrents del tracker.\n`;
-    msg += `\n¡Esta acción no se puede deshacer!`;
-
-    const accepted = await appConfirm(msg, 'Confirmar eliminación en lote');
-    if (!accepted) return;
-
-    showToast("Borrando elementos...");
-
+    const button = document.getElementById('btn_batch_delete_series');
+    if (button.dataset.busy === 'true') return;
+    const selected = [...document.querySelectorAll('.series-batch-checkbox:checked')];
+    if (!selected.length) return;
+    button.dataset.busy = 'true'; button.disabled = true;
     try {
-        if (torrentGuids.length > 0) {
-            const torrentPromises = torrentGuids.map(guid => fetch(`/api/ui/cache/${guid}`, { method: 'DELETE' }));
-            await Promise.all(torrentPromises);
-        }
-
-        if (tvdbIds.length > 0) {
-            const tvdbPromises = tvdbIds.map(id => fetch(`/api/ui/tvdb_cache/${id}`, { method: 'DELETE' }));
-            await Promise.all(tvdbPromises);
-
-            showToast("Serie maestra eliminada. Redirigiendo...");
-            setTimeout(() => window.location.href = '/cache', 1000);
+        const series = document.getElementById('hero_tvdb_checkbox');
+        if (series?.checked) {
+            const result = await window.KitsunarrSeriesDelete.confirmDeletion([Number(series.value)]);
+            if (result) {
+                series.checked = false;
+                window.location.href = '/library';
+            }
             return;
         }
-
-        showToast("Elementos eliminados correctamente.");
-        document.querySelectorAll('.series-batch-checkbox').forEach(cb => cb.checked = false);
-        window.activeTagFilters.clear();
-        loadSeriesShelf();
-
-    } catch (e) {
-        showToast("Error de red al borrar elementos.", false);
-        loadSeriesShelf();
+        if (!await appConfirm('Eliminar las fichas torrent seleccionadas de KITSUNARR.', 'Confirmar eliminación')) return;
+        let failed = 0;
+        for (const checkbox of selected) {
+            try {
+                await window.KitsunarrUI.request('/api/ui/cache/' + encodeURIComponent(checkbox.value), {method: 'DELETE'});
+                checkbox.checked = false;
+            } catch (_) { failed += 1; }
+        }
+        if (failed) {
+            showToast('Algunas fichas siguen seleccionadas porque no se pudieron eliminar.', false);
+        } else {
+            showToast('Fichas locales eliminadas.');
+            await loadSeriesShelf();
+        }
+    } catch (error) {
+        showToast(error.message, false);
+    } finally {
+        button.dataset.busy = 'false';
+        toggleSeriesBatchSelection();
     }
 }
 
@@ -486,9 +483,12 @@ async function deleteSelectedItems() {
  * BLOQUE INICIALIZACION
  */
 
-/*
- * Funcion de inicializacion de la estanteria cuando existe una serie cargable.
- */
-document.addEventListener("DOMContentLoaded", () => {
+document.addEventListener("DOMContentLoaded",
+    /*
+     * Al montar el DOM, comprueba shelves_container y llama loadSeriesShelf si
+     * existe. No devuelve datos; la carga y sus errores pertenecen al controlador de
+     * estantería y no se ejecuta en otras páginas.
+     */
+    () => {
     if (document.getElementById('shelves_container')) loadSeriesShelf();
 });

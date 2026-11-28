@@ -1,6 +1,7 @@
 import asyncio
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 from sqlalchemy.pool import StaticPool
 from sqlmodel import SQLModel, Session, create_engine, select
@@ -417,6 +418,46 @@ class RehydrateBackendContractTests(unittest.TestCase):
         self.assertEqual(torrents_api._rehydrate_last_terminal_job["status"], "cancelled")
         self.assertNotIn("wanted_guids", torrents_api._rehydrate_last_terminal_job)
         self.assertNotIn("remaining_guids", torrents_api._rehydrate_last_terminal_job)
+
+    # ------------------------------------------------------------
+    # Cancela un runner realmente bloqueado como haría lifespan. Recibe self, no
+    # devuelve datos y no usa DB/red; verifica await, liberación de referencia y
+    # snapshot terminal cancelled. Depende del helper de shutdown y del catch de
+    # CancelledError de _run_rehydrate_job.
+    # ------------------------------------------------------------
+    def test_shutdown_cancels_active_rehydrate_as_terminal(self):
+        # ------------------------------------------------------------
+        # Ejecuta el escenario dentro de un único loop. Sin entradas, devuelve
+        # flag/slots finales y parchea solo el comienzo para bloquear la Task.
+        # ------------------------------------------------------------
+        async def scenario():
+            started = asyncio.Event()
+
+            # ------------------------------------------------------------
+            # Simula el claim bloqueado. Recibe job ID, no devuelve normalmente
+            # y señala que el runner arrancó; la cancelación interrumpe su espera.
+            # ------------------------------------------------------------
+            async def blocked_begin(job_id: str):
+                started.set()
+                await asyncio.Event().wait()
+
+            job_id, created = await torrents_api._create_rehydrate_job("all", "complete", 1)
+            with patch.object(torrents_api, "_begin_rehydrate_job", new=blocked_begin):
+                task = asyncio.create_task(torrents_api._run_rehydrate_job(job_id, []))
+                await torrents_api._register_rehydrate_task(job_id, task)
+                await started.wait()
+                cancelled = await torrents_api.cancel_active_rehydrate_task()
+            return created, cancelled, task, torrents_api._rehydrate_last_terminal_job
+
+        created, cancelled, task, terminal = asyncio.run(scenario())
+
+        self.assertTrue(created)
+        self.assertTrue(cancelled)
+        self.assertTrue(task.cancelled())
+        self.assertIsNone(torrents_api._rehydrate_active_task)
+        self.assertIsNone(torrents_api._rehydrate_active_job)
+        self.assertEqual(terminal["status"], "cancelled")
+        self.assertEqual(terminal["message"], "Rehidratación detenida por el usuario")
 
     # ------------------------------------------------------------
     # Sin entradas ni salida, simula una respuesta perdida y comprueba deduplicar

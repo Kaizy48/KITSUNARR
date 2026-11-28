@@ -9,11 +9,12 @@ from core.database.models import TorrentCache
 class TorrentCacheSchemaTests(unittest.TestCase):
     # ------------------------------------------------------------
     # Sin entradas ni salida, crea/modifica una SQLite efímera y verifica las
-    # columnas de una release limpia. Depende de SQLModel/create_engine/inspect;
-    # errores SQL o aserciones incumplidas fallan la prueba, nunca la DB real.
+    # columnas de una release limpia y que temporada sea obligatoria. Depende de
+    # SQLModel/create_engine/inspect; errores SQL o asserts fallan, nunca la DB real.
     # ------------------------------------------------------------
     def test_clean_database_contains_scrape_contract(self):
         test_engine = create_engine("sqlite://")
+        self.addCleanup(test_engine.dispose)
         SQLModel.metadata.create_all(test_engine)
 
         columns = {
@@ -40,11 +41,12 @@ class TorrentCacheSchemaTests(unittest.TestCase):
         self.assertTrue(expected.issubset(columns))
         self.assertNotIn("pub_date", columns)
         self.assertTrue(columns["size_bytes"]["nullable"])
+        self.assertFalse(columns["parsed_season"]["nullable"])
 
     # ------------------------------------------------------------
     # Sin entradas ni salida, construye solo en memoria una ficha sin tamaño,
-    # freeleech, swarm ni frescura y comprueba sus None. Depende de TorrentCache,
-    # no hace I/O/persistencia y cualquier validación/asercion fallida se propaga.
+    # freeleech, swarm ni frescura y comprueba None junto al sentinel de temporada.
+    # Depende de TorrentCache, no hace I/O y cualquier aserción fallida se propaga.
     # ------------------------------------------------------------
     def test_unknown_remote_values_remain_nullable(self):
         torrent = TorrentCache(
@@ -58,6 +60,7 @@ class TorrentCacheSchemaTests(unittest.TestCase):
         self.assertIsNone(torrent.tracker_seeders)
         self.assertIsNone(torrent.tracker_leechers)
         self.assertIsNone(torrent.last_scraped_at)
+        self.assertEqual(torrent.parsed_season, -1)
 
 
 if __name__ == "__main__":

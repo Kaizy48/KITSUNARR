@@ -1,0 +1,10 @@
+<details id="global_tags_bar" class="torrent-filter-menu k-panel mb-4">
+    <summary class="cursor-pointer p-3 text-sm font-bold text-yellow-400"><i class="fa-solid fa-sliders mr-2" aria-hidden="true"></i>Filtros <span id="torrent_filter_count" class="filter-count">Sin filtros</span></summary>
+    <form id="torrent_filter_form" class="torrent-filter-form" role="search" aria-label="Filtrar fichas torrent">
+        <label class="torrent-filter-search">Nombre o ID
+            <input id="torrent_filter_query" type="search" maxlength="200" placeholder="Título, alias, GUID o ID TVDB…" autocomplete="off">
+        </label>
+        <div id="filter_tags_container" class="torrent-filter-grid" aria-label="Categorías de filtros"></div>
+        <div class="torrent-filter-footer"><span>Varias opciones: cualquiera dentro de una categoría; todas entre categorías.</span><button id="torrent_filter_reset" type="button" class="notification-secondary">Limpiar filtros</button></div>
+    </form>
+</details>

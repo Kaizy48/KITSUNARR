@@ -1,0 +1,103 @@
+/* Solo TVDB. Distribución según ancho real disponible al contraer el menú. */
+.catalog-series-page { container: catalog / inline-size; display: block; width: 100%; }
+.catalog-series-toolbar { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: 1.2rem; }
+.catalog-detail-actions { display: flex; align-items: center; justify-content: flex-end; gap: .6rem; flex-wrap: wrap; }
+.catalog-action { display: inline-flex; align-items: center; justify-content: center; gap: .55rem; padding: .65rem .9rem; border-radius: .5rem; border: 1px solid #623e80; background: #20132e; color: #d7c7e9; font-size: .78rem; font-weight: 700; text-decoration: none; }
+.catalog-action:hover { color: #ffe45d; border-color: #b69935; background: #2c1b3f; }
+.catalog-action:disabled { opacity: .5; cursor: wait; }
+.catalog-series-layout { display: grid; grid-template-columns: minmax(190px, 260px) minmax(280px, .92fr) minmax(360px, 1.2fr); align-items: start; gap: 1.2rem; }
+.catalog-series-art, .catalog-series-info { min-width: 0; display: grid; gap: 1rem; }
+.catalog-cover-frame { border: 2px solid #22c55e4d; background: #050d08; box-shadow: 0 12px 30px #0006; overflow: hidden; }
+.catalog-series-cover { display: block; width: 100%; height: auto; aspect-ratio: 2 / 3; object-fit: cover; border: 0; border-radius: 0; box-shadow: none; }
+.catalog-linked-card { display: grid; justify-items: start; gap: .3rem; padding: 1rem; color: #a7d5b3; border: 1px solid #225d3a; border-radius: .65rem; background: linear-gradient(135deg, #10231a, #0d1411); text-decoration: none; }
+.catalog-linked-card:hover { border-color: #4ade80; background: #11271b; }
+.catalog-linked-label { display: flex; align-items: center; gap: .5rem; color: #83a890; font-size: .7rem; }
+.catalog-linked-card strong { color: #4ade80; font-size: 2.1rem; line-height: 1.2; }
+#catalog_detail_linked { color: #b5c8bb; font-size: .7rem; }
+.catalog-linked-cta { display: inline-flex; gap: .8rem; align-items: center; color: #86efac; padding-top: .6rem; margin-top: .3rem; border-top: 1px solid #225d3a; width: 100%; font-size: .73rem; font-weight: 700; }
+.catalog-linked-cta i { margin-left: auto; }
+.catalog-attribution { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: .5rem; color: #8d7f9b; font-size: .64rem; text-align: center; }
+.catalog-attribution img { object-fit: contain; width: 70px; height: 26px; }
+.catalog-title-block { padding: .15rem 0 .35rem; }
+.catalog-series-kicker { color: #a88fc0; font-size: .65rem; text-transform: uppercase; letter-spacing: .07em; }
+.catalog-title-block h2 { margin: .4rem 0 .75rem; color: white; font-size: clamp(1.45rem, 2.2vw, 2.25rem); font-weight: 800; line-height: 1.2; letter-spacing: -.03em; overflow-wrap: anywhere; }
+.catalog-detail-state { display: inline-flex; align-items: center; gap: .4rem; color: #bcb0c8; background: #241b2c; font-size: .7rem; font-weight: 700; border: 1px solid #6b547c; border-radius: 2rem; padding: .3rem .6rem; }
+.catalog-detail-state::before { content: ''; width: .4rem; height: .4rem; border-radius: 50%; background: currentColor; }
+.catalog-detail-state[data-status="continuing"] { color: #86efac; border-color: #22c55e66; background: #14532d33; }
+.catalog-detail-state[data-status="ended"] { color: #fca5a5; border-color: #ef444466; background: #7f1d1d33; }
+.catalog-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .55rem; }
+.catalog-metrics > div { display: flex; flex-direction: column-reverse; align-items: flex-start; gap: .25rem; min-width: 0; border: 1px solid #503566; border-radius: .55rem; padding: .7rem .8rem; background: linear-gradient(135deg, #2a173e, #1c102a); }
+.catalog-metrics dt { font-size: .64rem; color: #ac94bf; overflow-wrap: anywhere; }
+.catalog-metrics dd { color: #ffe15a; font-size: 1.4rem; font-weight: 800; line-height: 1.25; }
+.catalog-panel { min-width: 0; overflow: hidden; background: #1c102b; border: 1px solid #4b2f68; border-radius: .65rem; }
+.catalog-panel > h3, .catalog-panel > summary { display: flex; align-items: center; gap: .6rem; margin: 0; padding: .85rem 1rem; color: #d9c9eb; font-size: .76rem; font-weight: 700; border-bottom: 1px solid #4b2f6855; }
+.catalog-panel > h3 > i, .catalog-episodes-header h3 > i { color: #b294d3; }
+.catalog-series-overview { margin: 0; padding: 1rem; color: #c8bbd5; font-family: system-ui, sans-serif; font-size: .9rem; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
+.catalog-text-button { padding: 0 1rem 1rem; color: #ffe15a; font-size: .73rem; text-align: left; }
+.catalog-detail-facts { display: block; margin: 0; padding: .25rem 1rem; }
+.catalog-detail-facts > div { display: grid; grid-template-columns: minmax(85px, .8fr) minmax(0, 1.2fr); align-items: baseline; gap: .8rem; padding: .6rem 0; border: 0; border-bottom: 1px solid #4b2f6855; border-radius: 0; background: none; }
+.catalog-detail-facts > div:last-child { border-bottom: 0; }
+.catalog-detail-facts dt { color: #ad97bf; font-size: .74rem; font-weight: 400; text-transform: none; letter-spacing: 0; }
+.catalog-detail-facts dd { color: #e1d4ed; font-size: .78rem; margin: 0; overflow-wrap: anywhere; text-align: right; }
+.catalog-panel > summary { cursor: pointer; list-style: none; border-bottom: 0; }
+.catalog-panel > summary::-webkit-details-marker { display: none; }
+.catalog-panel > summary::before { content: '\25b8'; color: #b294d3; }
+.catalog-panel[open] > summary::before { transform: rotate(90deg); }
+.catalog-panel[open] > summary { border-bottom: 1px solid #4b2f6855; }
+.catalog-panel > summary > span, .catalog-panel > summary > i { margin-left: auto; font-size: .7rem; color: #a68abf; }
+.catalog-detail-aliases { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0; padding: .8rem 1rem; }
+.catalog-detail-aliases span { color: #c9b8db; font-size: .69rem; padding: .25rem .45rem; border: 1px solid #623b8266; border-radius: .3rem; background: #2c1646; overflow-wrap: anywhere; }
+.catalog-series-seasons { padding: 0; }
+.catalog-episodes-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .45rem; padding: 1rem; background: #29173d; border-bottom: 1px solid #4b2f68; }
+.catalog-episodes-header h3 { display: inline-flex; align-items: center; gap: .6rem; color: #eee3f6; font-size: .82rem; font-weight: 700; margin: 0; }
+.catalog-episodes-header > span { color: #af97c2; font-size: .66rem; }
+.catalog-series-seasons > .catalog-status { color: #a88fbc; font-size: .7rem; line-height: 1.5; margin: 0; padding: .7rem 1rem; border-bottom: 1px solid #4b2f6855; overflow-wrap: anywhere; }
+.catalog-status[data-state="warning"] { color: #edc887; background: #a1620711; border-left: 3px solid #ca9b35; }
+#catalog_detail_seasons { padding: .75rem; }
+.catalog-season { border: 1px solid #4a2d65; border-radius: .5rem; background: #140b20; margin-bottom: .6rem; overflow: hidden; }
+.catalog-season:last-child { margin-bottom: 0; }
+.catalog-season[open] { border-color: #8d6aac; }
+.catalog-season-summary { display: flex; align-items: center; gap: .6rem; padding: .8rem; color: #e3d7ee; background: #2a183c; font-size: .76rem; font-weight: 700; cursor: pointer; list-style: none; }
+.catalog-season-summary::-webkit-details-marker { display: none; }
+.catalog-season-summary::before { content: '\25b8'; color: #ffe15a; font-size: .8rem; }
+.catalog-season[open] > .catalog-season-summary::before { transform: rotate(90deg); }
+.catalog-season-count { color: #b29dc3; font-size: .66rem; font-weight: 400; margin-left: auto; text-align: right; }
+.catalog-episode-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.catalog-episode-table th, .catalog-episode-table td { padding: .55rem .7rem; vertical-align: top; text-align: left; border-top: 1px solid #4b2f6844; overflow-wrap: anywhere; }
+.catalog-episode-table thead th { color: #9580a6; font-size: .6rem; font-weight: 500; text-transform: uppercase; }
+.catalog-episode-table th:first-child { width: 4.5rem; }
+.catalog-episode-table th:last-child { width: 6rem; }
+.catalog-episode > th { color: #ac92ca; font-size: .7rem; font-weight: 600; white-space: nowrap; }
+.catalog-episode-title { font-family: system-ui, sans-serif; color: #dbcee8; font-size: .82rem; line-height: 1.4; }
+.catalog-episode-numbers { display: block; margin-top: .2rem; font-size: .62rem; color: #8f789f; }
+.catalog-episode-date { color: #9e87af; font-size: .7rem; white-space: nowrap; }
+.catalog-episode:nth-child(even) { background: #21142e66; }
+.catalog-episode:hover { background: #35204377; }
+.catalog-empty-seasons { margin: 0; padding: 1rem; color: #9c86ad; font-size: .75rem; }
+.catalog-episode-pages { display: flex; justify-content: space-between; align-items: center; gap: .4rem; flex-wrap: wrap; padding: .7rem; color: #aa91bc; font-size: .64rem; border-top: 1px solid #4b2f6844; }
+.catalog-episode-pages button { padding: .4rem .6rem; font-size: .66rem; }
+.catalog-series-page [hidden] { display: none !important; }
+.catalog-series-page a:focus-visible, .catalog-series-page button:focus-visible, .catalog-series-page summary:focus-visible { outline: 2px solid #ffe15a; outline-offset: -2px; }
+@container catalog (max-width: 1040px) {
+    .catalog-series-layout { grid-template-columns: 200px minmax(0, 1fr); gap: 1rem; }
+    .catalog-series-seasons { grid-column: 1 / -1; }
+}
+@container catalog (max-width: 560px) {
+    .catalog-series-toolbar { align-items: stretch; flex-direction: column; gap: .5rem; }
+    .catalog-detail-actions, .catalog-action { width: 100%; }
+    .catalog-series-layout { grid-template-columns: minmax(0, 1fr); }
+    .catalog-series-art { grid-template-columns: minmax(95px, 150px) minmax(0, 1fr); align-items: center; gap: .8rem; }
+    .catalog-attribution { grid-column: 1 / -1; }
+    .catalog-linked-card { padding: .75rem; }
+    .catalog-linked-cta { font-size: .65rem; }
+    .catalog-title-block h2 { font-size: 1.7rem; }
+    .catalog-episodes-header { padding: .85rem; }
+    #catalog_detail_seasons { padding: .5rem; }
+    .catalog-episode-table th, .catalog-episode-table td { padding: .55rem .4rem; }
+    .catalog-episode-table th:first-child { width: 4rem; }
+    .catalog-episode-table th:last-child { width: 5rem; }
+}
+@supports not (container-type: inline-size) {
+    @media (max-width: 1300px) { .catalog-series-layout { grid-template-columns: 200px minmax(0, 1fr); } .catalog-series-seasons { grid-column: 1 / -1; } }
+    @media (max-width: 700px) { .catalog-series-layout { grid-template-columns: minmax(0, 1fr); } .catalog-series-art { max-width: 260px; } }
+}

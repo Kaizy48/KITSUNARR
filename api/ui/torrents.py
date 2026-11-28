@@ -2,21 +2,42 @@ import asyncio
 import httpx
 import re
 import uuid
-from fastapi import APIRouter, Request, Response, UploadFile, File
+from functools import partial as bind
+from fastapi import APIRouter, Request, Response
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, StrictInt
-from typing import Optional
+from pydantic import BaseModel, Field as PydanticField, StrictInt, StrictStr
+from typing import Annotated, Optional
 from sqlmodel import Session, select, desc, or_
-import json
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 
 from core.database.engine import engine
-from core.database.models import SystemConfig, TorrentCache, TVDBCache, IndexerConfig
+from core.database.models import SystemConfig, TorrentCache, IndexerConfig
 from core.app.logger import logger
 from core.app.background import wake_worker
 from core.app.encrypt import decrypt_secret
 from core.app.indexers.manager import indexer_manager
 from core.app.indexers.snapshots import merge_tracker_metadata_json
+from services.metadata.changes import inputs as identity_inputs, invalidate_inputs
+from services.metadata.presentation import torrent_projection, series_projection
+from services.metadata.publication import compose_publication_title, sonarr_parser_title
+from services.metadata.identity_store import manual_identity, prepare_identity, input_fingerprint
+from services.metadata.catalog_store import store_staged_series
+from services.arr.sonarr_client import SonarrError, request_id
+from services.metadata.contracts import NormalizationDecision
+from services.metadata.normalization import clean_release_text
+from services.metadata.ingestion import upsert_search_snapshot
+from services.metadata.catalog import CatalogError, database_call
+from services.metadata.search_jobs import SearchJobs, SearchBusy, search_key, WORK_SECONDS
+from services.metadata.search import (
+    SearchError, parse_search, resolve_search,
+    matches_search, search_context_indexer,
+)
+from core.database.catalog import apply_normalization_decision
+from core.app.catalog_io import catalog_session
+from core.database.models import Series, TorrentSeriesCandidate, TorrentCandidatePool
+from sqlalchemy.orm import object_session
+from sqlalchemy import delete
 from services.torrent.qbittorrent import (
     QBittorrentError,
     add_torrent,
@@ -24,8 +45,6 @@ from services.torrent.qbittorrent import (
     get_torrent_telemetry,
 )
 from services.torrent.metainfo import calculate_metainfo_hash
-from services.tvdb.tvdb_api import fetch_full_tvdb_series
-from core.app.export import export_torrents_only, export_tvdb_only, export_full_bundle, import_relational_data
 
 router = APIRouter(prefix="/api/ui", tags=["UI Torrents"])
 REHYDRATE_SCRAPE_REVISION = max(
@@ -60,6 +79,35 @@ _rehydrate_last_terminal_job: Optional[dict] = None
 _rehydrate_active_task: Optional[asyncio.Task] = None
 
 DEFAULT_POSTER_PATH = "static/img/Kitsunarr-logo-512x512.png"
+IMAGE_PROXY_UNION_HOSTS = frozenset({
+    "torrent.unionfansub.com",
+    "foro.unionfansub.com",
+    "galeria.unionfansub.com",
+})
+IMAGE_PROXY_ALLOWED_MEDIA_TYPES = frozenset({
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+    "image/avif",
+})
+IMAGE_PROXY_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+IMAGE_PROXY_MAX_REDIRECTS = 3
+IMAGE_PROXY_MAX_DECODED_BYTES = 12 * 1024 * 1024
+IMAGE_PROXY_STREAM_CHUNK_BYTES = 64 * 1024
+IMAGE_PROXY_MAX_URL_LENGTH = 4096
+IMAGE_PROXY_TOTAL_TIMEOUT_SECONDS = 20.0
+IMAGE_PROXY_TIMEOUT = httpx.Timeout(
+    connect=5.0,
+    read=10.0,
+    write=5.0,
+    pool=5.0,
+)
+IMAGE_PROXY_LIMITS = httpx.Limits(
+    max_connections=4,
+    max_keepalive_connections=2,
+    keepalive_expiry=5.0,
+)
 PLACEHOLDER_POSTER_PATTERNS = (
     "noimage",
     "no-image",
@@ -107,15 +155,23 @@ def _model_dump(model) -> dict:
 
 
 # ------------------------------------------------------------
-# Devuelve la imagen local de Kitsunarr cuando un torrent no tiene
-# póster útil o el proxy de imagen no puede resolverlo.
+# Construye la respuesta local de reserva del proxy de imágenes. No recibe
+# entradas, devuelve el PNG de Kitsunarr con nosniff y abre el fichero al enviar
+# la respuesta; FileResponse puede propagar errores si el asset local no existe.
+# Depende de DEFAULT_POSTER_PATH y se usa ante URL, red, MIME o tamaño inválidos.
 # ------------------------------------------------------------
 def _poster_fallback_response() -> FileResponse:
-    return FileResponse(DEFAULT_POSTER_PATH, media_type="image/png")
+    return FileResponse(
+        DEFAULT_POSTER_PATH,
+        media_type="image/png",
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
 
 # ------------------------------------------------------------
-# Detecta pósters genéricos del tracker para evitar mostrar imágenes
-# vacías o de marcador en la biblioteca.
+# Recibe URL de portada opcional y devuelve si está vacía o coincide con patrones
+# de marcador Union Fansub. Para otros orígenes devuelve False; es una heurística
+# pura sobre texto, no valida seguridad/MIME ni realiza HTTP. Depende de
+# PLACEHOLDER_POSTER_PATTERNS.
 # ------------------------------------------------------------
 def _is_placeholder_poster_url(url: str) -> bool:
     if not url:
@@ -125,16 +181,136 @@ def _is_placeholder_poster_url(url: str) -> bool:
         return False
     return any(pattern in lowered for pattern in PLACEHOLDER_POSTER_PATTERNS)
 
+
 # ------------------------------------------------------------
-# Datos editables de una ficha torrent en la caché local de
-# Kitsunarr.
+# Valida y clasifica un destino remoto del proxy. Recibe una URL absoluta y
+# devuelve (URL normalizada, origen unionfansub|thetvdb) solo para HTTPS sin
+# credenciales, puerto, fragmento, controles ni hosts fuera de las allowlists;
+# no hace I/O ni DNS y convierte errores de parseo en None. Depende de urlsplit
+# y httpx.URL, y debe ejecutarse tanto para la URL inicial como para redirects.
+# ------------------------------------------------------------
+def _validate_image_proxy_url(url: str) -> Optional[tuple[str, str]]:
+    if not isinstance(url, str) or not url or len(url) > IMAGE_PROXY_MAX_URL_LENGTH:
+        return None
+    if (
+        "\\" in url
+        or "#" in url
+        or any(ord(char) < 32 or ord(char) == 127 for char in url)
+    ):
+        return None
+
+    try:
+        parsed = urlsplit(url)
+        explicit_host_port = parsed.netloc.rsplit("@", 1)[-1]
+        if (
+            parsed.scheme.lower() != "https"
+            or not parsed.netloc
+            or parsed.username is not None
+            or parsed.password is not None
+            or ":" in explicit_host_port
+            or parsed.port is not None
+            or parsed.fragment
+        ):
+            return None
+        host = (parsed.hostname or "").lower()
+        normalized_url = str(httpx.URL(url))
+    except (TypeError, ValueError, httpx.InvalidURL):
+        return None
+
+    if host in IMAGE_PROXY_UNION_HOSTS:
+        return normalized_url, "unionfansub"
+    if host == "thetvdb.com" or host.endswith(".thetvdb.com"):
+        return normalized_url, "thetvdb"
+    return None
+
+
+# ------------------------------------------------------------
+# Lee la cookie cifrada de Union Fansub para una petición de imagen permitida.
+# No recibe entradas y devuelve cadena vacía si no hay configuración; abre y
+# cierra una Session SQLite corta, descifra el valor y no lo registra. Errores de
+# DB/descifrado se propagan al handler para producir fallback. Depende de engine,
+# IndexerConfig, select y decrypt_secret y nunca debe llamarse para TheTVDB.
+# ------------------------------------------------------------
+def _load_unionfansub_image_proxy_cookie() -> str:
+    with Session(engine) as session:
+        indexer = session.exec(
+            select(IndexerConfig).where(IndexerConfig.identifier == "unionfansub")
+        ).first()
+        if not indexer or not indexer.cookie_string:
+            return ""
+        return decrypt_secret(indexer.cookie_string)
+
+
+# ------------------------------------------------------------
+# Construye las cabeceras de una descarga de imagen. Recibe el origen validado y
+# una cookie Union opcional, devuelve un dict nuevo y no hace I/O ni conserva
+# estado; solo añade Cookie para hosts Union y descarta valores con CR/LF. Un
+# origen desconocido se trata como TheTVDB sin credenciales. Depende del validador
+# que clasifica cada salto antes de llamar a esta función.
+# ------------------------------------------------------------
+def _build_image_proxy_headers(source: str, union_cookie: str = "") -> dict[str, str]:
+    headers = {
+        "User-Agent": "KITSUNARR image proxy",
+        "Accept": "image/avif,image/webp,image/png,image/jpeg,image/gif",
+        "Accept-Language": "en-US,en;q=0.5",
+        "Accept-Encoding": "identity",
+    }
+    if source == "unionfansub":
+        headers["Referer"] = "https://foro.unionfansub.com/"
+        if union_cookie and "\r" not in union_cookie and "\n" not in union_cookie:
+            headers["Cookie"] = union_cookie
+    else:
+        headers["Referer"] = "https://thetvdb.com/"
+    return headers
+
+
+# ------------------------------------------------------------
+# Consume de forma incremental una respuesta HTTP de imagen ya abierta. Recibe
+# httpx.Response, exige cuerpo sin Content-Encoding, valida MIME/Content-Length y
+# devuelve (bytes, MIME) solo si el stream crudo no está vacío ni supera 12 MiB;
+# mantiene como efecto únicamente el consumo acotado. Errores de transporte se
+# propagan al handler y depende de aiter_raw para no descomprimir antes del límite.
+# ------------------------------------------------------------
+async def _read_image_proxy_response(
+    response: httpx.Response,
+) -> Optional[tuple[bytes, str]]:
+    content_type = response.headers.get("Content-Type", "")
+    media_type = content_type.split(";", 1)[0].strip().lower()
+    if media_type not in IMAGE_PROXY_ALLOWED_MEDIA_TYPES:
+        return None
+    content_encoding = response.headers.get("Content-Encoding", "").strip().lower()
+    if content_encoding not in {"", "identity"}:
+        return None
+
+    declared_length = response.headers.get("Content-Length")
+    if declared_length is not None:
+        try:
+            declared_bytes = int(declared_length)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if declared_bytes < 0 or declared_bytes > IMAGE_PROXY_MAX_DECODED_BYTES:
+            return None
+
+    body = bytearray()
+    async for chunk in response.aiter_raw(chunk_size=IMAGE_PROXY_STREAM_CHUNK_BYTES):
+        if len(body) + len(chunk) > IMAGE_PROXY_MAX_DECODED_BYTES:
+            return None
+        body.extend(chunk)
+    if not body:
+        return None
+    return bytes(body), media_type
+
+# ------------------------------------------------------------
+# Valida los datos editables de una ficha. Pydantic recibe JSON y produce un DTO
+# sin I/O; parsed_season exige entero -1..Int32 para distinguir desconocida, S00 y
+# temporadas normales antes de que update_cache_entry persista los cambios.
 # ------------------------------------------------------------
 class CacheEditForm(BaseModel):
-    ai_translated_title: str
+    ai_translated_title: Optional[str] = PydanticField(default=None, max_length=500)
     description: Optional[str] = None
     reset_description_override: bool = False
-    tvdb_id: Optional[str] = None
-    parsed_season: Optional[int] = None
+    tvdb_id: Optional[str] = PydanticField(default=None, pattern=r'^[0-9]{1,10}$')
+    parsed_season: Annotated[StrictInt, PydanticField(ge=-1, le=2**31 - 1)] = -1
     is_batch: bool = False
     tags: Optional[str] = None
     reset_tags_override: bool = False
@@ -142,13 +318,24 @@ class CacheEditForm(BaseModel):
 
 # ------------------------------------------------------------
 # Prepara una fila TorrentCache para la WebUI y devuelve un dict serializable con
-# overrides manuales y freeleech efectivo. No modifica la fila ni hace I/O; deja
-# propagar errores de serialización de _model_dump. Depende de _model_dump,
-# _as_utc_naive_datetime, _utcnow_naive y del ownership de campos TorrentCache,
-# y mantiene compatibilidad con filas que solo tengan fecha freeleech legacy.
+# overrides manuales y freeleech efectivo, excluyendo download_url porque puede
+# contener una API key. No modifica la fila ni hace I/O; deja propagar errores de
+# serialización de _model_dump. Depende de _model_dump, _as_utc_naive_datetime,
+# _utcnow_naive y del ownership de campos TorrentCache, y mantiene compatibilidad
+# con filas que solo tengan fecha freeleech legacy. Lee maestro neutral si hay
+# Session asociada; proyecta campos sin doble escritura ni red.
+# Añade título publicable compartido con Torznab y nombres canónicos calculados,
+# conservando original/enriched/normalizado manual. Legacy no acredita canónico.
 # ------------------------------------------------------------
 def _enrich_torrent_for_ui(t: TorrentCache) -> dict:
     item = _model_dump(t)
+    item.pop("download_url", None)
+    item.update(torrent_projection(t, object_session(t)))
+    item.setdefault('canonical_title', None)
+    item.setdefault('display_title', None)
+    if 'publication_title' not in item:
+        item['publication_title'] = compose_publication_title(t.original_title,
+            t.enriched_title, season=item.get('parsed_season'))
     item["tracker_description"] = t.description
     item["tracker_tags"] = t.tags
     item["has_description_override"] = t.description_override is not None
@@ -250,89 +437,62 @@ def _apply_telemetry_to_torrent(torrent: TorrentCache, telemetry: dict | None) -
         torrent.eta = 8640000
 
 # ------------------------------------------------------------
-# Devuelve, sin entradas, un dict JSON con torrents sin vincular, series TVDB y
-# lista plana limitada y ordenada por published_at. Lee SQLite en una Session de
-# solo lectura, sin red ni escrituras; los errores DB/serialización se propagan al
-# handler global. Depende de Session/select, _model_dump y _enrich_torrent_for_ui.
+# Lee hasta 2000 fichas y proyecta identidad neutral sin doble escritura. Agrupa
+# maestros visibles y conserva fallback legacy solo si no existe decisión M5.
+# Sin red ni mutaciones; paginación completa de interfaz queda para M9.
 # ------------------------------------------------------------
 @router.get("/cache")
 async def get_torrent_cache():
     with Session(engine) as session:
-        unlinked_torrents_db = session.exec(
-            select(TorrentCache).where(
-                (TorrentCache.tvdb_id == None) | (TorrentCache.tvdb_status != "Listo")
-            ).order_by(desc(TorrentCache.published_at)).limit(1000)
-        ).all()
-
-        linked_tvdb_rows = session.exec(
-            select(TorrentCache.tvdb_id).where(
-                TorrentCache.tvdb_id != None, TorrentCache.tvdb_status == "Listo"
-            )
-        ).all()
-
-        linked_counts = {}
-        for tvdb_id in linked_tvdb_rows:
-            if not tvdb_id:
-                continue
-            linked_counts[tvdb_id] = linked_counts.get(tvdb_id, 0) + 1
-
-        linked_tvdb_ids = list(linked_counts.keys())
-
+        rows = session.exec(select(TorrentCache).order_by(desc(TorrentCache.published_at)).limit(2000)).all()
+        all_torrents = [_enrich_torrent_for_ui(row) for row in rows]
+        counts = {}
+        for item in all_torrents:
+            if item.get("tvdb_id") and item.get("tvdb_status") == "Listo":
+                key = (item.get("metadata_source"), item["tvdb_id"])
+                counts[key] = counts.get(key, 0) + 1
         linked_series = []
-        if linked_tvdb_ids:
-            series_db = session.exec(
-                select(TVDBCache).where(TVDBCache.tvdb_id.in_(linked_tvdb_ids))
-            ).all()
-            for s in series_db:
-                s_item = _model_dump(s)
-                s_item["linked_torrents_count"] = linked_counts.get(s.tvdb_id, 0)
-                linked_series.append(s_item)
-
-        all_torrents_db = session.exec(
-            select(TorrentCache).order_by(desc(TorrentCache.published_at)).limit(2000)
-        ).all()
-
-        results_unlinked = [_enrich_torrent_for_ui(t) for t in unlinked_torrents_db]
-        all_torrents = [_enrich_torrent_for_ui(t) for t in all_torrents_db]
-
-        return {
-            "success": True,
-            "unlinked_torrents": results_unlinked,
-            "linked_series": linked_series,
-            "torrents": all_torrents,
-        }
+        for (source, external), count in counts.items():
+            if source == "sonarr":
+                master = session.exec(select(Series).where(Series.tvdb_id == int(external))).first()
+                item = series_projection(session, master) if master else None
+            else:
+                item = None
+            if item:
+                item["linked_torrents_count"] = count
+                linked_series.append(item)
+        return {"success": True,
+                "unlinked_torrents": [item for item in all_torrents if not item.get("tvdb_id") or item.get("tvdb_status") != "Listo"][:1000],
+                "linked_series": linked_series, "torrents": all_torrents}
 
 # ------------------------------------------------------------
 # Devuelve la vista de una serie TVDB y sus torrents locales validados.
-# Recibe el tvdb_id de ruta, consulta TVDBCache/TorrentCache en una Session,
+# Recibe el tvdb_id de ruta, consulta Series/TorrentCache en una Session,
 # ordena por published_at y serializa overrides; responde error lógico si la
 # serie no existe y no produce escrituras ni llamadas remotas.
+# Prioriza catálogo neutral y proyecta compatibilidad sin copiar tablas TVDB.
 # ------------------------------------------------------------
 @router.get("/cache/series/{tvdb_id}")
 async def get_series_shelf(tvdb_id: str):
     with Session(engine) as session:
-        series = session.exec(select(TVDBCache).where(TVDBCache.tvdb_id == tvdb_id)).first()
-        if not series:
-            return {"success": False, "error": "Serie no encontrada"}
-
-        torrents = session.exec(
-            select(TorrentCache).where(
-                TorrentCache.tvdb_id == tvdb_id, TorrentCache.tvdb_status == "Listo"
-            ).order_by(desc(TorrentCache.published_at))
-        ).all()
-
-        return {
-            "success": True,
-            "series": _model_dump(series),
-            "torrents": [_enrich_torrent_for_ui(t) for t in torrents]
-        }
+        neutral = session.exec(select(Series).where(Series.tvdb_id == int(tvdb_id))).first() if tvdb_id.isdecimal() else None
+        if neutral:
+            rows = session.exec(select(TorrentCache).where(TorrentCache.series_id == neutral.id,
+                or_(TorrentCache.identification_status == "ready", TorrentCache.identity_source == "manual"))
+                .order_by(desc(TorrentCache.published_at))).all()
+            return {"success": True, "series": series_projection(session, neutral),
+                    "torrents": [_enrich_torrent_for_ui(row) for row in rows]}
+        return {"success": False, "error": "Serie no encontrada"}
 
 # ------------------------------------------------------------
-# Devuelve la ficha técnica por GUID y refresca qBittorrent cuando hay hash.
-# Separa lectura/config, await remoto y escritura corta; una respuesta válida vacía
-# marca not_found, mientras fallo qB conserva la última telemetría. Devuelve el
-# envelope de detalle, no eleva errores qB al cliente y depende de
+# Devuelve la ficha técnica por GUID, los cinco metadatos públicos seguros de su
+# serie Sonarr asociada y telemetría qB actualizada cuando hay hash. Recibe el GUID,
+# separa lectura/config, await remoto y escritura corta; una respuesta válida
+# vacía marca not_found, mientras un fallo qB conserva la última observación. No
+# expone download_url ni el resto de la fila TVDB, puede escribir telemetría y
+# devuelve error lógico si desaparece la ficha. Depende de _enrich_torrent_for_ui,
 # _load_qbittorrent_access/get_torrent_telemetry/_apply_telemetry_to_torrent.
+# Añade el título exacto del RSS calculado con sonarr_parser_title y tags efectivos.
 # ------------------------------------------------------------
 @router.get("/cache/torrent/{guid}")
 async def get_torrent_detail(guid: str):
@@ -370,64 +530,102 @@ async def get_torrent_detail(guid: str):
             session.refresh(t)
 
         item = _enrich_torrent_for_ui(t)
+        item["torznab_title"] = sonarr_parser_title(item["publication_title"],
+            tracker_metadata=t.tracker_metadata_json, tags=item["tags"],
+            has_tags_override=item["has_tags_override"])
         item["ratio"] = telemetry.get("ratio") if telemetry else None
-        if t.tvdb_id:
-            series = session.exec(select(TVDBCache).where(TVDBCache.tvdb_id == t.tvdb_id)).first()
-            if series:
-                item["tvdb_series_name_es"] = series.series_name_es
-
         return {"success": True, "torrent": item}
 
 # ------------------------------------------------------------
-# Actualiza los campos manuales de una ficha y devuelve un dict success/error.
-# Recibe GUID y CacheEditForm; los reset restauran ownership al tracker y un valor
-# efectivo idéntico no crea override. Escribe/commit en SQLite y puede crear una
-# task de fetch_full_tvdb_series mediante asyncio.create_task; una ficha ausente
-# es error lógico y los errores DB/task se propagan al handler global.
+# Comprueba si el selector ya dispone de un maestro acreditado. Lee SQLite
+# sin red; un ID nuevo o importado requiere preparar datos Sonarr al guardar.
 # ------------------------------------------------------------
-@router.put("/cache/{guid}")
-async def update_cache_entry(guid: str, data: CacheEditForm):
-    with Session(engine) as session:
-        t = session.exec(select(TorrentCache).where(TorrentCache.guid == guid)).first()
-        if not t:
-            return {"success": False}
+def _needs_series_for_edit(db_engine, external):
+    with catalog_session(db_engine) as session:
+        return session.exec(select(Series.id).where(Series.tvdb_id == external, Series.origin != 'imported',
+            Series.identity_verified_at.is_not(None))).first() is None
 
-        linked_tvdb_id = None
-        provided_fields = getattr(data, "model_fields_set", None)
-        if provided_fields is None:
-            provided_fields = getattr(data, "__fields_set__", set())
 
-        t.ai_translated_title = data.ai_translated_title
-        effective_description = t.description_override if t.description_override is not None else t.description
+# ------------------------------------------------------------
+# Guarda valores manuales y vínculo en una transacción. Si hubo red, comprueba
+# que el torrent sigue en la revisión inicial antes de materializar el maestro.
+# No abre HTTP; los resets mantienen propiedad tracker y un fallo revierte todo.
+# ------------------------------------------------------------
+def _save_cache_edit(db_engine, guid, data, *, snapshot=None, staged=None, invalidate_catalog=False):
+    with catalog_session(db_engine, write=True) as session:
+        t = session.get(TorrentCache, guid)
+        if t is None:
+            return False
+        if staged is not None:
+            if input_fingerprint(t) != snapshot.fingerprint or staged.connection != snapshot.connection:
+                raise CatalogError('changed')
+            store_staged_series(session, staged, invalidate_catalog=invalidate_catalog)
+        before = identity_inputs(t)
+        provided = data.model_fields_set
+        effective = t.description_override if t.description_override is not None else t.description
         if data.reset_description_override:
             t.description_override = None
-        elif "description" in provided_fields and data.description != effective_description:
+        elif "description" in provided and data.description != effective:
             t.description_override = data.description
-        t.parsed_season = data.parsed_season
-        t.is_batch = data.is_batch
-
         effective_tags = t.tags_override if t.tags_override is not None else t.tags
         if data.reset_tags_override:
             t.tags_override = None
-        elif "tags" in provided_fields and data.tags != effective_tags:
+        elif "tags" in provided and data.tags != effective_tags:
             t.tags_override = data.tags
+        if "is_batch" in provided:
+            t.is_batch = data.is_batch
         if data.rename_mapping is not None:
             t.rename_mapping = data.rename_mapping
+        invalidate_inputs(session, t, before)
+        session.add(t)
+        session.flush()
+        if "ai_translated_title" in provided or "parsed_season" in provided:
+            apply_normalization_decision(session, guid, NormalizationDecision(
+                normalized_title=(clean_release_text(data.ai_translated_title) if data.ai_translated_title is not None else None) if "ai_translated_title" in provided else t.normalized_title,
+                parsed_season=data.parsed_season if "parsed_season" in provided else t.parsed_season,
+                source="manual"))
+            session.refresh(t)
+        if "tvdb_id" in provided:
+            current = session.get(Series, t.series_id) if t.series_id else None
+            selected = str(current.tvdb_id) if current else None
+            if data.tvdb_id != selected or t.identity_source != "manual" or staged is not None:
+                manual_identity(session, t, data.tvdb_id)
+    return True
 
-        if data.tvdb_id:
-            t.tvdb_id = data.tvdb_id
-            t.tvdb_status = "Listo"
-            linked_tvdb_id = data.tvdb_id
 
-        session.commit()
-
-    if linked_tvdb_id:
-        asyncio.create_task(fetch_full_tvdb_series(linked_tvdb_id))
-
+# ------------------------------------------------------------
+# Confirma edición manual. Solo el guardado de un candidato nuevo consulta a
+# Sonarr; se prepara sin sesión viva. ValueError/error tipado conserva la ficha
+# previa. Wake tras commit y respuesta segura de éxito o ausencia.
+# ------------------------------------------------------------
+@router.put("/cache/{guid}")
+async def update_cache_entry(guid: str, data: CacheEditForm, request: Request = None):
+    try:
+        external = request_id(int(data.tvdb_id)) if data.tvdb_id else None
+        if external and await database_call(_needs_series_for_edit, engine, external):
+            catalog = getattr(request.app.state, 'sonarr_catalog', None) if request else None
+            if catalog is None:
+                return {"success": False, "error": "El catálogo Sonarr todavía no está disponible."}
+            snapshot = await database_call(prepare_identity, engine, guid)
+            if snapshot is None:
+                return {"success": False, "error": "Ficha no encontrada."}
+            staged = await catalog.prepare_series(external)
+            if staged is None:
+                raise SonarrError('not_found')
+            saved = await catalog.commit_staged(staged, _save_cache_edit, guid, data, snapshot=snapshot)
+        else:
+            saved = await database_call(_save_cache_edit, engine, guid, data)
+    except (ValueError, SonarrError, CatalogError) as error:
+        return {"success": False, "error": str(error)}
+    if not saved:
+        return {"success": False, "error": "Ficha no encontrada."}
+    wake_worker("edición de ficha")
     return {"success": True}
 
 # ------------------------------------------------------------
-# Elimina una ficha torrent de la caché local de Kitsunarr.
+# Elimina ficha, pool de hipótesis y candidatos legacy/neutrales incluso con
+# FKs legacy desactivadas, en una transacción sin red. No
+# modifica qB ni metainfo; devuelve False si falta y propaga fallo SQL con rollback.
 # ------------------------------------------------------------
 @router.delete("/cache/{guid}")
 async def delete_cache_entry(guid: str):
@@ -437,6 +635,8 @@ async def delete_cache_entry(guid: str):
             logger.info(
                 f"🗑️ [CACHE] Eliminando ficha torrent: ID={t.guid} | Título='{(t.original_title or 'Sin título').strip()}' | TVDB={t.tvdb_id or 'Sin vincular'}"
             )
+            session.execute(delete(TorrentSeriesCandidate).where(TorrentSeriesCandidate.torrent_guid == guid))
+            session.execute(delete(TorrentCandidatePool).where(TorrentCandidatePool.torrent_guid == guid))
             session.delete(t)
             session.commit()
             logger.info(f"✅ [CACHE] Ficha torrent eliminada: ID={guid}")
@@ -445,216 +645,175 @@ async def delete_cache_entry(guid: str):
     return {"success": False}
 
 # ------------------------------------------------------------
-# Persiste en una transacción breve los resultados ya obtenidos de un indexador
-# y devuelve los DTO enriquecidos de la WebUI. Recibe payloads normalizados,
-# configuración separada de la Session y URL pública; puede escribir/actualizar
-# TorrentCache, propaga fallos SQLite al endpoint y depende de los helpers de
-# fechas, tamaños, metadata y ownership. No realiza ninguna petición de red.
+# Adapta snapshots al mismo writer que Torznab dentro de una transacción corta.
+# Recibe lote acotado, indexador y URL; devuelve DTOs sin ORM/secretos. Sin HTTP;
+# BEGIN IMMEDIATE serializa altas concurrentes y error revierte el lote. La
+# proyección se calcula dentro de Session y preserva maestro/ownership neutral.
+# Interactiva nunca siembra identidad desde consulta: solo persiste el raspado.
 # ------------------------------------------------------------
 def _persist_interactive_search_results(
     results: list[dict],
     indexer_identifier: str,
     indexer_name: str,
     base_url: str,
+    search_context=None,
 ) -> list[dict]:
-    result_guids = [str(item.get("guid")) for item in results if item.get("guid")]
-    rendered_results: list[dict] = []
-
-    with Session(engine) as session:
-        existing_by_guid: dict[str, TorrentCache] = {}
-        if result_guids:
-            existing_rows = session.exec(
-                select(TorrentCache).where(TorrentCache.guid.in_(result_guids))
-            ).all()
-            existing_by_guid = {row.guid: row for row in existing_rows}
-
+    rendered_results = []
+    with catalog_session(engine, write=True) as session:
         for result in results:
-            guid = str(result.get("guid") or "").strip()
-            if not guid:
+            if not result.get("guid"):
                 continue
+            row, created, updated = upsert_search_snapshot(
+                session, result, indexer_identifier, indexer_name, base_url)
+            logger.info("[CACHE] [UI] Snapshot | guid=%s | creado=%s | actualizado=%s",
+                        row.guid, created, updated)
+            item = _enrich_torrent_for_ui(row)
+            rendered_results.append(item)
+    return rendered_results
 
-            db_torrent = existing_by_guid.get(guid)
-            fallback_title = str(
-                result.get("original_title") or result.get("title") or f"Torrent {guid}"
-            ).strip()
-            logger.info(
-                f"📦 [CACHE] [UI] {'HIT' if db_torrent else 'MISS'} | "
-                f"ID={guid} | Título='{fallback_title}'"
+
+# ------------------------------------------------------------
+# Relee solo GUIDs de esta búsqueda para presentar decisiones confirmadas por
+# el worker durante el raspado. SELECT/DTOs, sin red ni cambios de frescura o
+# identidad. Omite borrados concurrentes; database_call posee el thread/sesión.
+# ------------------------------------------------------------
+def _refresh_interactive_search_results(guids):
+    refreshed = []
+    with catalog_session(engine) as session:
+        for guid in guids:
+            row = session.get(TorrentCache, guid)
+            if row is None:
+                continue
+            item = _enrich_torrent_for_ui(row)
+            refreshed.append(item)
+    return refreshed
+
+
+class CachedSearchForm(BaseModel):
+    guids: list[Annotated[StrictStr, PydanticField(min_length=1, max_length=500)]] = PydanticField(max_length=200)
+
+
+# ------------------------------------------------------------
+# Relee hasta200GUIDs al restaurar una búsqueda guardada en navegador. Solo SQL
+# mediante lector compartido, sin tracker/qB/IA ni nuevos jobs. Omite borrados,
+# deduplica IDs y devuelve DTOs actuales sin enlaces secretos; no guarda estado.
+# Body validado por CachedSearchForm; errores SQL siguen al handler global.
+# ------------------------------------------------------------
+@router.post('/search/cached')
+async def refresh_cached_search(data: CachedSearchForm, response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    rows = await database_call(_refresh_interactive_search_results, tuple(dict.fromkeys(data.guids)))
+    return {'success': True, 'results': rows}
+
+
+# ------------------------------------------------------------
+# Produce fichas interactivas sin retener Request/ORM. Recibe contexto literal,
+# configuración copiada y plazo operativo. Writer confirma y despierta worker;
+# emite/retiene solo GUIDs tras commit, sin cortar por cantidad. Conserva
+# parciales y drena SQL si se cancela; plazo operativo limita la vida del trabajo.
+# ------------------------------------------------------------
+async def _collect_interactive_search(context, active_indexers, base_url, deadline, emit=None):
+    q = context.tracker_query
+    all_results: list[dict] = []
+    seen_guids = set()
+    completed_indexers = 0
+    partial = False
+    for indexer_config in active_indexers:
+        if asyncio.get_running_loop().time() >= deadline:
+            partial = True
+            break
+        indexer = indexer_manager.get_indexer(indexer_config['identifier'])
+        if not indexer:
+            partial = True
+            continue
+
+        cookie = (
+            decrypt_secret(indexer_config['cookie_string'])
+            if indexer_config['cookie_string']
+            else ""
+        )
+        try:
+            # ------------------------------------------------
+            # Guarda UNA ficha del proveedor actual y avisa tras commit/drenaje.
+            # Dedupe por GUID de la petición; no crea tasks ni atribuye identidad
+            # por texto interactivo. Fallos propagan al adaptador/contexto.
+            # ------------------------------------------------
+            async def consume(result):
+                guid = result.get('guid')
+                if not guid or guid in seen_guids:
+                    return
+                try:
+                    rendered = await database_call(_persist_interactive_search_results,
+                        [result], indexer_config['identifier'], indexer_config['name'], base_url,
+                        search_context=context)
+                finally:
+                    wake_worker('ficha confirmada o escritura drenada desde búsqueda interactiva')
+                if rendered:
+                    logger.info('Ficha confirmada y worker avisado | guid=%s | origen=interactiva',
+                        guid, extra={'category': 'CACHE'})
+                    seen_guids.add(guid)
+                    all_results.append({'guid': guid})
+                    if emit is not None:
+                        emit(guid)
+
+            # Aliases acreditados comparten deadline y se deduplican antes de SQL.
+            remote_results = await search_context_indexer(indexer, context, cookie, deadline, on_result=consume)
+            partial = partial or remote_results.partial
+            for result in remote_results:
+                await consume(result)
+            completed_indexers += 1
+        except asyncio.CancelledError:
+            wake_worker("búsqueda interactiva cancelada tras posible persistencia")
+            raise
+        except Exception as error:
+            partial = True
+            logger.error(
+                "Error en búsqueda interactiva | indexador=%s | motivo=%s",
+                indexer_config['name'],
+                type(error).__name__,
+                extra={"category": "SEARCH"},
             )
 
-            if db_torrent is None:
-                incoming_metadata = result.get("tracker_metadata")
-                tracker_metadata_json = (
-                    merge_tracker_metadata_json(None, incoming_metadata)
-                    if isinstance(incoming_metadata, dict)
-                    else result.get("tracker_metadata_json")
-                )
-                freeleech_is_observed = (
-                    "freeleech_present" in result
-                    and result.get("freeleech_present") is not None
-                )
-                incoming_freeleech = (
-                    bool(result.get("freeleech_present"))
-                    if freeleech_is_observed
-                    else None
-                )
-                db_torrent = TorrentCache(
-                    guid=guid,
-                    source_guid=(
-                        str(result.get("source_guid")).strip()
-                        if result.get("source_guid") is not None
-                        else None
-                    ),
-                    tracker_title=result.get("tracker_title"),
-                    original_title=result.get("original_title") or fallback_title,
-                    enriched_title=result.get("title") or fallback_title,
-                    description=result.get("description"),
-                    poster_url=result.get("poster_url"),
-                    forum_url=result.get("forum_url"),
-                    screenshots_json=result.get("screenshots_json"),
-                    tracker_metadata_json=tracker_metadata_json,
-                    file_entries_json=result.get("file_entries_json"),
-                    fansub_name=(
-                        result.get("fansub_name") or result.get("fansub") or indexer_name
-                    ),
-                    indexer=indexer_identifier,
-                    download_url=f"{base_url}/api/download/{guid}_base",
-                    published_at=_as_utc_naive_datetime(result.get("published_at")),
-                    last_scraped_at=_as_utc_naive_datetime(result.get("last_scraped_at")),
-                    scrape_revision=int(result.get("scrape_revision") or 0),
-                    tracker_freeleech=incoming_freeleech,
-                    freeleech_until=(
-                        _as_utc_naive_datetime(result.get("freeleech_until"))
-                        if incoming_freeleech is not False
-                        else None
-                    ),
-                    size_bytes=_normalize_tracker_size_bytes(result.get("size_bytes")),
-                    tracker_seeders=result.get("tracker_seeders", result.get("seeders")),
-                    tracker_leechers=result.get("tracker_leechers", result.get("leechers")),
-                    raw_filenames=result.get("raw_filenames"),
-                    tags=result.get("tags"),
-                )
-                session.add(db_torrent)
-                existing_by_guid[guid] = db_torrent
-            else:
-                updated = False
-                incoming_source_guid = str(result.get("source_guid") or "").strip()
-                if incoming_source_guid and db_torrent.source_guid != incoming_source_guid:
-                    db_torrent.source_guid = incoming_source_guid
-                    updated = True
+    wake_worker(f"búsqueda interactiva '{q}'")
+    return all_results, partial, bool(partial and not completed_indexers and not all_results)
 
-                for field_name in (
-                    "tracker_title",
-                    "description",
-                    "poster_url",
-                    "forum_url",
-                    "screenshots_json",
-                    "file_entries_json",
-                    "tracker_seeders",
-                    "tracker_leechers",
-                ):
-                    incoming_value = result.get(field_name)
-                    if incoming_value is not None and getattr(db_torrent, field_name) != incoming_value:
-                        setattr(db_torrent, field_name, incoming_value)
-                        updated = True
 
-                incoming_metadata = result.get("tracker_metadata")
-                if isinstance(incoming_metadata, dict):
-                    merged_metadata = merge_tracker_metadata_json(
-                        db_torrent.tracker_metadata_json,
-                        incoming_metadata,
-                    )
-                    if db_torrent.tracker_metadata_json != merged_metadata:
-                        db_torrent.tracker_metadata_json = merged_metadata
-                        updated = True
-
-                for field_name in ("published_at", "last_scraped_at"):
-                    incoming_datetime = _as_utc_naive_datetime(result.get(field_name))
-                    if (
-                        incoming_datetime is not None
-                        and getattr(db_torrent, field_name) != incoming_datetime
-                    ):
-                        setattr(db_torrent, field_name, incoming_datetime)
-                        updated = True
-
-                if "freeleech_present" in result and result.get("freeleech_present") is not None:
-                    incoming_freeleech = bool(result.get("freeleech_present"))
-                    incoming_expiry = (
-                        _as_utc_naive_datetime(result.get("freeleech_until"))
-                        if incoming_freeleech
-                        else None
-                    )
-                    if db_torrent.tracker_freeleech != incoming_freeleech:
-                        db_torrent.tracker_freeleech = incoming_freeleech
-                        updated = True
-                    if db_torrent.freeleech_until != incoming_expiry:
-                        db_torrent.freeleech_until = incoming_expiry
-                        updated = True
-
-                incoming_size = _normalize_tracker_size_bytes(result.get("size_bytes"))
-                if incoming_size is not None and db_torrent.size_bytes != incoming_size:
-                    db_torrent.size_bytes = incoming_size
-                    updated = True
-                if result.get("title") and db_torrent.enriched_title != result.get("title"):
-                    db_torrent.enriched_title = result.get("title")
-                    updated = True
-                if (
-                    result.get("original_title")
-                    and db_torrent.original_title != result.get("original_title")
-                ):
-                    db_torrent.original_title = result.get("original_title")
-                    updated = True
-                if result.get("raw_filenames") and not db_torrent.raw_filenames:
-                    db_torrent.raw_filenames = result.get("raw_filenames")
-                    updated = True
-                if result.get("tags") and not db_torrent.tags:
-                    db_torrent.tags = result.get("tags")
-                    updated = True
-                try:
-                    incoming_revision = max(0, int(result.get("scrape_revision")))
-                except (TypeError, ValueError):
-                    incoming_revision = None
-                if (
-                    incoming_revision is not None
-                    and incoming_revision > int(db_torrent.scrape_revision or 0)
-                ):
-                    db_torrent.scrape_revision = incoming_revision
-                    updated = True
-                incoming_fansub = (
-                    result.get("fansub_name") or result.get("fansub") or indexer_name
-                )
-                if incoming_fansub and db_torrent.fansub_name != incoming_fansub:
-                    db_torrent.fansub_name = incoming_fansub
-                    updated = True
-                if updated:
-                    session.add(db_torrent)
-
-            item = _enrich_torrent_for_ui(db_torrent)
-            if db_torrent.tvdb_id:
-                tvdb_series = session.exec(
-                    select(TVDBCache).where(TVDBCache.tvdb_id == db_torrent.tvdb_id)
-                ).first()
-                item["tvdb_series_name_es"] = tvdb_series.series_name_es if tvdb_series else None
-            else:
-                item["tvdb_series_name_es"] = None
-            rendered_results.append(item)
-
-        session.commit()
-
-    return rendered_results
+# ------------------------------------------------------------
+# Adapta búsqueda interactiva al supervisor; valores copiados sin Request ni
+# credenciales en URLs. Retorna flags, emite GUIDs y libera DTOs al terminar.
+# ------------------------------------------------------------
+async def _run_interactive_search(context, active_indexers, base_url, emit, deadline):
+    _, partial, failed = await _collect_interactive_search(
+        context, active_indexers, base_url, deadline, emit)
+    return partial, failed
 
 
 # ------------------------------------------------------------
 # Ejecuta una búsqueda interactiva en los indexadores activos y devuelve los
 # DTOs persistidos para la WebUI. Recibe consulta + Request, hace I/O remoto sin
-# retener conexiones SQLite y después usa transacciones cortas por indexador;
+# retener conexiones SQLite y usa transacciones cortas por ficha obtenida;
 # aísla errores de red/parser/DB por proveedor en logs, despierta el worker y
 # depende del manager, credenciales cifradas y _persist_interactive_search_results.
+# Comparte prefiltro con Torznab, pero permite hasta15min para trabajo interactivo;
+# no está sujeta al presupuesto90s de Arr. No pagina la vista legacy pero
+# recorre todas las páginas/aliases permitidas por el plazo operativo. Informa
+# fallos/parcial sin exponer cuerpos; DTOs completos solo en lectura de respuesta.
+# SearchJobs conserva trabajo tras desconexión/plazo HTTP; lifespan cancela y
+# drena SQL antes de cerrar worker. No reanuda tras reiniciar la aplicación.
+# Cada commit despierta worker antes de avanzar de página. Relectura final
+# refleja decisiones recientes sin esperar identificación ni sembrar candidatos.
 # ------------------------------------------------------------
 @router.get("/search/interactive")
 @router.get("/search")
 async def interactive_ui_search(q: str, request: Request):
-    logger.info(f"🔎 [SEARCH] Búsqueda iniciada interactivamente: '{q}'")
+    deadline = asyncio.get_running_loop().time() + WORK_SECONDS
+    try:
+        context = parse_search(getattr(request, "query_params", {"q": q}), interactive=True)
+        catalog = getattr(getattr(getattr(request, "app", None), "state", None), "sonarr_catalog", None)
+        context = await resolve_search(context, engine, catalog)
+    except SearchError as exc:
+        return {"success": False, "error": str(exc), "code": exc.code}
+    logger.info("🔎 [SEARCH] Búsqueda interactiva | origen=%s", context.source)
 
     with Session(engine) as session:
         active_indexers = session.exec(
@@ -663,6 +822,8 @@ async def interactive_ui_search(q: str, request: Request):
             )
         ).all()
         has_configured_indexers = bool(session.exec(select(IndexerConfig)).first())
+        active_indexers = [dict(identifier=row.identifier, name=row.name,
+            cookie_string=row.cookie_string) for row in active_indexers]
 
     if not active_indexers:
         if has_configured_indexers:
@@ -676,120 +837,106 @@ async def interactive_ui_search(q: str, request: Request):
         return {"success": False, "error": "No hay indexadores configurados todavía."}
 
     base_url = str(request.base_url).rstrip("/")
-    all_results: list[dict] = []
-    for indexer_config in active_indexers:
-        indexer = indexer_manager.get_indexer(indexer_config.identifier)
-        if not indexer:
-            continue
-
-        cookie = (
-            decrypt_secret(indexer_config.cookie_string)
-            if indexer_config.cookie_string
-            else ""
-        )
-        try:
-            remote_results = await indexer.search(q, cookie)
-            all_results.extend(_persist_interactive_search_results(
-                remote_results,
-                indexer_config.identifier,
-                indexer_config.name,
-                base_url,
-            ))
-        except Exception as error:
-            logger.error(f"Error Búsqueda {indexer_config.name}: {error}")
-
-    wake_worker(f"búsqueda interactiva '{q}'")
-    return {"success": True, "results": all_results}
+    supervisor = getattr(getattr(getattr(request, 'app', None), 'state', None), 'search_jobs', None)
+    try:
+        if isinstance(supervisor, SearchJobs):
+            key = search_key(context, active_indexers, (str(engine.url), base_url), None)
+            snapshot = await supervisor.collect(key,
+                bind(_run_interactive_search, context, active_indexers, base_url), deadline)
+            guids, partial, failed = snapshot.guids, snapshot.partial, snapshot.failed
+        else:
+            all_results, partial, failed = await _collect_interactive_search(
+                context, active_indexers, base_url, deadline)
+            guids = [row['guid'] for row in all_results]
+    except SearchBusy as error:
+        return {'success': False, 'error': str(error), 'partial': True, 'code': 'busy'}
+    if failed and not guids:
+        return {'success': False, 'error': 'Los indexadores no pudieron completar la búsqueda.', 'partial': True}
+    all_results = await database_call(_refresh_interactive_search_results, guids)
+    filtered = []
+    for row in all_results:
+        checked = dict(row)
+        if row.get('metadata_source') == 'sonarr' and row.get('tvdb_id'):
+            checked['confirmed_tvdb_id'] = int(row['tvdb_id'])
+        if matches_search(checked, context):
+            filtered.append(row)
+    return {"success": True, "results": filtered, "partial": partial}
 
 # ------------------------------------------------------------
-# Proxy de imágenes para mostrar pósters de trackers y TheTVDB en
-# la UI evitando problemas de cookies, referer o imágenes inválidas.
+# Proxifica una imagen remota para la WebUI. Recibe la query url y devuelve bytes
+# solo desde HTTPS allowlisted de Union Fansub/TheTVDB, o el PNG local ante URL,
+# redirect, HTTP, MIME, tamaño o stream inválido. Abre un AsyncClient acotado,
+# sigue manualmente hasta tres redirects validando cada salto, lee un máximo
+# descodificado de 12 MiB bajo un deadline total de 20 s y carga la cookie solo
+# para peticiones Union; nunca conserva clientes/cuerpos ni reenvía esa credencial
+# a TVDB. Depende de asyncio.timeout y de los helpers de validación, cabeceras,
+# lectura incremental y fallback anteriores.
 # ------------------------------------------------------------
 @router.get("/poster")
 async def proxy_poster(url: str):
-    if not url:
+    validated = _validate_image_proxy_url(url)
+    if not validated:
         return _poster_fallback_response()
 
-    if _is_placeholder_poster_url(url):
+    current_url, current_source = validated
+    if current_source == "unionfansub" and _is_placeholder_poster_url(current_url):
         return _poster_fallback_response()
 
-    is_tvdb = "thetvdb.com" in url.lower()
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:144.0) Gecko/20100101 Firefox/144.0",
-        "Accept": "image/avif,image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5",
-        "Accept-Language": "en-US,en;q=0.5",
-        "Accept-Encoding": "gzip, deflate, br",
-        "Connection": "keep-alive",
-        "Sec-Fetch-Dest": "image",
-        "Sec-Fetch-Mode": "no-cors",
-        "Sec-Fetch-Site": "cross-site"
-    }
-
-    if is_tvdb:
-        headers["Referer"] = "https://thetvdb.com/"
-    else:
-        headers["Referer"] = "https://foro.unionfansub.com/"
-        with Session(engine) as session:
-            idx = session.exec(select(IndexerConfig).where(IndexerConfig.identifier == "unionfansub")).first()
-            if idx and idx.cookie_string:
-                headers["Cookie"] = decrypt_secret(idx.cookie_string)
+    union_cookie = ""
+    union_cookie_loaded = False
+    redirects_followed = 0
 
     try:
-        async with httpx.AsyncClient(follow_redirects=True) as client:
-            resp = await client.get(url, headers=headers, timeout=10.0)
-            resp.raise_for_status()
-            final_url = str(resp.url)
-            if _is_placeholder_poster_url(final_url):
-                return _poster_fallback_response()
-            content_type = resp.headers.get("Content-Type", "image/jpeg")
-            return Response(content=resp.content, media_type=content_type)
-    except Exception as e:
-        logger.error(f"❌ Error proxificando la imagen ({url}): {e}")
+        async with httpx.AsyncClient(
+            follow_redirects=False,
+            timeout=IMAGE_PROXY_TIMEOUT,
+            limits=IMAGE_PROXY_LIMITS,
+        ) as client:
+            async with asyncio.timeout(IMAGE_PROXY_TOTAL_TIMEOUT_SECONDS):
+                while True:
+                    if current_source == "unionfansub" and not union_cookie_loaded:
+                        union_cookie = _load_unionfansub_image_proxy_cookie()
+                        union_cookie_loaded = True
+
+                    client.cookies.clear()
+                    headers = _build_image_proxy_headers(current_source, union_cookie)
+                    async with client.stream("GET", current_url, headers=headers) as response:
+                        if response.status_code in IMAGE_PROXY_REDIRECT_STATUSES:
+                            location = response.headers.get("Location")
+                            if not location or redirects_followed >= IMAGE_PROXY_MAX_REDIRECTS:
+                                return _poster_fallback_response()
+
+                            redirect_url = str(response.url.join(location))
+                            validated_redirect = _validate_image_proxy_url(redirect_url)
+                            if not validated_redirect:
+                                return _poster_fallback_response()
+
+                            current_url, current_source = validated_redirect
+                            if (
+                                current_source == "unionfansub"
+                                and _is_placeholder_poster_url(current_url)
+                            ):
+                                return _poster_fallback_response()
+                            redirects_followed += 1
+                            continue
+
+                        response.raise_for_status()
+                        proxied_image = await _read_image_proxy_response(response)
+                        if not proxied_image:
+                            return _poster_fallback_response()
+
+                        body, media_type = proxied_image
+                        return Response(
+                            content=body,
+                            media_type=media_type,
+                            headers={"X-Content-Type-Options": "nosniff"},
+                        )
+    except Exception as error:
+        logger.warning(
+            "⚠️ Proxy de imagen devolvió fallback tras un error %s.",
+            type(error).__name__,
+        )
         return _poster_fallback_response()
-
-# ------------------------------------------------------------
-# Exporta el module solicitado (torrents, tvdb o bundle) y devuelve una Response
-# JSON descargable. Lee SQLite y serializa en memoria sin modificar datos ni hacer
-# red; errores DB/JSON se propagan. Depende de los tres exporters relacionales,
-# Session, json.dumps y _utcnow_naive para contenido, nombre y fecha del fichero.
-# ------------------------------------------------------------
-@router.get("/cache/export")
-async def export_database(module: str = "bundle"):
-    with Session(engine) as session:
-        if module == "torrents":
-            data = export_torrents_only(session)
-        elif module == "tvdb":
-            data = export_tvdb_only(session)
-        else:
-            data = export_full_bundle(session)
-
-    payload = json.dumps(data, ensure_ascii=False, indent=4)
-    filename = f"kitsunarr_{module}_{_utcnow_naive().strftime('%Y%m%d_%H%M%S')}.json"
-    return Response(
-        content=payload,
-        media_type="application/json",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'}
-    )
-
-# ------------------------------------------------------------
-# Importa un respaldo JSON de Kitsunarr y reconstruye las relaciones
-# de caché, TVDB y torrents usando la URL actual del servicio.
-# ------------------------------------------------------------
-@router.post("/cache/import")
-async def import_database(request: Request, file: UploadFile = File(...)):
-    try:
-        contents = await file.read()
-        data = json.loads(contents.decode("utf-8"))
-        base_url = str(request.base_url).rstrip("/")
-        result = await import_relational_data(data, base_url)
-        return {"success": True, "imported": result.get("counts", {})}
-    except json.JSONDecodeError:
-        return {"success": False, "error": "El archivo no es un JSON válido."}
-    except ValueError as e:
-        return {"success": False, "error": str(e)}
-    except Exception as e:
-        logger.error(f"❌ Error durante la importación: {e}")
-        return {"success": False, "error": str(e)}
 
 # ------------------------------------------------------------
 # Devuelve los torrents visibles para emparejamiento manual. Lee y descifra config
@@ -932,6 +1079,37 @@ async def _release_rehydrate_task(task: Optional[asyncio.Task]) -> None:
     async with _rehydrate_jobs_lock:
         if _rehydrate_active_task is task:
             _rehydrate_active_task = None
+
+
+# ------------------------------------------------------------
+# Cancela y espera la rehidratación activa durante el apagado. No recibe datos y
+# devuelve si encontró trabajo; marca la solicitud bajo lock, cancela la Task para
+# no prolongar el shutdown y deja que _run_rehydrate_job publique el terminal
+# cancelled antes de liberar su referencia. Si solo existe un slot queued sin Task,
+# lo finaliza directamente. No hace red nueva ni borra progreso confirmado.
+# ------------------------------------------------------------
+async def cancel_active_rehydrate_task() -> bool:
+    async with _rehydrate_jobs_lock:
+        task = _rehydrate_active_task
+        job_id = (
+            str(_rehydrate_active_job.get("job_id"))
+            if _rehydrate_active_job and _rehydrate_active_job.get("job_id")
+            else None
+        )
+        if _rehydrate_active_job:
+            _rehydrate_active_job["cancel_requested"] = True
+            _rehydrate_active_job["message"] = "Deteniendo por apagado de Kitsunarr"
+
+    if task is not None and not task.done():
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    elif job_id:
+        await _finish_rehydrate_job(
+            job_id,
+            "cancelled",
+            {"message": "Rehidratación detenida por apagado de Kitsunarr"},
+        )
+    return bool(task is not None or job_id)
 
 # ------------------------------------------------------------
 # Mueve el job activo a su único slot terminal y libera active. Recibe un
@@ -1115,9 +1293,13 @@ def _load_rehydrate_context(guid: str) -> tuple[Optional[dict], Optional[str]]:
 # ------------------------------------------------------------
 # Persiste para GUID un payload tracker válido con scraped_at y devuelve
 # (aceptado, modificado). Escribe/commit frescura y campos observados en SQLite,
-# preservando manual/IA/TVDB/qB; rechaza con (False, False) evidencia, identidad,
+# preservando decisiones manuales/qB y valores previos. Invalida estados/candidatos
+# automáticos M5 si cambia contenido efectivo, no solo frescura; rechaza evidencia, identidad,
 # fecha o tamaño inválidos y propaga errores DB. Depende de los normalizadores,
-# _resolve_source_guid_for_rehydrate y merge_tracker_metadata_json.
+# _resolve_source_guid_for_rehydrate, invalidate_inputs y merge_tracker_metadata_json.
+# Rehydrate explícito reabre normalización automática aun con archivos idénticos
+# para aplicar reglas nuevas sin reidentificar ready; ausencia observada de hilo limpia
+# URL legacy incorrecta sin borrar campos opcionales que no se pudieron observar.
 # ------------------------------------------------------------
 def _merge_rehydrate_payload(guid: str, payload: dict, scraped_at: datetime) -> tuple[bool, bool]:
     is_structurally_valid = payload.get(
@@ -1166,6 +1348,7 @@ def _merge_rehydrate_payload(guid: str, payload: dict, scraped_at: datetime) -> 
             return False, False
 
         expected_source_guid = _resolve_source_guid_for_rehydrate(torrent)
+        previous_inputs = identity_inputs(torrent)
         incoming_source_guid = str(payload.get("source_guid") or "").strip()
         incoming_tracker_title = str(payload.get("tracker_title") or payload.get("title") or "").strip()
         incoming_size_bytes = _normalize_tracker_size_bytes(payload.get("size_bytes"))
@@ -1187,7 +1370,8 @@ def _merge_rehydrate_payload(guid: str, payload: dict, scraped_at: datetime) -> 
                 field_name == "freeleech_until"
                 and isinstance(payload.get("freeleech_present"), bool)
             )
-            if incoming_value is None and not clears_observed_freeleech_expiry:
+            clears_observed_forum = field_name == 'forum_url' and observed_fields is not None and 'forum_url' in observed_fields
+            if incoming_value is None and not (clears_observed_freeleech_expiry or clears_observed_forum):
                 continue
             if field_name == "size_bytes":
                 incoming_value = incoming_size_bytes
@@ -1224,6 +1408,10 @@ def _merge_rehydrate_payload(guid: str, payload: dict, scraped_at: datetime) -> 
         if normalized_scraped_at is None:
             return False, False
         torrent.last_scraped_at = normalized_scraped_at
+        invalidate_inputs(session, torrent, previous_inputs)
+        if torrent.normalization_source != 'manual':
+            torrent.normalization_status = 'pending'
+            torrent.normalization_next_retry_at = None
         session.add(torrent)
         session.commit()
         return True, changed
@@ -1248,9 +1436,9 @@ async def _record_rehydrate_progress(job_id: str, counters: dict, processed: int
 # Ejecuta secuencialmente un job con un AsyncClient compartido, sesiones DB
 # cortas alrededor del I/O y commit independiente por ficha. Recibe UUID y
 # selección efímera y no devuelve datos; realiza red/DB, actualiza progreso y
-# cancelación, aísla fallos por ficha y convierte un fallo global en terminal
-# failed. Depende del indexer, helpers de lifecycle/merge y siempre cierra el
-# cliente/libera la referencia fuerte de su asyncio.Task.
+# cancelación, aísla fallos por ficha y convierte fallo global o cancelación de
+# shutdown en terminal failed/cancelled. Depende del indexer y helpers de
+# lifecycle/merge; siempre cierra el cliente y libera la referencia de su Task.
 # ------------------------------------------------------------
 async def _run_rehydrate_job(job_id: str, wanted_guids: list[str]) -> None:
     current_task = asyncio.current_task()
@@ -1388,6 +1576,17 @@ async def _run_rehydrate_job(job_id: str, wanted_guids: list[str]) -> None:
             f"parciales={counters['partial']} | omitidas={counters['skipped']} | "
             f"fallidas={counters['failed']}"
         )
+    except asyncio.CancelledError:
+        await _finish_rehydrate_job(job_id, "cancelled", {
+            "message": "Rehidratación detenida por apagado de Kitsunarr",
+            "error": None,
+        })
+        logger.info(
+            "Rehidratación cancelada durante el apagado | job_id=%s",
+            job_id,
+            extra={"category": "REHYDRATE"},
+        )
+        raise
     except Exception as exc:
         await _finish_rehydrate_job(job_id, "failed", {
             "error": "Error interno durante la rehidratación.",
@@ -1396,6 +1595,7 @@ async def _run_rehydrate_job(job_id: str, wanted_guids: list[str]) -> None:
         logger.error(f"❌ [CACHE] [REHYDRATE] Error crítico en job {job_id}: {exc}")
     finally:
         await _release_rehydrate_task(current_task)
+        wake_worker("fin de rehidratación")
 
 # ------------------------------------------------------------
 # Valida RehydrateForm y devuelve {success, job_id, created} o error lógico. Puede

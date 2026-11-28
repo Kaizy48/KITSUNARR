@@ -1,0 +1,378 @@
+"""Equivalencias locales verificadas del foro, con procedencia invalidable."""
+
+import hashlib
+import json
+import re
+from sqlmodel import select
+
+from core.app.catalog_io import catalog_session
+from core.app.indexers.forum import reference_id
+from core.app.logger import logger
+from core.database.models import (TorrentCache, TorrentForumEvidence, Series, Season,
+                                  SeriesSeasonAlias, Episode)
+from core.database.catalog import apply_identity_decision, apply_normalization_decision
+from services.metadata.contracts import IdentityDecision, NormalizationDecision
+from services.metadata.normalization import normalize_release, release_title
+from services.metadata.season_resolution import resolve_season, alias_seasons, video_evidence
+
+
+# ------------------------------------------------------------
+# Hash determinista solo de datos locales, sin persistir textos duplicados ni
+# secretos. Admite fechas/DTOs ya controlados por SQLite; no I/O.
+# ------------------------------------------------------------
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
+
+
+# ------------------------------------------------------------
+# Separa inputs remotos/manuales de decisiones derivadas. decision=True incluye
+# identidad/temporada del ancla para invalidar dependientes tras una edición.
+# No incluye frescura/semillas ni revisión de hipótesis: una recomendación nueva
+# sin cambio real de inputs/decisión no invalida una equivalencia ya acreditada.
+# ------------------------------------------------------------
+def row_token(row, *, decision=False):
+    values = [row.original_title, row.description,
+              row.description_override, row.file_entries_json, observation(row)]
+    if decision:
+        values += [row.series_id, row.identification_status, row.identity_source,
+                   row.parsed_season, row.normalization_status, row.normalization_source]
+    return digest(values)
+
+
+# ------------------------------------------------------------
+# Lee observación acotada del primer post y acredita pertenencia del GUID.
+# Imported no acredita relaciones; URLs se regeneran contra host/path exactos.
+# JSON corrupto/ayuda/hilo ajeno devuelven None sin reflejar datos remotos.
+# ------------------------------------------------------------
+def observation(row):
+    if (row.identity_source == 'imported' or not row.guid.startswith('UNF-')
+            or not row.tracker_metadata_json or len(row.tracker_metadata_json) > 2 * 1024 * 1024):
+        return None
+    try:
+        data = json.loads(row.tracker_metadata_json).get('forum')
+        if not isinstance(data, dict) or data.get('verified') is not True:
+            return None
+        tid = reference_id(data.get('url'), base='https://foro.unionfansub.com/',
+            host='foro.unionfansub.com', path='/showthread.php', parameter='tid')
+        ids, edges = data.get('torrent_ids'), data.get('relations')
+        if (not tid or not isinstance(ids, list) or len(ids) > 20 or int(row.guid[4:]) not in ids
+                or not isinstance(edges, list) or len(edges) > 100):
+            return None
+        return dict(data, thread_id=tid)
+    except (ValueError, TypeError, AttributeError, RecursionError):
+        return None
+
+
+# ------------------------------------------------------------
+# Copia catálogo acreditado y produce huella de CONTENIDO. Refrescar timestamps
+# idénticos no invalida evidencia; importar/retirar Sonarr sí. Sesión del caller,
+# sin red/commit. Límite20kepisodios/200scopes falla cerrado.
+# ------------------------------------------------------------
+def catalog_evidence(session, series_id):
+    if series_id is None:
+        return None
+    series = session.get(Series, series_id)
+    if not series or series.origin != 'sonarr_library' or not series.identity_verified_at or not series.episodes_synced_at:
+        return None
+    seasons = list(session.exec(select(Season.season_number).where(Season.series_id == series_id).order_by(Season.season_number)))
+    episodes = [row.model_dump() for row in session.exec(select(Episode).where(
+        Episode.series_id == series_id).order_by(Episode.season_number, Episode.episode_number).limit(20001))]
+    aliases = [row.model_dump() for row in session.exec(select(SeriesSeasonAlias).where(
+        SeriesSeasonAlias.series_id == series_id).order_by(SeriesSeasonAlias.position).limit(201))]
+    if not episodes or len(episodes) > 20000 or len(aliases) > 200:
+        return None
+    token = digest([series.tvdb_id, series.sonarr_series_id, series.first_aired, seasons, episodes, aliases])
+    return series, seasons, episodes, aliases, token
+
+
+# ------------------------------------------------------------
+# Valida procedencia de decisión derivada incluyendo cadenas≤16sin ciclos.
+# No escribe ni hace red; una ancla borrada/editada/retirada deja de acreditar
+# inmediatamente la presentación. Mismo hilo derivado por fecha usa token de
+# inputs, evitando autorreferencia de la propia decisión.
+# Un ancla sin cobertura de vídeo ya no acredita derivados previamente guardados.
+# ------------------------------------------------------------
+def valid_evidence(session, row, visited=()):
+    record = session.get(TorrentForumEvidence, row.guid)
+    if record is None:
+        return True
+    if row.guid in visited or len(visited) >= 16 or record.target_token != row_token(row):
+        return False
+    catalog = catalog_evidence(session, record.series_id)
+    if catalog is None or catalog[-1] != record.catalog_token or row.series_id != record.series_id:
+        return False
+    if record.reason == 'foro_fecha_y_secuela_scoped':
+        observed = observation(row)
+        return bool(record.anchor_guid == row.guid and record.source_token == row_token(row)
+            and observed and dated_first_season(row, observed, catalog, session) == record.season_number)
+    anchor = session.get(TorrentCache, record.anchor_guid) if record.anchor_guid else None
+    return bool(anchor and anchor.guid != row.guid and anchor.identification_status == 'ready'
+        and anchor.series_id == record.series_id and anchor.normalization_status == 'ready'
+        and anchor.parsed_season == record.season_number and record.source_token == row_token(anchor, decision=True)
+        and anchor_video_coverage(anchor, catalog)
+        and valid_evidence(session, anchor, (*visited, row.guid)))
+
+
+# ------------------------------------------------------------
+# Detecta equivalencia del mismo hilo u OtrosFansubs entre DOSposts verificados;
+# secuelas/precuelas nunca son equivalencia. Retorna causa o None; sin I/O.
+# ------------------------------------------------------------
+def equivalent(source, target):
+    if source['thread_id'] == target['thread_id']:
+        return 'mismo_hilo'
+    for left, right in ((source, target), (target, source)):
+        if any(isinstance(edge, dict) and edge.get('kind') == 'otros fansubs'
+               and edge.get('thread_id') == right['thread_id'] for edge in left['relations']):
+            return 'otros_fansubs'
+    return None
+
+
+# ------------------------------------------------------------
+# Archivos observados estrictos y acotados. No abre multimedia; inválidos fallan
+# antes de tomar decisiones. Ausencia se mantiene desconocida.
+# ------------------------------------------------------------
+def files_for(row):
+    if row.file_entries_json is None:
+        return None
+    if len(row.file_entries_json) > 2 * 1024 * 1024:
+        raise ValueError('Archivos fuera de contrato.')
+    from core.app.catalog_format import strict_loads
+    return strict_loads(row.file_entries_json.encode('utf-8'))
+
+
+# ------------------------------------------------------------
+# S01 requiere evidencia positiva: año de obra=estreno Sonarr, cantidad, secuela
+# scoped inequívoca aS02y ausencia de conflicto/partes. No usa fecha de subida ni
+# ausencia de precuela como prueba única. Una precuela solo deja de ser conflicto
+# si su hilo observado y catalogado acredita un especial S00 del mismo padre.
+# Sesión opcional para esa lectura local; sin red ni escrituras.
+# ------------------------------------------------------------
+def dated_first_season(row, observed, catalog, session=None):
+    series, seasons, episodes, aliases, _ = catalog
+    if not series.first_aired or observed.get('work_year') != series.first_aired.year:
+        return None
+    for edge in observed['relations']:
+        if isinstance(edge, dict) and edge.get('kind') == 'precuela':
+            if session is None or not prequel_is_special(session, edge, catalog):
+                return None
+    title = row.original_title or row.tracker_title or ''
+    if re.search(r'\b(?:part(?:e)?|cour)\s*[0-9ivx]+\b', title, re.I):
+        return None
+    scopes = set()
+    for edge in observed['relations']:
+        if isinstance(edge, dict) and edge.get('kind') == 'secuela' and isinstance(edge.get('title'), str):
+            scopes.update(alias_seasons(edge['title'], aliases, set(seasons), episodes))
+    count = sum(ep['season_number'] == 1 and ep['episode_number'] > 0 for ep in episodes)
+    return 1 if scopes == {2} and observed.get('episode_count') == count and count > 0 else None
+
+
+# ------------------------------------------------------------
+# Distingue una precuela narrativa especial de una temporada anterior mediante
+# hilos ya observados del mismo ID y episodios S00 Sonarr. No traduce ni infiere
+# por ausencia/arista sola. Límite20fichas; una observación distinta no acredita.
+# ------------------------------------------------------------
+def prequel_is_special(session, edge, catalog):
+    from services.metadata.specials import matching_specials
+    series, _, episodes, _, _ = catalog
+    tid = edge.get('thread_id')
+    if type(tid) is not int or not 0 < tid <= 2**31 - 1:
+        return False
+    url = f'https://foro.unionfansub.com/showthread.php?tid={tid}'
+    for linked in session.exec(select(TorrentCache).where(TorrentCache.forum_url == url).limit(20)):
+        seen = observation(linked)
+        if (seen and seen['thread_id'] == tid and seen.get('episode_count') == 1
+                and matching_specials(seen.get('title') or '', [series.title, *series.aliases], episodes)):
+            return True
+    return False
+
+
+# ------------------------------------------------------------
+# Una ficha es ancla de temporada solo con vídeos observados y cobertura propia
+# contrastada con su catálogo; audio-only, desconocidos, parciales y mixtos no
+# acreditan equivalencias. No cambia identidad/metadatos descriptivos ni hace red.
+# ------------------------------------------------------------
+def anchor_video_coverage(row, catalog):
+    if catalog is None:
+        return False
+    try:
+        files = files_for(row)
+        regular, _, specials, _ = video_evidence(files)
+        if not (regular or specials):
+            return False
+        _, seasons, episodes, aliases, _ = catalog
+        resolved = resolve_season(row.original_title or '', row.description_override
+            if row.description_override is not None else row.description or '',
+            files=files, seasons=seasons, episodes=episodes, aliases=aliases, hint=row.parsed_season)
+        return resolved.number == row.parsed_season and not resolved.review
+    except (ValueError, TypeError):
+        return False
+
+
+# ------------------------------------------------------------
+# Busca anclas locales equivalentes (máximo100por hilo), con decisiones válidas,
+# sin asumir coincidencia por texto ni extender secuelas como temporadas. Exige
+# un solo par(serie,temporada); discrepancias permanecen para revisión. Sin red.
+# Además requiere cobertura de vídeo propia en cada ancla, nunca solo audio.
+# ------------------------------------------------------------
+def anchors_for(session, row, observed, anchor_guid=None):
+    tids = {observed['thread_id']} | {edge.get('thread_id') for edge in observed['relations']
+        if isinstance(edge, dict) and edge.get('kind') == 'otros fansubs' and type(edge.get('thread_id')) is int}
+    urls = [f'https://foro.unionfansub.com/showthread.php?tid={tid}' for tid in tids]
+    choices = []
+    from sqlalchemy import or_
+    for anchor in session.exec(select(TorrentCache).where(or_(TorrentCache.forum_url.in_(urls),
+            TorrentCache.guid == anchor_guid),
+            TorrentCache.identification_status == 'ready', TorrentCache.parsed_season >= 0,
+            TorrentCache.normalization_status == 'ready').order_by(TorrentCache.guid).limit(101)):
+        if anchor.guid == row.guid or not valid_evidence(session, anchor):
+            continue
+        source = observation(anchor)
+        reason = equivalent(source, observed) if source else None
+        if reason and anchor_video_coverage(anchor, catalog_evidence(session, anchor.series_id)):
+            choices.append((anchor, reason))
+    if len(choices) > 100 or len({(a.series_id, a.parsed_season) for a, _ in choices}) != 1:
+        return None
+    return choices[0] if choices else None
+
+
+# ------------------------------------------------------------
+# Aplica evidencia de foro en transacción única. Protege manuales/IDs ya listos
+# distintos; relaciones solo transfieren identidad acreditada y temporada que
+# supere validación propia de archivos/cours. Guarda procedencia separada de
+# snapshot, sin copiar codecs/fansub/hash. No red; caller notifica tras commit.
+# La comprobación de precuela especial consulta únicamente hilos ya en caché.
+# ------------------------------------------------------------
+def apply_forum(engine, guid, *, anchor_guid=None):
+    with catalog_session(engine, write=True) as session:
+        row = session.get(TorrentCache, guid)
+        if row is None:
+            return False
+        observed = observation(row)
+        if not observed:
+            return False
+        existing = session.get(TorrentForumEvidence, guid)
+        if existing and not valid_evidence(session, row):
+            session.delete(existing)
+            if existing.inferred_identity and row.identity_source != 'manual':
+                row.identification_status = 'pending'
+            if row.normalization_source != 'manual':
+                row.normalization_status = 'pending'
+                row.parsed_season = -1
+            session.add(row)
+            session.flush()
+        if row.normalization_source == 'manual':
+            return False
+        choice = anchors_for(session, row, observed, anchor_guid)
+        inferred_identity = row.identification_status != 'ready'
+        if choice:
+            anchor, reason = choice
+            if row.series_id and row.identification_status == 'ready' and row.series_id != anchor.series_id:
+                logger.warning('Foro en conflicto con identidad confirmada | guid=%s | ancla=%s',
+                    guid, anchor.guid, extra={'category': 'METADATA'})
+                return False
+            if row.identity_source == 'manual' and row.series_id != anchor.series_id:
+                return False
+            catalog = catalog_evidence(session, anchor.series_id)
+            hint, source_token = anchor.parsed_season, row_token(anchor, decision=True)
+        else:
+            if row.identification_status != 'ready' or row.series_id is None:
+                return False
+            catalog = catalog_evidence(session, row.series_id)
+            if not catalog:
+                return False
+            hint = dated_first_season(row, observed, catalog, session)
+            if hint is None:
+                return False
+            anchor, reason, source_token = row, 'foro_fecha_y_secuela_scoped', row_token(row)
+        if not catalog:
+            return False
+        title = row.original_title or row.tracker_title or ''
+        description = row.description_override if row.description_override is not None else row.description or ''
+        try:
+            own = normalize_release(title, description)
+            if own.needs_review:
+                return False
+            files = files_for(row)
+            result = resolve_season(title, description, seasons=catalog[1], episodes=catalog[2],
+                aliases=catalog[3], files=files, hint=hint)
+            # Sin vídeos propios no publicamos una temporada de vídeo por herencia.
+            regular, _, specials, _ = video_evidence(files)
+            if not regular and not specials:
+                return False
+        except (ValueError, TypeError):
+            return False
+        if result.number < 0:
+            return False
+        if row.normalization_status == 'ready' and row.parsed_season >= 0:
+            return False  # no sustituir decisiones independientes ni crear ciclos
+        if inferred_identity:
+            if row.identity_source == 'manual':
+                return False
+            apply_identity_decision(session, guid, IdentityDecision(series_id=catalog[0].id,
+                source='automatic', input_revision=row.identity_input_revision))
+        if row.normalization_source == 'manual':
+            return False
+        apply_normalization_decision(session, guid, NormalizationDecision(
+            normalized_title=release_title(title, canonical=catalog[0].title, season=result.number),
+            parsed_season=result.number, source='automatic'))
+        session.refresh(row)
+        record = session.get(TorrentForumEvidence, guid) or TorrentForumEvidence(torrent_guid=guid,
+            anchor_guid=anchor.guid, series_id=catalog[0].id, source_token='', target_token='', catalog_token='', reason=reason)
+        record.anchor_guid, record.series_id, record.season_number = anchor.guid, catalog[0].id, result.number
+        record.source_token, record.target_token, record.catalog_token = source_token, row_token(row), catalog[-1]
+        record.reason, record.inferred_identity = reason, inferred_identity
+        session.add(record)
+        logger.info('Equivalencia del foro confirmada | guid=%s | ancla=%s | tvdb=%s | temporada=%s | motivo=%s',
+            guid, anchor.guid, catalog[0].tvdb_id, result.number, reason, extra={'category': 'METADATA'})
+        return True
+
+
+# ------------------------------------------------------------
+# Vecinos cacheados del mismo hilo/grupo; máximo200GUIDs por señal. Sin HTTP,
+# solo identificadores. El grupo faltante lo descubre el job supervisado.
+# ------------------------------------------------------------
+def related_guids(engine, guid):
+    with catalog_session(engine) as session:
+        row = session.get(TorrentCache, guid)
+        observed = observation(row) if row else None
+        if not observed:
+            return []
+        tids = {observed['thread_id']} | {edge.get('thread_id') for edge in observed['relations']
+            if isinstance(edge, dict) and edge.get('kind') == 'otros fansubs' and type(edge.get('thread_id')) is int}
+        return list(session.exec(select(TorrentCache.guid).where(TorrentCache.forum_url.in_(
+            [f'https://foro.unionfansub.com/showthread.php?tid={tid}' for tid in tids])).limit(200)))
+
+
+# ------------------------------------------------------------
+# Revalida decisiones derivadas por páginas100tras señales del worker. Cambios
+# de ancla/catálogo reabren solo trabajo automático, incrementan revisión y
+# retiran procedencia inválida en mismo commit. Manuales quedan independientes;
+# no red ni historial global. Devuelve número de revisiones reabiertas.
+# ------------------------------------------------------------
+def revalidate_derived(engine):
+    cursor, changed = '', 0
+    while True:
+        with catalog_session(engine, write=True) as session:
+            records = session.exec(select(TorrentForumEvidence).where(
+                TorrentForumEvidence.torrent_guid > cursor).order_by(TorrentForumEvidence.torrent_guid).limit(100)).all()
+            if not records:
+                return changed
+            cursor = records[-1].torrent_guid
+            for evidence in records:
+                row = session.get(TorrentCache, evidence.torrent_guid)
+                if row is None or valid_evidence(session, row):
+                    continue
+                if evidence.inferred_identity and row.identity_source != 'manual':
+                    row.identification_status = 'pending'
+                    row.identification_attempt_count = 0
+                    row.identification_next_retry_at = None
+                if row.normalization_source != 'manual':
+                    row.normalization_status = 'pending'
+                    row.normalization_next_retry_at = None
+                    row.parsed_season = -1
+                row.identity_input_revision += 1
+                session.add(row)
+                session.delete(evidence)
+                changed += 1
+                logger.info('Evidencia del foro invalidada; revisión automática pendiente | guid=%s',
+                    row.guid, extra={'category': 'METADATA'})

@@ -9,24 +9,28 @@ from core.app.indexers.unionfansub import UnionFansubIndexer
 # ------------------------------------------------------------
 class IndexerManager:
     # ------------------------------------------------------------
-    # Inicializa el registro de indexadores nativos disponibles en
-    # esta instalación de Kitsunarr.
+    # Sin argumentos: crea el diccionario de instancias y llama a
+    # _register_built_in_indexers. No consulta trackers ni carga plugins
+    # externos. El registro se reutiliza al resolver búsquedas, login y
+    # descargas.
     # ------------------------------------------------------------
     def __init__(self):
         self._indexers: Dict[str, BaseIndexer] = {}
         self._register_built_in_indexers()
 
     # ------------------------------------------------------------
-    # Registra los indexadores integrados que Kitsunarr puede usar
-    # sin plugins externos.
+    # Instancia UnionFansubIndexer y la almacena por su propiedad identifier en
+    # el registro propio. No hace login ni llamadas HTTP; no devuelve valor.
+    # get_indexer reutiliza la misma instancia.
     # ------------------------------------------------------------
     def _register_built_in_indexers(self):
         uf_indexer = UnionFansubIndexer()
         self._indexers[uf_indexer.identifier] = uf_indexer
 
     # ------------------------------------------------------------
-    # Devuelve la instancia del indexador solicitado para que
-    # Kitsunarr pueda buscar, probar conexión o descargar torrents.
+    # Recibe clave estable y devuelve la instancia ya registrada o None si no
+    # está implementada. Solo lee el diccionario propio, sin login, HTTP ni
+    # creación de plugins; búsquedas, test y descargas reutilizan esa instancia.
     # ------------------------------------------------------------
     def get_indexer(self, identifier: str) -> Optional[BaseIndexer]:
         return self._indexers.get(identifier)

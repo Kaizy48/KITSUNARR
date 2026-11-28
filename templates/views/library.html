@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% set active_page = 'series_search' if remote_search else 'library' %}
+{% block title %}{{ 'Búsqueda de metadatos de anime' if remote_search else 'Biblioteca de metadatos TVDB' }}{% endblock %}
+{% block header_title %}{{ 'BÚSQUEDA DE METADATOS DE ANIME' if remote_search else 'METADATOS TVDB' }}{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{{ url_for('static', path='css/catalog_posters.css') }}?v={{ asset_version('css/catalog_posters.css') }}">{% endblock %}
+{% block content %}
+<section id="catalog_browser" data-mode="{{ 'remote' if remote_search else 'local' }}">
+    <div class="k-panel p-5 mb-5">
+        <form id="catalog_search_form" class="flex flex-wrap gap-3 items-end">
+            <label class="flex-1 min-w-0 text-purple-300 text-sm">{{ 'Nombre o tvdb:ID para consultar Sonarr' if remote_search else 'Buscar por título, alias o ID TVDB' }}
+                <input id="catalog_query" maxlength="200" {% if remote_search %}required{% endif %} class="block w-full bg-black border border-purple-800 rounded p-3 text-white" autocomplete="off">
+            </label>
+            <button type="submit" class="btn-primary glow-yellow">{{ 'Buscar' if remote_search else 'Filtrar' }}</button>
+            {% if not remote_search %}
+            <button id="catalog_sync" type="button" class="btn-primary glow-yellow">Actualizar fichas guardadas</button>
+            {% include 'components/delete_series_button.html' %}
+            {% endif %}
+        </form>
+        <p id="catalog_status" role="status" aria-live="polite" class="text-yellow-500 text-sm mt-3"></p>
+    </div>
+    <div class="k-panel metadata-library-surface p-6"><div id="catalog_cards" class="responsive-poster-grid"></div></div>
+    {% with pagination_prefix='catalog', pagination_hidden=remote_search %}
+        {% include 'components/library_pagination.html' %}
+    {% endwith %}
+</section>
+{% endblock %}
+{% block extra_js %}
+<script src="{{ url_for('static', path='js/views/catalog_posters.js') }}?v={{ asset_version('js/views/catalog_posters.js') }}"></script>
+{% if not remote_search %}<script src="{{ url_for('static', path='js/core/series_delete.js') }}"></script>{% endif %}
+<script src="{{ url_for('static', path='js/views/library.js') }}?v={{ asset_version('js/views/library.js') }}"></script>
+{% endblock %}

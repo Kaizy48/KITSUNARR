@@ -463,7 +463,8 @@ class UnionFansubHTTPContractTests(unittest.IsolatedAsyncioTestCase):
         # usando details_html/filelist_html capturados. Añade la ruta a
         # requested_paths, sin red, DB o logging; una ruta inesperada devuelve
         # 404. Errores al inspeccionar URL o construir Response se propagan.
-        # Depende del contrato de httpx.MockTransport y de las fixtures locales.
+        # Depende del contrato de httpx.MockTransport y de las fixtures locales;
+        # el primer post acredita el GUID antes de prestar su portada.
         # ------------------------------------------------------------
         def handler(request: httpx.Request) -> httpx.Response:
             requested_paths.append(request.url.path)
@@ -474,7 +475,8 @@ class UnionFansubHTTPContractTests(unittest.IsolatedAsyncioTestCase):
             if request.url.path.endswith("/showthread.php"):
                 return httpx.Response(
                     200,
-                    text='<div class="portada"><img src="https://galeria.unionfansub.com/poster.jpg"></div>',
+                    text='<div class="post_body"><a href="https://torrent.unionfansub.com/details.php?id=12345">Torrent</a>'
+                         '<div class="portada"><img src="https://galeria.unionfansub.com/poster.jpg"></div></div>',
                 )
             return httpx.Response(404)
 

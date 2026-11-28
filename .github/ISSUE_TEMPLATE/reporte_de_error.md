@@ -11,7 +11,7 @@ assignees: Kaizy48
 
 - [ ] He seguido la guía de configuración en la [Wiki de Kitsunarr](https://github.com/Kaizy48/Kitsunarr/wiki).
 - [ ] He revisado los logs en la **Consola de Eventos** de la interfaz web.
-- [ ] He verificado que mi versión de Kitsunarr está actualizada (Imagen `latest` o `X.X.X`).
+- [ ] He indicado la versión de KITSUNARR y, si uso Docker, la etiqueta exacta de la imagen.
 
 ## 📝 Descripción del Problema
 *Describe de forma clara y concisa qué es lo que está fallando.*
@@ -20,22 +20,35 @@ assignees: Kaizy48
 (Ejemplo: La IA devuelve un error 404 al intentar procesar un torrent).
 
 **Comportamiento esperado:**
-(Ejemplo: La IA debería normalizar el título y asignar el ID de TVDB).
+(Ejemplo: La ficha debería conservar su temporada al reprocesarse).
+
+## 🔍 Pasos para reproducir
+
+1.
+2.
+3.
+
+Indica el punto del flujo donde falla y usa un ejemplo ficticio cuando permita reproducirlo. Si sustituyes el GUID por un marcador, usa el mismo marcador en el relato y en los logs.
 
 ## 🖥️ Información del Sistema
-- **Proveedor de IA:** (Gemini / OpenAI / Ollama)
-- **Modelo utilizado:** (Ej: gemini-2.0-flash)
+- **Versión de KITSUNARR y etiqueta de imagen:**
 - **Tipo de instalación:** (Docker / Ejecución local en Python)
-- **Tvdb configurado:** (Si / No)
+- **Base de datos:** (nueva / fichas importadas / base reutilizada de otra versión)
+- **Versiones de Sonarr y qBittorrent:** (si intervienen)
+- **IA activa y automatizada, proveedor y modelo:** (si interviene)
 
 ## 📄 Logs de la Consola de Eventos
-*Pega aquí los logs relevantes que aparecen en la interfaz de Kitsunarr o en la terminal.*
+Adjunta el fragmento relevante. Puedes usar la exportación censurada de la Consola de Eventos y revisar el resultado antes de compartirlo.
 
-> [!CUIDADO]
+> [!CAUTION]
 > **SEGURIDAD:** Antes de pegar los logs, asegúrate de haber **borrado o censurado** cualquier dato sensible como:
-> - API Keys (Ej: AIzaSy...)
+> - Claves API, cookies y URLs autenticadas.
 > - Nombres de usuario o contraseñas de trackers.
 > - IPs privadas.
+> - Datos personales o referencias privadas del indexador.
+>
+> Comparte el fragmento mínimo reproducible. Mantén los archivos `.torrent`, las bases locales y el contenido protegido fuera de los adjuntos.
 
 ```text
 (Pega tus logs censurados aquí)
+```

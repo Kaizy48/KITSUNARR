@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% set active_page = "series_search" if preview else "library" %}
+{% block title %}{{ 'Vista previa de metadatos' if preview else 'Ficha maestra de metadatos' }}{% endblock %}
+{% block header_title %}FICHA DE METADATOS{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{{ url_for('static', path='css/catalog.css') }}?v={{ asset_version('css/catalog.css') }}">{% endblock %}
+{% block content %}
+<input type="hidden" id="current_tvdb_id" value="{{ tvdb_id }}">
+{% include 'components/catalog_detail.html' %}
+{% endblock %}
+{% block modals %}
+{% include 'components/sonarr_add.html' %}
+{% if preview %}
+<dialog id="catalog_detail_save_choice" class="k-panel w-full max-w-lg p-6 text-gray-200" aria-labelledby="catalog_save_title">
+    <h2 id="catalog_save_title" class="text-xl text-yellow-500 font-bold">La serie no está en Sonarr</h2>
+    <p class="mt-3">¿Quieres añadirla también a Sonarr?</p>
+    <div class="mt-5 flex flex-wrap justify-end gap-3">
+        <button id="catalog_detail_save_cancel" type="button" class="catalog-action">Cancelar</button>
+        <button id="catalog_detail_save_local" type="button" class="catalog-action">Guardar solo en KITSUNARR</button>
+        <button id="catalog_detail_save_sonarr" type="button" class="btn-primary glow-yellow">Añadir también a Sonarr</button>
+    </div>
+</dialog>
+{% endif %}
+{% endblock %}
+{% block extra_js %}
+{% if not preview %}<script src="{{ url_for('static', path='js/core/series_delete.js') }}"></script>{% endif %}
+<script src="{{ url_for('static', path='js/views/catalog_detail.js') }}?v={{ asset_version('js/views/catalog_detail.js') }}"></script>
+<script src="{{ url_for('static', path='js/views/sonarr_add.js') }}?v={{ asset_version('js/views/sonarr_add.js') }}"></script>
+{% endblock %}

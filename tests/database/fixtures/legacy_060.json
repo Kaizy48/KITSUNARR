@@ -1,0 +1,13 @@
+{
+  "type": "full_bundle",
+  "version": "0.6.0",
+  "exported_at": "2026-09-22T00:00:00",
+  "generator": "kitsunarr",
+  "sensitive_data": "excluded",
+  "rehydrated_on_import": ["client_status", "download_speed", "download_url", "eta", "exists_in_client", "peers_leechs", "peers_seeds", "progress", "upload_speed"],
+  "counts": {"torrents": 1, "shows": 1, "episodes": 1, "candidates": 1},
+  "torrents": [{"guid": "UNF-legacy", "original_title": "Serie ficticia", "enriched_title": "Serie ficticia S00", "tvdb_id": "42", "tvdb_status": "Manual", "ai_status": "Manual", "ai_translated_title": "Serie ficticia S00", "first_seen_at": "2026-01-01T00:00:00", "last_scraped_at": "2026-09-01T00:00:00", "size_bytes": 5209240670, "parsed_season": 0, "screenshots_json": "[]", "file_entries_json": "[{\"path\":\"Especial.mkv\",\"size_bytes\":5209240670}]", "description_override": "Texto manual"}],
+  "shows": [{"tvdb_id": "42", "series_name_es": "Serie ficticia", "series_name_original": "Example", "aliases": "[\"Alias\"]", "overview_es": "Sinopsis ficticia", "seasons_data": "{\"0\":{\"id\":101,\"episodes\":1,\"image_url\":\"https://example.invalid/s00.jpg\"}}"}],
+  "episodes": [{"id": 10, "tvdb_id": "42", "episode_id": 4201, "season_number": 0, "episode_number": 1, "name_es": "Especial", "overview_es": "Resumen ficticio", "air_date": "2020-01-01"}],
+  "candidates": [{"torrent_guid": "UNF-legacy", "tvdb_id": "42"}]
+}

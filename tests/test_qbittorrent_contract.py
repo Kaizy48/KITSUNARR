@@ -440,10 +440,17 @@ class QBittorrentTelemetryEndpointContractTests(unittest.IsolatedAsyncioTestCase
 
         fake_indexer = SimpleNamespace(download_torrent=AsyncMock(side_effect=fake_download))
         with (
-            patch.object(torrents_api, "decrypt_secret", side_effect=lambda value: {
+            patch.object(torrents_api, "decrypt_secret", side_effect=(
+                # ------------------------------------------------------------
+                # Sustituto de decrypt_secret en la prueba: recibe una clave
+                # ficticia y devuelve el valor de su mapping local. No lee
+                # secretos reales ni conecta con qBittorrent.
+                # ------------------------------------------------------------
+                lambda value: {
                 "encrypted-password": "secret",
                 "encrypted-cookie": "tracker-cookie",
-            }.get(value, value)),
+            }.get(value, value)
+            )),
             patch.object(
                 torrents_api.indexer_manager,
                 "get_indexer",

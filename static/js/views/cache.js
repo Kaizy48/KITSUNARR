@@ -8,6 +8,9 @@
  * el dialogo. Todos los temporizadores se almacenan para evitar pollings solapados.
  */
 window.selectedCacheGuids = window.selectedCacheGuids instanceof Set ? window.selectedCacheGuids : new Set();
+let updateSeriesDeletion;
+const CACHE_PAGE_SIZE = 25;
+let cacheOffset = 0;
 window.activeRehydrateJobId = window.activeRehydrateJobId || null;
 window.lastRehydrateJob = window.lastRehydrateJob || null;
 window.rehydratePollTimer = null;
@@ -29,7 +32,8 @@ window.pendingRehydratePayload = null;
 window.rehydrateTerminalToastJobId = null;
 
 /*
- * Funcion para traducir el estado oficial de TVDB a textos visibles en KITSUNARR.
+ * Traduce estado Sonarr/TVDB sin distinguir mayúsculas; función pura y fallback
+ * textual para estados desconocidos, sin inferir continuidad.
  */
 function translateTvdbStatus(status) {
     const map = {
@@ -43,20 +47,29 @@ function translateTvdbStatus(status) {
         Canceled: 'Cancelada',
         OnHiatus: 'En pausa'
     };
-    return map[status] || status || 'Desconocido';
+    const key = Object.keys(map).find(
+        /*
+         * Localiza el primer elemento que cumple value.toLowerCase() === String(status ||
+         * '').toLowerCase() en translateTvdbStatus; el callback devuelve su coincidencia, sin
+         * cambiar el orden.
+         */
+        value => value.toLowerCase() === String(status || '').toLowerCase());
+    return map[key] || status || 'Desconocido';
 }
 /*
  * Objetivo: cargar desde /api/ui/cache las series vinculadas y los torrents
  * individuales que alimentan la cuadricula. No recibe parametros ni devuelve un
  * valor util; actualiza los datos globales, depura GUID ya inexistentes de la
- * seleccion persistente y vuelve a aplicar filtros. Los errores HTTP/JSON/red se
- * representan dentro de la cuadricula. Depende de extractAndRenderGlobalTags,
- * pruneCacheSelection, toggleBatchSelection y filterCacheGrid.
+ * selección persistente y aplica filtros desde la primera página mediante mount.
+ * Muestra errores de carga dentro de la cuadrícula. Depende de
+ * extractAndRenderGlobalTags, pruneCacheSelection y toggleBatchSelection.
  */
 async function loadCacheGrid() {
     const grid = document.getElementById('cache-grid');
     if(!grid) return;
-    
+
+    cacheOffset = 0;
+    updateCachePagination(0);
     grid.innerHTML = '<div class="col-span-full text-center p-8 text-gray-500"><i class="fa-solid fa-spinner fa-spin mr-2"></i> Cargando base de datos...</div>';
     
     try {
@@ -65,13 +78,13 @@ async function loadCacheGrid() {
         
         window.currentUnlinkedData = data.unlinked_torrents || [];
         window.currentSeriesData = data.linked_series || [];
+        window.currentCacheTorrents = data.torrents || window.currentUnlinkedData;
 
         pruneCacheSelection(window.currentUnlinkedData);
         
-        extractAndRenderGlobalTags(window.currentUnlinkedData);
+        extractAndRenderGlobalTags(window.currentCacheTorrents);
         
         toggleBatchSelection();
-        filterCacheGrid();
     } catch (e) {
         grid.innerHTML = '<div class="col-span-full text-center p-8 text-red-500">Error al cargar la caché.</div>';
     }
@@ -82,146 +95,122 @@ async function loadCacheGrid() {
  */
 
 /*
- * Extrae tags de los torrents y pinta filtros seguros. Recibe la colección, no
- * devuelve valor y reemplaza el contenedor; JSON corrupto se omite. Depende de
- * getTagData/sortTags/toggleTagFilter y usa textContent para texto remoto.
+ * Monta el formulario común desde todas las fichas, incluidas las agrupadas.
+ * TorrentFilters gestiona categorías, texto y el aviso para volver a la primera
+ * página. No modifica los datos ni la selección de fichas.
  */
 function extractAndRenderGlobalTags(torrents) {
-    const tagsSet = new Set();
-    
-    torrents.forEach(t => {
-        if (t.tags) {
-            try {
-                const parsed = JSON.parse(t.tags);
-                if (Array.isArray(parsed)) parsed.forEach(tag => tagsSet.add(tag));
-            } catch(e) {}
-        }
-    });
-
-    const tagsArray = Array.from(tagsSet).sort(sortTags);
-    const container = document.getElementById('filter_tags_container');
-    if (!container) return;
-    
-    container.innerHTML = '';
-    
-    if (tagsArray.length === 0) {
-        container.innerHTML = '<span class="text-[10px] text-gray-600 italic">No hay etiquetas disponibles</span>';
-        return;
-    }
-
-    /*
-     * Crea un botón de filtro por cada tag recibido y no devuelve valor. Añade
-     * nodos al contenedor, conserva el texto remoto mediante textContent y asigna
-     * su handler; cualquier fallo DOM o de getTagData se propaga al render padre.
-     * Depende de getTagData, toggleTagFilter y del container ya resuelto.
-     */
-    tagsArray.forEach(tag => {
-        const tData = getTagData(tag);
-        const btn = document.createElement('button');
-        btn.className = `px-3 py-1 rounded-full text-[10px] font-bold border transition-all ${tData.style} opacity-50 hover:opacity-100`;
-        btn.textContent = `${tData.icon} ${String(tag)}`;
+    window.TorrentFilters.mount(torrents,
+        /* Aplica un cambio de filtros desde la primera página, con datos locales. */
+        () => filterCacheGrid(true));
+}
+/*
+ * Filtra tarjetas y grupos. Un grupo coincide por sus aliases o por una ficha;
+ * todas las categorías deben coincidir en esa misma ficha, nunca entre releases.
+ * Parte el resultado en páginas comunes de 25, primero series y luego sueltas.
+ * resetPage vuelve al inicio para nuevos filtros. Solo las tarjetas de la página
+ * llegan a renderCacheGrid y pueden solicitar su póster.
+ */
+function filterCacheGrid(resetPage = false) {
+    if (resetPage) cacheOffset = 0;
+    const filters = window.TorrentFilters;
+    const torrents = (window.currentUnlinkedData || []).filter(
         /*
-         * Alterna el filtro de este tag. Sin entradas/salida explícitas; captura
-         * tag/botón, muta filtros/DOM y delega el repintado en toggleTagFilter;
-         * cualquier error de ese helper se propaga al despachador del navegador.
+         * Selecciona los elementos que cumplen filters.matches(row) en filterCacheGrid; devuelve
+         * el predicado sin sustituir la colección de origen.
          */
-        btn.onclick = () => toggleTagFilter(tag, btn);
-        container.appendChild(btn);
+        row => filters.matches(row));
+    const series = (window.currentSeriesData || []).filter(
+        /*
+         * Selecciona los elementos que cumplen { if (!filters.active()) return true; const
+         * masterMatches = filters.textMatches(row); return (window.currentCacheTorrents ||
+         * []).some(torrent =>… en filterCacheGrid; devuelve el predicado sin sustituir la
+         * colección de origen.
+         */
+        row => {
+        if (!filters.active()) return true;
+        const masterMatches = filters.textMatches(row);
+        return (window.currentCacheTorrents || []).some(
+            /*
+             * Comprueba si al menos un elemento satisfacen String(torrent.tvdb_id) ===
+             * String(row.tvdb_id) && filters.matches(torrent, !masterMatches) en filterCacheGrid;
+             * devuelve una condición lógica.
+             */
+            torrent =>
+            String(torrent.tvdb_id) === String(row.tvdb_id) &&
+            filters.matches(torrent, !masterMatches));
     });
+    const total = series.length + torrents.length;
+    const lastOffset = Math.floor(Math.max(0, total - 1) / CACHE_PAGE_SIZE) * CACHE_PAGE_SIZE;
+    cacheOffset = Math.min(cacheOffset, lastOffset);
+    const end = cacheOffset + CACHE_PAGE_SIZE;
+    renderCacheGrid(
+        torrents.slice(Math.max(0, cacheOffset - series.length), Math.max(0, end - series.length)),
+        series.slice(cacheOffset, end));
+    updateCachePagination(total);
 }
+
 /*
- * Funcion para activar o desactivar un filtro de etiqueta en la vista de cache.
+ * Actualiza el rango y los botones al pie del grid con el total filtrado.
+ * Tolera ausencia de controles y no lee fichas ni solicita imágenes.
  */
-function toggleTagFilter(tag, btnElement) {
-    if (window.activeTagFilters.has(tag)) {
-        window.activeTagFilters.delete(tag);
-        btnElement.classList.remove('opacity-100', 'ring-2', 'ring-white');
-        btnElement.classList.add('opacity-50');
-    } else {
-        window.activeTagFilters.add(tag);
-        btnElement.classList.remove('opacity-50');
-        btnElement.classList.add('opacity-100', 'ring-2', 'ring-white');
-    }
+function updateCachePagination(total) {
+    const previous = document.getElementById('cache_previous');
+    const next = document.getElementById('cache_next');
+    const page = document.getElementById('cache_page');
+    if (previous) previous.disabled = cacheOffset === 0;
+    if (next) next.disabled = cacheOffset + CACHE_PAGE_SIZE >= total;
+    if (page) page.textContent = total
+        ? `${cacheOffset + 1}–${Math.min(cacheOffset + CACHE_PAGE_SIZE, total)} de ${total}`
+        : 'Sin resultados';
+}
+
+/*
+ * Avanza o retrocede una página por el control pulsado. Reutiliza el filtro y
+ * vuelve al principio del panel desplazable. Conserva los GUID seleccionados.
+ */
+function changeCachePage(direction) {
+    cacheOffset = Math.max(0, cacheOffset + direction * CACHE_PAGE_SIZE);
     filterCacheGrid();
+    const panel = document.getElementById('cache-grid')?.parentElement;
+    if (panel) panel.scrollTop = 0;
 }
 /*
- * Funcion para filtrar series y torrents por texto, alias y etiquetas activas.
- */
-function filterCacheGrid() {
-    const query = document.getElementById('cacheSearch') ? document.getElementById('cacheSearch').value.toLowerCase() : "";
-    
-    const filteredTorrents = window.currentUnlinkedData.filter(t => {
-        const textMatch = t.original_title.toLowerCase().includes(query) || 
-                          t.enriched_title.toLowerCase().includes(query) || 
-                          t.guid.toLowerCase().includes(query);
-                          
-        let tagsMatch = true;
-        if (window.activeTagFilters.size > 0) {
-            if (!t.tags) {
-                tagsMatch = false;
-            } else {
-                try {
-                    const tTags = JSON.parse(t.tags);
-                    for (let activeTag of window.activeTagFilters) {
-                        if (!tTags.includes(activeTag)) {
-                            tagsMatch = false;
-                            break;
-                        }
-                    }
-                } catch(e) {
-                    tagsMatch = false;
-                }
-            }
-        }
-        
-        return textMatch && tagsMatch;
-    });
-
-    const filteredSeries = window.currentSeriesData
-        .map(s => {
-            const aliases = extractSeriesAliases(s.aliases);
-            const nameMatch = s.series_name_es?.toLowerCase().includes(query) ||
-                              s.series_name_original?.toLowerCase().includes(query) ||
-                              s.tvdb_id.toLowerCase().includes(query);
-
-            let aliasMatched = false;
-            let matchedAlias = null;
-            if (query) {
-                matchedAlias = aliases.find(a => a.toLowerCase().includes(query)) || null;
-                aliasMatched = Boolean(matchedAlias);
-            }
-
-            return {
-                ...s,
-                _matches_query: !query || nameMatch || aliasMatched,
-                _matched_by_alias: aliasMatched,
-                _matched_alias: matchedAlias,
-            };
-        })
-        .filter(s => s._matches_query);
-
-    renderCacheGrid(filteredTorrents, filteredSeries);
-}
-/*
- * Funcion para normalizar alias de series TVDB usados en las busquedas de cache.
+ * normalizar alias de series TVDB usados en las busquedas de cache. Entradas:
+ * rawAliases. Depende de isArray, map, trim, filter, parse, split.
  */
 function extractSeriesAliases(rawAliases) {
     if (!rawAliases) return [];
 
     if (Array.isArray(rawAliases)) {
-        return rawAliases.map(a => String(a).trim()).filter(Boolean);
+        return rawAliases.map(
+            /*
+             * Proyecta cada entrada como String(a).trim() en extractSeriesAliases; devuelve el valor
+             * que formará la nueva colección.
+             */
+            a => String(a).trim()).filter(Boolean);
     }
 
     if (typeof rawAliases === 'string') {
         try {
             const parsed = JSON.parse(rawAliases);
             if (Array.isArray(parsed)) {
-                return parsed.map(a => String(a).trim()).filter(Boolean);
+                return parsed.map(
+                    /*
+                     * Proyecta cada entrada como String(a).trim() en extractSeriesAliases; devuelve el valor
+                     * que formará la nueva colección.
+                     */
+                    a => String(a).trim()).filter(Boolean);
             }
         } catch (e) {
             return rawAliases
                 .split(',')
-                .map(a => a.trim())
+                .map(
+                    /*
+                     * Proyecta cada entrada como a.trim() en extractSeriesAliases; devuelve el valor que
+                     * formará la nueva colección.
+                     */
+                    a => a.trim())
                 .filter(Boolean);
         }
     }
@@ -247,7 +236,13 @@ function renderCardTags(tagsJson) {
          * escapado, no tiene efectos y depende de getTagData/escapeHtml. Cualquier
          * error del catálogo o del escape queda capturado por el try/catch exterior.
          */
-        return sortedTags.map(tag => {
+        return sortedTags.map(
+            /*
+             * Proyecta cada entrada como { const tData = getTagData(tag); const safeTag =
+             * escapeHtml(tag); return ` <span class="px-1.5 py-0.5 rounded text-[9px] font-bold
+             * border ${tDat… en renderCardTags; devuelve el valor que formará la nueva colección.
+             */
+            tag => {
             const tData = getTagData(tag);
             const safeTag = escapeHtml(tag);
             return `
@@ -270,7 +265,8 @@ function renderCardTags(tagsJson) {
  * torrents y series recibidas. No devuelve datos; sustituye el contenido del grid
  * y restaura el checked de cada torrent desde selectedCacheGuids, de modo que un
  * filtro no borre la seleccion. Tolera colecciones vacias y datos opcionales, y
- * depende de los helpers de titulos, badges, tags y layouts compartidos.
+ * depende de los helpers de títulos, badges, artwork y layout compartidos.
+ * Actualiza el botón de series tras cada repintado, incluso si queda vacío.
  */
 function renderCacheGrid(torrents, series) {
     const grid = document.getElementById('cache-grid');
@@ -279,11 +275,12 @@ function renderCacheGrid(torrents, series) {
 
     if (torrents.length === 0 && series.length === 0) {
         grid.innerHTML = '<div class="col-span-full text-center p-8 text-gray-500">No se encontraron resultados en la caché local.</div>';
+        updateSeriesDeletion?.();
         return;
     }
 
     for (const s of series) {
-        const posterUrl = s.poster_path ? `/api/ui/poster?url=${encodeURIComponent(s.poster_path)}` : '/static/img/Kitsunarr-logo-512x512.png';
+        const posterUrl = buildSeriesPosterUrl(s);
         const fallbackImg = "this.onerror=null; this.src='/static/img/Kitsunarr-logo-512x512.png';";
 
         let seasonLabel = 'T?';
@@ -291,13 +288,33 @@ function renderCacheGrid(torrents, series) {
             try {
                 const seasonsObj = JSON.parse(s.seasons_data);
                 const nums = Object.keys(seasonsObj)
-                    .map(n => parseInt(n, 10))
-                    .filter(n => !Number.isNaN(n))
-                    .sort((a, b) => a - b);
+                    .map(
+                        /*
+                         * Proyecta cada entrada como parseInt(n, 10) en renderCacheGrid; devuelve el valor que
+                         * formará la nueva colección.
+                         */
+                        n => parseInt(n, 10))
+                    .filter(
+                        /*
+                         * Selecciona los elementos que cumplen !Number.isNaN(n) en renderCacheGrid; devuelve el
+                         * predicado sin sustituir la colección de origen.
+                         */
+                        n => !Number.isNaN(n))
+                    .sort(
+                        /*
+                         * Compara dos elementos mediante a - b en renderCacheGrid; devuelve el signo de orden
+                         * que consume sort, no una colección nueva.
+                         */
+                        (a, b) => a - b);
                 if (nums.length) {
                     const first = nums[0];
                     const last = nums[nums.length - 1];
-                    const isRange = nums.every((n, idx) => idx === 0 || n === nums[idx - 1] + 1);
+                    const isRange = nums.every(
+                        /*
+                         * Comprueba si todos los elementos satisfacen idx === 0 || n === nums[idx - 1] + 1 en
+                         * renderCacheGrid; devuelve una condición lógica.
+                         */
+                        (n, idx) => idx === 0 || n === nums[idx - 1] + 1);
                     seasonLabel = isRange && nums.length > 1 ? `T${first}-T${last}` : `T${nums.join(', T')}`;
                 }
             } catch (e) {
@@ -308,8 +325,8 @@ function renderCacheGrid(torrents, series) {
         const yearLabel = s.first_aired ? String(s.first_aired).slice(0, 4) : '----';
         const seasonsAndYear = `${seasonLabel} • ${yearLabel}`;
         
-        const isContinuing = s.status === 'Continuing';
-        const isEnded = s.status === 'Ended';
+        const isContinuing = ['continuing', 'airing', 'returning series'].includes(String(s.status || '').toLowerCase());
+        const isEnded = ['ended', 'finished', 'canceled', 'cancelled'].includes(String(s.status || '').toLowerCase());
         const statusColor = isContinuing
             ? 'bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.8)] animate-pulse'
             : (isEnded ? 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.8)]' : 'bg-gray-500');
@@ -362,13 +379,16 @@ function renderCacheGrid(torrents, series) {
                 </div>
             </div>
         `;
+        const selectSeries = window.KitsunarrSeriesDelete?.checkbox(s.tvdb_id,
+            s.series_name_es || s.series_name_original || 'Serie sin título');
+        if (selectSeries) card.appendChild(selectSeries);
         grid.appendChild(card);
     }
 
     for (const t of torrents) {
         const isFreeleech = Boolean(t.is_freeleech);
         const displayName = getCleanTorrentTitle(t);
-        const posterUrl = t.poster_url ? `/api/ui/poster?url=${encodeURIComponent(t.poster_url)}` : '/static/img/Kitsunarr-logo-512x512.png';
+        const posterUrl = buildTorrentPosterUrl(t);
         const fallbackImg = "this.onerror=null; this.src='/static/img/Kitsunarr-logo-512x512.png';";
         const fansubName = t.fansub_name || 'TRACKER';
         const safeGuid = escapeHtml(t.guid);
@@ -439,9 +459,10 @@ function renderCacheGrid(torrents, series) {
     if (typeof refreshPosterLayouts === 'function') {
         refreshPosterLayouts();
     }
+    updateSeriesDeletion?.();
 }
 /*
- * Funcion para devolver el indicador visual del estado de IA de un torrent.
+ * devolver el indicador visual del estado de IA de un torrent. Entradas: t.
  */
 function getAiBadge(t) {
     if (t.ai_status === 'Listo') return '<i class="fa-solid fa-robot text-green-500" title="IA Completada"></i>';
@@ -450,7 +471,7 @@ function getAiBadge(t) {
     return '<i class="fa-solid fa-clock text-gray-500" title="IA Pendiente"></i>';
 }
 /*
- * Funcion para devolver el indicador visual del estado TVDB de un torrent.
+ * devolver el indicador visual del estado TVDB de un torrent. Entradas: t.
  */
 function getTvdbBadge(t) {
     if (t.tvdb_status === 'Listo') return '<i class="fa-solid fa-circle-check text-green-500" title="TVDB Validado"></i>';
@@ -544,7 +565,8 @@ async function openBatchModal() {
 /*
  * Objetivo: solicitar al endpoint force_specific el procesamiento IA de todos los
  * GUID conservados en la seleccion persistente. No recibe ni devuelve valor; emite
- * avisos y recarga la cache tras aceptar el backend. Los fallos de red o de negocio
+ * avisos y recarga la cache tras terminar el backend, mostrando conteos reales.
+ * Los fallos de red o de negocio
  * se muestran sin modificar la seleccion y depende de fetch, showToast y loadCacheGrid.
  */
 async function processBatchAI() {
@@ -561,7 +583,7 @@ async function processBatchAI() {
         });
         const data = await res.json();
         if(data.success) {
-            showToast("Procesamiento enviado. Se recargará la vista en breve.");
+            showToast(`Procesamiento terminado: ${data.processed ?? 0} procesadas, ${data.skipped ?? 0} omitidas.`);
             setTimeout(loadCacheGrid, 2000);
         } else if (data.error) {
             showToast(data.error, false);
@@ -641,30 +663,62 @@ async function deleteBatchSelection() {
  */
 
 /*
- * Funcion para abrir el modal de exportacion de datos de cache.
+ * abrir el modal de exportacion de datos de cache. Entradas: ninguna; usa su cierre
+ * léxico. Depende de getElementById, remove.
  */
 function openExportModal() {
     document.getElementById('exportModal').classList.remove('hidden');
 }
 /*
- * Funcion para cerrar el modal de exportacion de datos de cache.
+ * cerrar el modal de exportacion de datos de cache. Entradas: ninguna; usa su cierre
+ * léxico. Depende de getElementById, add.
  */
 function closeExportModal() {
     document.getElementById('exportModal').classList.add('hidden');
 }
 /*
- * Inicia la exportación elegida en el formulario. No recibe argumentos ni devuelve
- * valor; navega al endpoint, cierra el modal y muestra un toast. Si faltan controles
- * usa bundle, mientras errores DOM inesperados se propagan. Depende de la plantilla,
- * closeExportModal y showToast.
+ * Exporta selección; por defecto catálogo portable. Devuelve Promise<void> y crea
+ * un enlace temporal para descargar el blob solo tras HTTP correcto. Libera URL/DOM;
+ * fallos se muestran como texto. Modos legacy conservan su endpoint. Depende de
+ * fetch, URL, closeExportModal y showToast; no inicia importación ni rehidratación.
  */
-function submitExport() {
+async function submitExport() {
     const selected = document.querySelector('input[name="export_type"]:checked');
-    const module = selected ? selected.value : 'bundle';
-
-    window.location.href = `/api/ui/cache/export?module=${module}`;
+    const module = selected ? selected.value : 'catalog';
     closeExportModal();
-    showToast("Generando y descargando el archivo...");
+    if (module !== 'catalog') {
+        window.location.href = `/api/ui/cache/export?module=${encodeURIComponent(module)}`;
+        return;
+    }
+    try {
+        const response = await fetch('/api/ui/catalog/export');
+        if (!response.ok) {
+            const error = await response.json();
+            showToast(typeof error.detail === 'string' ? error.detail : 'No se pudo exportar el catálogo.', false);
+            return;
+        }
+        const url = URL.createObjectURL(await response.blob());
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'kitsunarr-torrent-catalog-v1.json';
+        document.body.appendChild(link);
+        try {
+            link.click();
+        } finally {
+            link.remove();
+            /* Libera la URL del blob tras permitir el inicio de descarga; no hace red. */
+            setTimeout(
+                /*
+                 * Ejecuta { URL.revokeObjectURL(url); } al activarse setTimeout en submitExport; usa el
+                 * estado capturado y la cancelación queda en el controlador dueño del temporizador.
+                 * Entradas: ninguna; usa su cierre léxico. Depende de revokeObjectURL.
+                 */
+                function releaseCatalogBlob() { URL.revokeObjectURL(url); }, 1000);
+        }
+        showToast('Catálogo exportado. No incluye configuración ni credenciales.');
+    } catch (error) {
+        showToast('No se pudo descargar el catálogo.', false);
+    }
 }
 
 /*
@@ -1619,16 +1673,23 @@ function startNewRehydrateConfiguration() {
 }
 /*
  * Importa el archivo del input recibido y devuelve Promise<void>. Confirma la acción,
- * sube FormData, muestra resultados, limpia el input y puede recargar la página. Los
+ * sube JSON crudo limitado a 16 MiB, muestra conteos/conflictos y limpia el input. Los
  * errores de red/JSON del POST se convierten en toast; fallos previos de evento,
- * confirmación o DOM se propagan. Depende de appConfirm, fetch, showToast y FormData.
+ * confirmación o DOM se propagan. La revisión es obligatoria con Sonarr; IA solo
+ * si está habilitada. Depende de appConfirm, fetch, showToast y loadCacheGrid.
  */
 async function handleImportCache(event) {
     const file = event.target.files[0];
     if (!file) return;
 
+    if (file.size > 16 * 1024 * 1024) {
+        showToast('El catálogo supera el límite de 16 MiB.', false);
+        event.target.value = '';
+        return;
+    }
+
     const accepted = await appConfirm(
-        `¿Deseas importar el archivo "${file.name}"?\n\nKitsunarr añadirá solo registros nuevos, no sobrescribirá fichas existentes, adaptará la URL de descarga a esta instalación, conservará el info hash y reiniciará la telemetría del cliente.`,
+        `¿Deseas importar el archivo "${file.name}"?\n\nSe crearán las fichas ausentes y se sobrescribirán las existentes solo si el archivo tiene un raspado más reciente. Después se rehidratarán TODAS las fichas del archivo y se revisarán con Sonarr. Configura sus indexadores y Sonarr antes de importar. Si tienes IA habilitada, también se usará y puede consumir cuota; deshabilitada se aplica la revisión determinista. Las decisiones manuales se revisan sin sobrescribirlas automáticamente. No se restauran credenciales ni telemetría.`,
         'Confirmar importación'
     );
     if (!accepted) {
@@ -1636,42 +1697,26 @@ async function handleImportCache(event) {
         return;
     }
 
-    const formData = new FormData();
-    formData.append('file', file);
-
     showToast("Importando archivo, esto puede tardar un momento...");
 
     try {
-        const res = await fetch('/api/ui/cache/import', {
+        const res = await fetch('/api/ui/catalog/import', {
             method: 'POST',
-            body: formData
+            headers: { 'Content-Type': 'application/json' },
+            body: file
         });
         
         const data = await res.json();
         
-        if (data.success) {
-            let msg = "Importación completada:\n";
-            if (data.imported.torrents > 0) msg += `- ${data.imported.torrents} Torrents\n`;
-            if (data.imported.shows > 0) msg += `- ${data.imported.shows} Series (TVDB)\n`;
-            if (data.imported.episodes > 0) msg += `- ${data.imported.episodes} Episodios\n`;
-            if (data.imported.candidates > 0) msg += `- ${data.imported.candidates} Enlaces (Candidatos)\n`;
-            
-            if (
-                (data.imported.torrents || 0) === 0 &&
-                (data.imported.shows || 0) === 0 &&
-                (data.imported.episodes || 0) === 0 &&
-                (data.imported.candidates || 0) === 0
-            ) {
-                msg = "No se ha importado ningún dato nuevo (todo existía ya en tu base de datos).";
-            }
-            
-            showToast(msg);
-            setTimeout(() => location.reload(), 2000);
+        if (res.ok && data.success) {
+            renderCatalogImport(data.job, true);
+            pollCatalogImport();
         } else {
-            showToast("Error importando el archivo: " + data.error, false);
+            showToast(typeof data.detail === 'string' ? data.detail : 'No se pudo importar el catálogo.', false);
         }
     } catch (e) {
-        showToast("Error de red al intentar importar.", false);
+        showToast("No se confirmó la respuesta. Consulta el estado de importación antes de reenviar el archivo.", false);
+        pollCatalogImport(true);
     }
 
     event.target.value = '';
@@ -1683,14 +1728,26 @@ async function handleImportCache(event) {
 
 /*
  * Objetivo: inicializar la vista cuando el DOM está listo. No recibe ni devuelve
- * valores; carga la cuadrícula, prepara ambos ejes del formulario y consulta /active
- * para reenganchar un job aunque el modal permanezca cerrado. Los fallos de cache se
+ * valores; carga la cuadrícula, enlaza la paginación y selección de series, y
+ * consulta /active para reenganchar un job con el modal cerrado. Los fallos de cache se
  * representan en su grid y los de discovery aplican su reintento; otros errores de
  * helpers se propagan. Depende de loadCacheGrid, updateRehydrateScopeUi,
  * updateRehydratePolicyUi y discoverActiveRehydrateJob.
  */
 function initializeCacheView() {
-    if (document.getElementById('cache-grid')) loadCacheGrid();
+    const grid = document.getElementById('cache-grid');
+    if (grid) {
+        document.getElementById('cache_previous')?.addEventListener('click',
+            /* Vuelve a la página anterior con los filtros activos. */
+            () => changeCachePage(-1));
+        document.getElementById('cache_next')?.addEventListener('click',
+            /* Avanza una página con los filtros activos. */
+            () => changeCachePage(1));
+        updateSeriesDeletion = window.KitsunarrSeriesDelete?.attach(grid,
+            document.getElementById('btn_delete_series'), loadCacheGrid);
+        loadCacheGrid();
+    }
+    if (document.getElementById('catalog_import_dialog')) pollCatalogImport();
     if (document.getElementById('rehydrateModal')) {
         updateRehydrateScopeUi();
         updateRehydratePolicyUi();
@@ -1699,3 +1756,77 @@ function initializeCacheView() {
 }
 
 document.addEventListener('DOMContentLoaded', initializeCacheView);
+
+let catalogImportTimer = null;
+let catalogImportRequest = null;
+let catalogImportFailures = 0;
+
+/* Renderiza solo texto y números del job. HTTP202 no es éxito final; muestra
+   fases y fallos. El diálogo nativo conserva Escape/foco, no detiene el servidor. */
+function renderCatalogImport(job, open = false) {
+    if (!job) return;
+    const dialog = document.getElementById('catalog_import_dialog');
+    if (!dialog) return;
+    if ((open || job.status === 'running') && !dialog.open && !dialog.dataset.seen) {
+        dialog.showModal(); dialog.dataset.seen = job.job_id;
+    } else if (open && !dialog.open) { dialog.showModal(); dialog.dataset.seen = job.job_id; }
+    document.getElementById('catalog_import_message').textContent = job.message;
+    const hydrated = job.rehydrate || {};
+    const percent = job.status === 'completed' ? 100 : job.phase === 'restore' ? 0 : job.phase === 'rehydrate'
+        ? 10 + 45 * Number(hydrated.percent_total || 0) / 100 : 55 + 45 * Number(job.processed || 0) / Math.max(1, job.total);
+    document.getElementById('catalog_import_progress').value = Math.min(100, percent);
+    const report = job.report || {};
+    document.getElementById('catalog_import_counts').textContent = [
+        `Restauración: ${job.restored ? 'confirmada' : 'pendiente'} · nuevas: ${report.added?.torrents || 0} · actualizadas: ${report.updated_torrents || 0} · conservadas: ${report.skipped?.torrents || 0}`,
+        `Rehidratación: ${hydrated.processed || 0}/${job.total} · fallidas: ${hydrated.failed || 0} · parciales: ${hydrated.partial || 0} · omitidas: ${hydrated.skipped || 0}`,
+        `Checker IA: ${job.processed}/${job.total} · sin completar: ${job.failed} · manuales revisadas y conservadas: ${job.manual_reviewed}`
+    ].join('\n');
+}
+
+/* Un poller por página con timeout15s/reintentos3. Reengancha job servidor sin
+   repetir importación; no guarda archivo ni datos privados en storage. */
+async function pollCatalogImport(open = false) {
+    if (catalogImportRequest) return;
+    clearTimeout(catalogImportTimer);
+    const controller = new AbortController(); catalogImportRequest = controller;
+    const timeout = setTimeout(
+        /*
+         * Ejecuta controller.abort() al activarse setTimeout en pollCatalogImport; usa el estado
+         * capturado y la cancelación queda en el controlador dueño del temporizador. Entradas:
+         * ninguna; usa su cierre léxico. Depende de abort.
+         */
+        () => controller.abort(), 15000);
+    try {
+        const response = await fetch('/api/ui/catalog/import/status', {signal: controller.signal, cache: 'no-store'});
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        renderCatalogImport(data.job, open);
+        catalogImportFailures = 0;
+        if (data.job?.status === 'running') catalogImportTimer = setTimeout(
+            /*
+             * Ejecuta pollCatalogImport() al activarse setTimeout en pollCatalogImport; usa el
+             * estado capturado y la cancelación queda en el controlador dueño del temporizador.
+             * Entradas: ninguna; usa su cierre léxico. Depende de pollCatalogImport.
+             */
+            () => pollCatalogImport(), 2500);
+        else if (data.job?.restored) loadCacheGrid();
+    } catch (_) {
+        if (++catalogImportFailures <= 3) catalogImportTimer = setTimeout(
+            /*
+             * Ejecuta pollCatalogImport() al activarse setTimeout en pollCatalogImport; usa el
+             * estado capturado y la cancelación queda en el controlador dueño del temporizador.
+             * Entradas: ninguna; usa su cierre léxico. Depende de pollCatalogImport.
+             */
+            () => pollCatalogImport(), 5000);
+        else showToast('No se pudo leer el progreso. Recarga para reconectar; el proceso puede seguir activo.', false);
+    } finally { clearTimeout(timeout); catalogImportRequest = null; }
+}
+
+window.addEventListener('pagehide',
+    /*
+     * Abandonar página cancela únicamente lectura/poller, no job ni commits. Entradas:
+     * ninguna; usa su cierre léxico. Depende de clearTimeout, abort.
+     */
+    () => {
+    clearTimeout(catalogImportTimer); catalogImportFailures = 4; catalogImportRequest?.abort();
+});

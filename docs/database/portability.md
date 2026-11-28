@@ -1,0 +1,73 @@
+# Exportación e importación de fichas
+
+La biblioteca exporta todas las fichas del catálogo dentro de los límites del
+archivo, sin filtrar por estado de identificación ni por uso de IA. La exportación
+es una lectura consistente; no contacta al tracker ni inicia procesos.
+
+## Formato nativo
+
+`type=torrent_catalog`, `format_version=2`, UTF-8, cinco colecciones:
+
+| Colección | Contenido |
+| --- | --- |
+| `series` | IDs externos, título, aliases y sus ámbitos, sinopsis, fechas, estado y referencias de arte. |
+| `seasons` | Temporadas por ID TVDB/número, descripción y referencias de portada. |
+| `episodes` | Numeración oficial, absoluta y scene; título, sinopsis y fecha disponibles. |
+| `torrents` | GUID, snapshot completo del scraper, archivos/capturas, tamaño, fechas, overrides, identidad/temporada y normalización exportables, hipótesis. |
+| `candidates` | Relaciones de candidatos por GUID e ID TVDB. |
+
+Los contratos explícitos de `core/app/catalog_format.py` son la lista definitiva
+de campos. No se serializa libremente el ORM. No viajan configuración, claves,
+cookies, URL de descarga autenticada, IDs locales Sonarr ni telemetría viva de qB.
+Las imágenes binarias se reconstruyen mediante el resolvedor; no se incluyen.
+
+El sobre añade fecha UTC, conteos y SHA-256 del JSON canónico sin checksum.
+SHA-256 detecta corrupción accidental, no autentica al autor del archivo.
+
+Límites: 16 MiB, profundidad24, 20.000 registros totales, 5.000 fichas/series.
+Se rechazan claves repetidas, no finitos, tipos incompatibles, referencias rotas,
+duplicados y patrones conocidos de secretos. No es un anonimizador de texto libre.
+
+## Lectura de archivos anteriores
+
+- V1: se validan checksum, conteos, límites y contenido **originales** antes de
+  conservar las cinco colecciones actuales y descartar listas retiradas.
+- JSON relacional 0.6.0 histórico: `catalog_legacy.py` valida su sobre conocido y
+  adapta IDs y fechas. Solo conserva los datos que ese archivo llegó a exportar.
+- Ninguna compatibilidad de JSON modifica ni migra el esquema SQLite.
+
+V2 exige exactamente las colecciones del contrato y rechaza extras.
+
+## Importación supervisada
+
+1. Validación completa y preflight local: Sonarr y trackers correspondientes
+   configurados. Si IA está habilitada, debe estar configurada correctamente;
+   deshabilitada se utiliza el checker determinista.
+2. Restauración atómica con integridad relacional. Crea ausentes; reemplaza fichas
+   existentes solo si `last_scraped_at` es estrictamente posterior. Empate, fecha
+   anterior o desconocida conservan el destino. No importa telemetría del cliente.
+3. Rehidratación **completa y obligatoria** de los GUIDs del archivo, incluidos
+   aquellos cuyos datos locales se conservaron por frescura.
+4. Checker obligatorio con Sonarr y, si está activada, IA. Revisa todas las fichas;
+   las manuales se contrastan sin sobrescribir su elección, título o temporada.
+5. El job termina `completed` solo si se completan las fases sin errores/omisiones.
+   Cancelación, discrepancias o fallos producen `incomplete`, conservando los
+   datos ya confirmados y permitiendo reimportar para completar la revisión.
+
+Los maestros importados no acreditan identidad; observaciones del foro pierden
+`verified` hasta el raspado nuevo y las recomendaciones importadas quedan como
+candidatos normales. El resto de workers evita los GUIDs reservados al checker.
+
+Un único job por proceso; una subida idéntica activa se reengancha, otra se
+rechaza. El diálogo muestra restauración, rehidratación y checker. HTTP202 indica
+aceptación, nunca finalización. El cierre cancela/drena tareas y libera reservas.
+
+## Rutas y pruebas
+
+- `GET /api/ui/catalog/export`: attachment privado `kitsunarr-torrent-catalog-v2.json`.
+- `POST /api/ui/catalog/import`: JSON crudo, máximo16MiB/30s; no multipart.
+- `GET /api/ui/catalog/import/status`: progreso escalar del único job.
+
+Las rutas antiguas de exportación/importación relacional se han retirado.
+Pruebas: `tests/database/test_m2_portability.py`, `test_catalog_api_contract.py`,
+`test_catalog_import_jobs.py`, `test_beta_polish.py`.

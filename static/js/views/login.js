@@ -4,6 +4,9 @@
 
 /*
  * Envía las credenciales del administrador y abre sesión en el panel de Kitsunarr.
+ * Entradas: e. Dependencias: preventDefault, getElementById, trim, add, fetch,
+ * stringify. Puede enviar HTTP mediante el transporte local; actualiza DOM/controles
+ * del ámbito; captura fallos según el bloque local.
  */
 async function handleLogin(e) {
     e.preventDefault();

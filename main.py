@@ -16,10 +16,17 @@ from core.database.engine import engine, create_db_and_tables
 from core.app.logger import logger
 from core.database.models import SystemConfig
 from core.app.encrypt import SECRETS_FILE, MASTER_KEY, decrypt_secret
-from core.app.background import worker_loop
+from core.app.background import worker_loop, configure_worker
+from services.metadata.catalog import SonarrCatalog
+from services.metadata.tasks import CatalogTasks
+from services.metadata.search_jobs import SearchJobs
+from services.metadata.identity_runner import IdentityRunner
+from services.ai.runtime import IdentityAI
+from services.artwork.resolver import ArtworkResolver
 
 from api.torznab.torznab import router as torznab_router
 from api.ui.router import router as ui_router
+from api.ui.torrents import cancel_active_rehydrate_task
 
 load_dotenv()
 
@@ -27,8 +34,21 @@ PORT = int(os.getenv("KITSUNARR_PORT", 4080))
 HOST = os.getenv("KITSUNARR_HOST", "0.0.0.0")
 
 # ------------------------------------------------------------
-# Arranca Kitsunarr preparando la base de datos, creando la
-# configuracion inicial cuando falta y activando los workers de fondo.
+# Arranca Kitsunarr preparando DB/configuración y activando el worker. Recibe la
+# app FastAPI y cede control durante su vida; conserva referencia fuerte a la task
+# y al apagar la cancela/espera antes de drenar rehidratación y catálogo.
+# Errores de arranque se propagan y CancelledError de shutdown se considera normal;
+# depende de create_db_and_tables, worker_loop, cancel_active_rehydrate_task y
+# los supervisores del catálogo. Crea catálogo/supervisor M4 sin consultas al
+# arrancar; cierra su cola y threads SQLite antes de descartar las referencias.
+# Compone IA/runner M5 compartidos por worker/rutas y drena operaciones manuales
+# antes de descartar instancias. No arranca un worker TVDB paralelo. M7 posee
+# caché/resolvedor sin tasks propias; requests se drenan por ASGI, RAM se libera
+# al apagar y no se inicia descarga masiva al arrancar.
+# SearchJobs posee búsquedas admitidas tras responder HTTP: al apagar se cierra
+# primero, drenando escrituras antes de detener worker/catálogo. No persiste cola.
+# ForumDiscovery posee una cola16 y consumidor único: solo OtrosFansubs, con
+# plazo/pacing/dedupe y evidencia local invalidable. Se cierra antes del worker.
 # ------------------------------------------------------------
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -54,17 +74,86 @@ async def lifespan(app: FastAPI):
             logger.info(f"🛡️ Sistema securizado: Administrador '{config.admin_user}' verificado.")
             
     logger.info("🚀 Arrancando trabajadores de fondo (Workers)...")
-    asyncio.create_task(worker_loop())
+    app.state.sonarr_catalog = SonarrCatalog(engine)
+    app.state.catalog_tasks = CatalogTasks()
+    app.state.search_jobs = SearchJobs()
+    app.state.identity_ai = IdentityAI(engine)
+    app.state.identity_runner = IdentityRunner(app.state.sonarr_catalog, ai=app.state.identity_ai)
+    app.state.identity_tasks = CatalogTasks(capacity=1)
+    app.state.artwork_resolver = ArtworkResolver(engine, os.getenv('KITSUNARR_DATA_DIR', 'data'))
+    from services.health import HealthState
+    app.state.health_state = HealthState(engine)
+    from services.catalog_import import CatalogImportJobs
+    from api.ui import torrents as torrent_routes
+    app.state.catalog_imports = CatalogImportJobs(engine, app.state.identity_runner, torrent_routes)
+    from services.connection_checks import run_checks
+    health_task = asyncio.create_task(run_checks(engine, app.state.health_state, app.state.identity_ai), name='kitsunarr-connection-checks')
+    configure_worker(app.state.identity_runner)
+    from services.metadata.forum_discovery import ForumDiscovery
+    from core.app.background import wake_worker, is_worker_paused
+    app.state.forum_discovery = ForumDiscovery(engine, changed=wake_worker, paused=is_worker_paused)
+    app.state.identity_runner.forum_jobs = app.state.forum_discovery
+    app.state.forum_discovery.start()
+    worker_task = asyncio.create_task(worker_loop(), name="kitsunarr-worker")
     logger.info("✅ Kitsunarr Core iniciado correctamente. Listo para recibir peticiones.")
-    yield
+    try:
+        yield
+    finally:
+        logger.info("🛑 Deteniendo trabajadores de fondo de Kitsunarr...")
+        try:
+            try:
+                await app.state.search_jobs.close()
+            finally:
+                await app.state.forum_discovery.close()
+        finally:
+            app.state.search_jobs = None
+            app.state.forum_discovery = None
+            await app.state.catalog_imports.close()
+            app.state.catalog_imports = None
+            health_task.cancel()
+            try:
+                await health_task
+            except asyncio.CancelledError:
+                pass
+            app.state.health_state = None
+            try:
+                worker_task.cancel()
+                try:
+                    await worker_task
+                except asyncio.CancelledError:
+                    pass
+                cancelled_rehydrate = await cancel_active_rehydrate_task()
+            finally:
+                try:
+                    try:
+                        await app.state.identity_tasks.close()
+                    finally:
+                        await app.state.catalog_tasks.close()
+                finally:
+                    configure_worker(None)
+                    app.state.identity_ai = None
+                    app.state.identity_runner = None
+                    app.state.identity_tasks = None
+                    app.state.sonarr_catalog = None
+                    app.state.catalog_tasks = None
+                    app.state.artwork_resolver.cache.clear()
+                    app.state.artwork_resolver = None
+            logger.info(
+                "✅ Trabajadores detenidos | rehidratacion_cancelada=%s",
+                "sí" if cancelled_rehydrate else "no",
+                extra={"category": "SYSTEM"},
+            )
 
 app = FastAPI(title="Kitsunarr Multi-Indexer", lifespan=lifespan)
 app.add_middleware(ProxyHeadersMiddleware, trusted_hosts="*")
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 # ------------------------------------------------------------
-# Protege la interfaz, Torznab y las descargas de Kitsunarr validando
-# sesion web o API key antes de dejar pasar cada peticion.
+# Recibe Request y call_next; devuelve la respuesta del handler o redirect/401
+# según configuración y credenciales. Consulta SystemConfig y valida JWT o API
+# key según la ruta. Setup, login y estáticos son públicos. Las operaciones de
+# administración, incluido el reinicio, requieren sesión. Propaga errores del
+# handler al tratamiento global y depende de decrypt_secret, MASTER_KEY y PyJWT.
 # ------------------------------------------------------------
 @app.middleware("http")
 async def security_middleware(request: Request, call_next):
@@ -80,7 +169,7 @@ async def security_middleware(request: Request, call_next):
             return False
         return provided_key == stored_key or provided_key == decrypt_secret(stored_key)
     
-    public_paths = ["/login", "/setup", "/api/ui/auth/login", "/api/ui/auth/setup", "/api/ui/system/restart"]
+    public_paths = ["/login", "/setup", "/api/ui/auth/login", "/api/ui/auth/setup"]
     if path.startswith("/static") or path in public_paths:
         return await call_next(request)
         
@@ -144,15 +233,24 @@ async def security_middleware(request: Request, call_next):
     return await call_next(request)
 
 # ------------------------------------------------------------
-# Captura errores no controlados de Kitsunarr y devuelve una respuesta
-# JSON uniforme para que la UI pueda mostrar el fallo correctamente.
+# Captura errores no controlados. Recibe request/excepción y devuelve JSON 500
+# genérico; registra método, ruta y tipo junto a una traza saneada centralmente,
+# sin devolver detalles internos al navegador. No altera DB y depende del logger
+# estructurado y JSONResponse.
 # ------------------------------------------------------------
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    logger.error(f"❌ Error crítico en el servidor: {exc}")
+    logger.error(
+        "❌ Error no controlado | method=%s | path=%s | motivo=%s",
+        request.method,
+        request.url.path,
+        type(exc).__name__,
+        exc_info=True,
+        extra={"category": "SYSTEM"},
+    )
     return JSONResponse(
         status_code=500,
-        content={"success": False, "error": f"Error interno: {str(exc)}"}
+        content={"success": False, "error": "Error interno del servidor."}
     )
 
 app.include_router(torznab_router)
@@ -165,6 +263,7 @@ if __name__ == "__main__":
         host=HOST, 
         port=PORT, 
         reload=True,
+        access_log=False,
         proxy_headers=True,
         forwarded_allow_ips="*"
     )

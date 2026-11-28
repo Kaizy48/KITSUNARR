@@ -35,12 +35,7 @@
         </div>
     </div>
 
-    <div class="bg-[#05080c] border border-gray-800 rounded p-3 mb-4 shrink-0 flex items-center gap-4 overflow-x-auto custom-scrollbar shadow-inner" id="search_global_tags_bar">
-        <div class="text-[10px] font-bold text-gray-500 uppercase tracking-widest shrink-0"><i class="fa-solid fa-tags mr-1"></i> Filtros:</div>
-        <div id="search_filter_tags_container" class="flex items-center gap-2">
-            <span class="text-[10px] text-gray-600 italic">Busca resultados para mostrar etiquetas...</span>
-        </div>
-    </div>
+    {% include 'components/torrent_filters.html' %}
 
     <div class="k-panel overflow-y-auto flex-1 min-h-0 custom-scrollbar p-6 search-results-zone">
         <div id="search-results-grid" class="responsive-poster-grid">
@@ -53,6 +48,7 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="{{ url_for('static', path='js/core/torrent_filters.js') }}"></script>
 <script src="{{ url_for('static', path='js/views/search.js') }}"></script>
 {% endblock %}
 
