@@ -190,8 +190,8 @@ function appendUpdateTruncatedNotice(node, isTruncated) {
 
 /*
  * Presenta el cuerpo de un aviso. Recibe el DTO normalizado, no devuelve datos
- * y modifica exclusivamente update_modal_message; main/develop intentan Markdown
- * seguro y bienvenida/fallo usan texto plano. Depende del renderer y del aviso
+ * y modifica exclusivamente update_modal_message; los commits de develop usan Markdown
+ * seguro y los demás avisos usan texto plano. Depende del renderer y del aviso
  * de truncado, manteniendo textContent como fallback si faltan sus assets.
  */
 function setUpdateModalMessage(notice) {
@@ -199,7 +199,7 @@ function setUpdateModalMessage(notice) {
     if (!node) return;
     const message = String(notice?.message || '');
     const usesMarkdown = (
-        (notice?.kind === 'main' || notice?.kind === 'develop')
+        notice?.kind === 'develop'
         && notice?.messageFormat === 'markdown'
     );
     node.replaceChildren();
@@ -278,12 +278,12 @@ function buildInstalledVersionNotice(current) {
 /*
  * Construye el aviso estable main. Recibe rama remota e identidad local y
  * devuelve un DTO de modal o null sin modificar DOM. Muestra tag o VERSION
- * remota y las notas de la publicación seleccionada por el backend.
+ * remota y un enlace a las notas de GitHub.
  */
 function buildMainUpdateNotice(remote, current) {
     if (!remote || remote.available !== true || !remote.identity) return null;
     const remoteLabel = String(remote.tag || remote.version || remote.short_sha || remote.identity);
-    const message = String(remote.display_message || remote.message || remote.title || 'Hay una actualización estable disponible.');
+    const message = 'Consulta las novedades de esta versión en GitHub.';
     return {
         kind: 'main',
         identity: String(remote.identity),
@@ -292,30 +292,29 @@ function buildMainUpdateNotice(remote, current) {
         currentLabel: String(current?.version || current?.short_sha || 'Desconocida'),
         remoteLabel,
         message,
-        messageFormat: String(remote.display_format || 'markdown'),
+        messageFormat: 'plain',
         messageTruncated: remote.display_truncated === true,
         dateLabel: formatUpdateNoticeDate(remote.release_published_at || remote.committed_at),
         url: getSafeUpdateGithubUrl(remote.display_url || remote.release_url || remote.url),
-        linkLabel: remote.tag ? 'Ver release en GitHub' : 'Ver commit en GitHub',
+        linkLabel: 'Ver notas en GitHub',
     };
 }
 
 /*
  * Construye el aviso experimental develop. Recibe rama remota e identidad
  * local y devuelve DTO o null; no hace I/O ni marca la notificación como vista.
- * Usa VERSION y las notas del commit, con SHA para ramas anteriores que carecen
- * del archivo. Se abre solo al pulsar el triángulo.
+ * Muestra los SHA y las notas del commit. Se abre solo al pulsar el triángulo.
  */
 function buildDevelopUpdateNotice(remote, current) {
     if (!remote || remote.available !== true || !remote.identity) return null;
-    const installed = remote.version ? current?.version : current?.short_sha || current?.version;
+    const installed = current?.short_sha;
     return {
         kind: 'develop',
         identity: String(remote.identity),
         title: 'Nueva compilación de desarrollo',
         badge: 'DEVELOP',
         currentLabel: String(installed || 'Desconocida'),
-        remoteLabel: String(remote.version || remote.short_sha || remote.identity),
+        remoteLabel: String(remote.short_sha || remote.identity),
         message: String(remote.display_message || remote.message || remote.title || 'Hay cambios disponibles en develop.'),
         messageFormat: String(remote.display_format || 'markdown'),
         messageTruncated: remote.display_truncated === true,
@@ -337,7 +336,7 @@ function setDevelopUpdateIndicator(available, title = '') {
     indicator.hidden = !isAvailable;
     indicator.setAttribute('aria-hidden', isAvailable ? 'false' : 'true');
     indicator.title = isAvailable
-        ? `Nueva versión develop: ${String(title || 'commit disponible')}`
+        ? `Nuevo commit en develop: ${String(title || 'commit disponible')}`
         : 'Sin novedades en develop';
 }
 

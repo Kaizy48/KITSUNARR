@@ -157,6 +157,66 @@ class TorrentProxyDownloadTests(unittest.IsolatedAsyncioTestCase):
 
 class UnionFansubTorrentDownloadTests(unittest.IsolatedAsyncioTestCase):
     # ------------------------------------------------------------
+    # Comprueba la secuencia de GET y el metainfo obtenido con y sin aviso.
+    # Usa MockTransport y la cookie sintética, sin red ni DB. Los asserts
+    # detectan confirmaciones indebidas, repetidas o fuera del host HTTPS.
+    # Depende del adaptador, httpx y build_test_torrent.
+    # ------------------------------------------------------------
+    async def test_download_confirms_only_the_matching_tracker_notice(self) -> None:
+        direct = "https://torrent.unionfansub.com/download.php?torrent=12714"
+        confirmed = direct + "&aviso=1"
+        fallback = "https://torrent.unionfansub.com/download.php?id=12714"
+        http_notice = "http://torrent.unionfansub.com/aviso.php?torrent=12714"
+        torrent_bytes = build_test_torrent()
+        scenarios = (
+            ("directo", None, None, [direct]),
+            ("aviso HTTP", http_notice, None, [direct, confirmed]),
+            ("aviso relativo", "/aviso.php?torrent=12714", None, [direct, confirmed]),
+            ("ID distinto", http_notice.replace("12714", "12715"), None, [direct, fallback]),
+            ("ID repetido", http_notice + "&torrent=", None, [direct, fallback]),
+            ("host externo", "https://example.invalid/aviso.php?torrent=12714", None,
+             [direct, fallback]),
+            ("puerto alternativo", http_notice.replace(".com/", ".com:8080/"), None,
+             [direct, fallback]),
+            ("URL malformada", http_notice.replace(".com/", ".com:abc/"), None,
+             [direct, fallback]),
+            ("aviso repetido", http_notice, http_notice, [direct, confirmed, fallback]),
+            ("login tras aviso", http_notice, "login", [direct, confirmed, fallback]),
+            ("login directo", "login", None, [direct, fallback]),
+        )
+        for name, first_response, notice_response, expected in scenarios:
+            with self.subTest(name=name):
+                requested = []
+
+                # ------------------------------------------------------------
+                # Recibe la solicitud simulada, comprueba destino y cookie y
+                # devuelve el redirect, HTML o metainfo del caso. Solo escribe
+                # en la lista de peticiones. Un destino inesperado falla aquí.
+                # Depende de httpx y los datos de este escenario.
+                # ------------------------------------------------------------
+                def respond(request: httpx.Request) -> httpx.Response:
+                    url = str(request.url)
+                    self.assertIn(url, expected)
+                    self.assertEqual(request.headers["cookie"], "tracker-cookie")
+                    requested.append(url)
+                    outcome = {direct: first_response, confirmed: notice_response}.get(url)
+                    if outcome == "login":
+                        return httpx.Response(
+                            200, text="<html>Login</html>",
+                            headers={"content-type": "text/html"},
+                        )
+                    if outcome is not None:
+                        return httpx.Response(302, headers={"location": outcome})
+                    return httpx.Response(200, content=torrent_bytes)
+
+                client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+                with patch("core.app.indexers.unionfansub.httpx.AsyncClient", return_value=client):
+                    result = await UnionFansubIndexer().download_torrent("12714", "tracker-cookie")
+
+                self.assertEqual(result, torrent_bytes)
+                self.assertEqual(requested, expected)
+
+    # ------------------------------------------------------------
     # Simula un 404 en torrent= y metainfo válido en id=, y devuelve None tras
     # demostrar que el fallback se intenta. No hace red/DB; parchea AsyncClient
     # y registra queries. Errores HTTP/mock o asserts se propagan. Depende de

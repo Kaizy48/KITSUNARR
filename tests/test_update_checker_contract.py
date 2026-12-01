@@ -70,7 +70,7 @@ def build_mock_client(handler) -> httpx.AsyncClient:
 
 class GithubUpdateCheckerContractTests(unittest.IsolatedAsyncioTestCase):
     # ------------------------------------------------------------
-    # Reinicia los cinco slots O(1) antes de cada prueba. No recibe ni devuelve
+    # Reinicia los cuatro slots O(1) antes de cada prueba. No recibe ni devuelve
     # datos, no hace red y evita que TTL/backoff de un caso contamine el siguiente.
     # ------------------------------------------------------------
     def setUp(self):
@@ -79,7 +79,7 @@ class GithubUpdateCheckerContractTests(unittest.IsolatedAsyncioTestCase):
     # ------------------------------------------------------------
     # Verifica el flujo feliz main/develop/release, ausencia de Authorization,
     # comparación por VERSION y censura de un marcador sintético. El cliente
-    # MockTransport se cierra al salir, con las cinco llamadas simuladas.
+    # MockTransport se cierra al salir, con las cuatro llamadas simuladas.
     # ------------------------------------------------------------
     async def test_fetches_public_main_develop_release_and_builds_notices(self):
         calls = []
@@ -129,15 +129,15 @@ class GithubUpdateCheckerContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["main"]["available"])
         self.assertEqual(result["main"]["source"], "release")
         self.assertEqual(result["main"]["tag"], "v0.6.0")
-        self.assertEqual(result["main"]["display_message"], "Cambios estables")
-        self.assertEqual(result["main"]["display_format"], "markdown")
+        self.assertEqual(result["main"]["display_url"], "https://github.com/Kaizy48/KITSUNARR/releases/tag/v0.6.0")
+        self.assertEqual(result["main"]["display_format"], "plain")
         self.assertFalse(result["main"]["display_truncated"])
-        self.assertTrue(result["develop"]["available"])
-        self.assertEqual(result["develop"]["version"], "0.7.0")
+        self.assertFalse(result["develop"]["available"])
+        self.assertEqual(result["develop"]["identity"], DEVELOP_SHA)
         self.assertEqual(result["develop"]["display_format"], "markdown")
         self.assertIn("# Experimental\n\n- apikey=***", result["develop"]["message"])
         self.assertNotIn("marcador-de-prueba", result["develop"]["message"])
-        self.assertEqual(len(calls), 5)
+        self.assertEqual(len(calls), 4)
         self.assertTrue(all("authorization" not in request.headers for request in calls))
 
     # ------------------------------------------------------------
@@ -179,9 +179,9 @@ class GithubUpdateCheckerContractTests(unittest.IsolatedAsyncioTestCase):
     # ------------------------------------------------------------
     # Comprueba que un commit main posterior sin release nueva no reutiliza el
     # tag ni el texto de una release antigua. No hace red; construye el snapshot
-    # puro bajo identidad main y exige SHA/mensaje/enlace de la rama como aviso.
+    # puro bajo identidad main y comprueba el enlace al listado de releases.
     # ------------------------------------------------------------
-    def test_main_branch_update_uses_commit_when_release_is_not_newer(self):
+    def test_main_version_links_to_releases_until_notes_exist(self):
         main_branch = github_updates._parse_branch(
             build_branch_payload("main", MAIN_SHA, "feat: cambio todavía sin tag"),
             "main",
@@ -190,6 +190,7 @@ class GithubUpdateCheckerContractTests(unittest.IsolatedAsyncioTestCase):
             build_branch_payload("develop", DEVELOP_SHA, "feat: develop"),
             "develop",
         )
+        main_branch["version"] = "0.6.1"
         release = github_updates._parse_release(build_release_payload(tag="v0.5.0"))
         identity = {
             "version": "0.5.0",
@@ -206,10 +207,9 @@ class GithubUpdateCheckerContractTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(result["main"]["available"])
         self.assertEqual(result["main"]["source"], "branch")
-        self.assertEqual(result["main"]["identity"], MAIN_SHA)
+        self.assertEqual(result["main"]["identity"], "v0.6.1")
         self.assertEqual(result["main"]["tag"], "")
-        self.assertEqual(result["main"]["display_message"], "feat: cambio todavía sin tag")
-        self.assertIn(f"/commit/{MAIN_SHA}", result["main"]["display_url"])
+        self.assertEqual(result["main"]["display_url"], "https://github.com/Kaizy48/KITSUNARR/releases")
 
     # ------------------------------------------------------------
     # Ambas ramas con igual VERSION y commits distintos quedan sin avisos. Usa
@@ -241,7 +241,22 @@ class GithubUpdateCheckerContractTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(result["main"]["available"])
         self.assertFalse(result["develop"]["available"])
-        self.assertTrue(result["develop"]["comparison_available"])
+        self.assertFalse(result["develop"]["comparison_available"])
+
+    # Compara builds develop con el mismo VERSION y varios SHA. El snapshot
+    # puro usa identidad simulada y debe ocultar avisos tras instalar el commit.
+    def test_develop_updates_follow_build_sha(self):
+        main = {"version": "0.6.1", "sha": MAIN_SHA}
+        develop = {"sha": DEVELOP_SHA, "message": "Corrección del tracker"}
+        for installed, available in ((LOCAL_SHA, True), (DEVELOP_SHA, False), ("", False)):
+            with self.subTest(installed=installed):
+                identity = {"version": "0.6.0", "sha": installed, "channel": "develop"}
+                with patch.object(github_updates, "get_build_identity", return_value=identity):
+                    result = github_updates._build_update_snapshot(main, develop, None)
+                self.assertFalse(result["main"]["available"])
+                self.assertEqual(result["develop"]["available"], available)
+                self.assertEqual(result["develop"]["identity"], DEVELOP_SHA)
+                self.assertEqual(result["develop"]["display_message"], develop["message"])
 
     # ------------------------------------------------------------
     # Simula una ejecución local/source que no incorpora SHA. Recibe ramas más
@@ -277,21 +292,21 @@ class GithubUpdateCheckerContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result["develop"]["comparison_available"])
 
     # ------------------------------------------------------------
-    # Comprueba los tres escenarios con GitHub simulado: solo main, solo develop
-    # y versiones instaladas. Las ramas se comparan desde una ejecución sin SHA,
+    # Comprueba con GitHub simulado que un build desde fuente detecta cambios
+    # de VERSION en main e ignora la numeración experimental,
     # aunque la release publicada sea anterior al VERSION de main.
     # ------------------------------------------------------------
-    async def test_version_file_changes_are_detected_per_channel_without_local_sha(self):
+    async def test_source_compares_only_main_version(self):
         identity = {"version": "0.6.0", "sha": "", "short_sha": "", "channel": "source"}
         for main_version, develop_version, available in (
             ("0.7.0", "0.6.0", (True, False)),
-            ("0.6.0", "0.7.0", (False, True)),
+            ("0.6.0", "0.7.0", (False, False)),
             ("0.6.0", "0.5.1", (False, False)),
         ):
             with self.subTest(main=main_version, develop=develop_version):
                 github_updates._reset_update_cache_for_tests()
 
-                # Dos VERSION ligados al SHA y una release anterior. Cada caso
+                # El stub ofrece VERSION en ambas ramas y una release anterior. Cada caso
                 # entrega solo objetos ficticios mediante el transporte inyectado.
                 def handler(request):
                     if request.url.path.endswith("/branches/main"):
@@ -307,13 +322,13 @@ class GithubUpdateCheckerContractTests(unittest.IsolatedAsyncioTestCase):
                     with patch.object(github_updates, "get_build_identity", return_value=identity):
                         result = await github_updates.get_update_status(client)
                 self.assertEqual((result["main"]["available"], result["develop"]["available"]), available)
-                self.assertEqual((result["main"]["version"], result["develop"]["version"]), (main_version, develop_version))
+                self.assertEqual((result["main"]["version"], result["develop"]["version"]), (main_version, ""))
                 self.assertEqual(result["main"]["source"], "branch")
-                self.assertEqual(result["main"]["display_message"], "Notas de main")
+                self.assertEqual(result["main"]["display_format"], "plain")
                 self.assertEqual(result["develop"]["display_message"], "Notas de develop")
 
     # ------------------------------------------------------------
-    # VERSION ausente permite el fallback antiguo. Respuestas incompatibles se
+    # VERSION ausente se representa con una cadena vacía. Respuestas incompatibles se
     # clasifican como fallo de protocolo en vez de fabricar una versión remota.
     # ------------------------------------------------------------
     def test_branch_version_file_is_bounded_and_requires_semver(self):
@@ -328,7 +343,7 @@ class GithubUpdateCheckerContractTests(unittest.IsolatedAsyncioTestCase):
     # ------------------------------------------------------------
     # Demuestra que entradas concurrentes de varias páginas comparten un único
     # refresh bajo Lock. No recibe datos externos; seis callers deben producir
-    # solo cinco requests, una por endpoint, y todos reciben snapshot fresh.
+    # solo cuatro requests, una por endpoint, y todos reciben snapshot fresh.
     # ------------------------------------------------------------
     async def test_concurrent_callers_share_one_bounded_refresh(self):
         call_count = 0
@@ -353,15 +368,15 @@ class GithubUpdateCheckerContractTests(unittest.IsolatedAsyncioTestCase):
                 *[github_updates.get_update_status(client) for _index in range(6)]
             )
 
-        self.assertEqual(call_count, 5)
+        self.assertEqual(call_count, 4)
         self.assertTrue(all(item["cache_status"] == "fresh" for item in results))
 
     # ------------------------------------------------------------
     # Comprueba conditional GET por ETag después de expirar TTL. El segundo ciclo
-    # devuelve 304 para los cinco endpoints y debe reconstruir el mismo payload
-    # sin aumentar el estado más allá de cinco slots.
+    # devuelve 304 para los cuatro endpoints y debe reconstruir el mismo payload
+    # sin aumentar el estado más allá de cuatro slots.
     # ------------------------------------------------------------
-    async def test_conditional_get_reuses_five_cached_endpoint_payloads(self):
+    async def test_conditional_get_reuses_four_cached_endpoint_payloads(self):
         call_count = 0
 
         # ------------------------------------------------------------
@@ -393,10 +408,10 @@ class GithubUpdateCheckerContractTests(unittest.IsolatedAsyncioTestCase):
             github_updates._update_cache_state.fresh_until = 0.0
             second = await github_updates.get_update_status(client)
 
-        self.assertEqual(call_count, 10)
+        self.assertEqual(call_count, 8)
         self.assertEqual(first["main"]["sha"], second["main"]["sha"])
         self.assertEqual(second["cache_status"], "fresh")
-        self.assertEqual(len(github_updates._update_cache_state.endpoint_payloads), 5)
+        self.assertEqual(len(github_updates._update_cache_state.endpoint_payloads), 4)
 
     # ------------------------------------------------------------
     # Verifica stale-if-error y que el backoff evita una segunda ráfaga. Primero

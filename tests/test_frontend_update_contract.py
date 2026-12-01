@@ -93,11 +93,11 @@ class FrontendUpdateContractTests(unittest.TestCase):
         self.assertRegex(self.template, re.compile(r'rel="noopener noreferrer"'))
 
     # ------------------------------------------------------------
-    # Fija el alcance solicitado: los dos canales usan Markdown local saneado,
+    # Fija el alcance solicitado: develop usa Markdown local saneado,
     # HTML/imágenes remotos se neutralizan y la bienvenida sigue en texto plano.
     # No ejecuta navegador ni red; valida contrato, orden de scripts y versiones.
     # ------------------------------------------------------------
-    def test_markdown_is_local_scoped_and_enabled_for_main_and_develop(self):
+    def test_markdown_is_local_scoped_and_enabled_for_develop(self):
         marked_path = "vendor/marked/marked.umd.js"
         dompurify_path = "vendor/dompurify/purify.min.js"
         self.assertIn(marked_path, self.template)
@@ -106,7 +106,7 @@ class FrontendUpdateContractTests(unittest.TestCase):
         self.assertLess(self.template.index(dompurify_path), self.template.index("js/core/updates.js"))
         self.assertIn("marked v18.0.7", self.marked)
         self.assertIn("DOMPurify 3.4.15", self.dompurify)
-        self.assertIn("notice?.kind === 'main' || notice?.kind === 'develop'", self.script)
+        self.assertIn("notice?.kind === 'develop'", self.script)
         self.assertIn("messageFormat: String(remote.display_format || 'markdown')", self.script)
         self.assertIn("messageFormat: 'plain'", self.script)
         self.assertIn("renderer.html = renderUpdateRawHtmlToken", self.script)

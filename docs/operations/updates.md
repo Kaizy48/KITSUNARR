@@ -13,20 +13,15 @@ con `VERSION`.
 ## Consulta y comparación
 
 `services/updates/github_updates.py` consulta el repositorio fijo
-`Kaizy48/KITSUNARR`. Lee el último commit de cada rama y su fichero `VERSION`
-en el mismo SHA, además de la última release estable. Valida los payloads y
-acota el texto que puede pasar al modal.
+`Kaizy48/KITSUNARR`. Lee los commits de ambas ramas, el fichero `VERSION` en el SHA de
+`main` y la última release estable.
 
-- **Main** compara el `VERSION` de `main` y el tag estable con la versión
-  instalada. Si hay una versión superior, abre el modal automáticamente. A igual
-  versión remota, usa las notas de la release estable. Si va por delante `main`,
-  muestra el número y el mensaje del commit de esa rama.
-- **Develop** compara su propio `VERSION` con la versión instalada. Una versión
-  superior enciende el triángulo. Al pulsarlo se muestran el número y las notas
-  del commit de `develop`.
-- Con números remotos iguales o inferiores se omiten los avisos de actualización.
-  Para una rama anterior que todavía carece de `VERSION`, la comparación por SHA
-  se reserva a un build identificado del mismo canal.
+- **Main** abre el aviso una vez por versión superior en `main`. El botón lleva
+  a las notas de la release coincidente o al listado de releases si aún no se
+  han publicado. Las instalaciones desde fuente usan esta comparación numérica.
+- **Develop** enciende su triángulo cuando el SHA instalado difiere del commit
+  de la rama. Al pulsarlo muestra ambos SHA y el mensaje del commit. Requiere
+  un build identificado como `develop` con SHA. Al instalar ese commit se apaga.
 
 La WebUI consulta `GET /api/ui/updates`. El backend comparte una caché de GitHub
 entre las pantallas.
@@ -40,14 +35,14 @@ entre las pantallas.
 | Respuesta remota | 512 KiB máximo |
 | Markdown | Hasta 16.000 caracteres |
 
-Las páginas comparten cada renovación, que hace hasta cinco peticiones públicas
+Las páginas comparten cada renovación, que hace hasta cuatro peticiones públicas
 con ETag. Si GitHub falla, se indica que la comprobación no está disponible o se
 muestra el último estado comprobado con su procedencia.
 
 ## WebUI
 
 `static/js/core/updates.js` muestra aviso estable main y el indicador develop.
-Las notas del release/commit pasan por Marked y DOMPurify **solo en ese modal**;
+Las notas del commit de develop pasan por Marked y DOMPurify **solo en ese modal**;
 si faltan recursos se usa texto escapado. No ejecuta HTML remoto ni convierte
 los demás campos de la aplicación en Markdown.
 

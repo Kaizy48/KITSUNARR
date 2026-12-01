@@ -17,8 +17,12 @@ configuración, transporte, acceso y protocolo sin mostrar cuerpos remotos.
 1. Resolver GUID fuente cerrado desde la ficha local, no una variante ni una URL
    arbitraria aportada por el cliente.
 2. Abrir cliente HTTP de la operación e incorporar sesión tracker.
-3. Seguir únicamente redirecciones permitidas/acotadas, sin enviar cookies a un
-   host ajeno al contrato.
+3. Probar `download.php?torrent=<id>`. Si Union Fansub redirige a
+   `aviso.php?torrent=<id>` en su propio host y para el mismo ID, confirmar una
+   vez con `download.php?torrent=<id>&aviso=1` por HTTPS. La URL del aviso puede
+   llegar por HTTP. La solicitud de confirmación se construye localmente.
+   Si el intento falla, probar `download.php?id=<id>`. Se mantienen los límites
+   de redirección y las cookies solo se envían al host del tracker por HTTPS.
 4. Rechazar HTML/login y validar bencode como metainfo con límites.
 5. Devolver bytes: el proxy calcula infohash y sirve el archivo; una acción
    explícita diferente puede enviarlo a qBittorrent.

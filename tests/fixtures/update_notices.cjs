@@ -14,9 +14,9 @@ async function simulateNotices(mainAvailable, developAvailable) {
     };
     const version = '1.2.0';
     const snapshot = {
-        current: { version, channel: 'source' },
-        main: { available: mainAvailable, identity: 'v1.3.0', version: '1.3.0', display_message: '# Main' },
-        develop: { available: developAvailable, identity: 'v1.4.0', version: '1.4.0', display_message: '# Develop' },
+        current: { version, short_sha: 'aaaaaaaa', channel: developAvailable ? 'develop' : 'main' },
+        main: { available: mainAvailable, identity: 'v1.3.0', version: '1.3.0', display_url: 'https://github.com/Kaizy48/KITSUNARR/releases/tag/v1.3.0' },
+        develop: { available: developAvailable, identity: 'b'.repeat(40), short_sha: 'bbbbbbbb', display_message: '# Develop' },
     };
     const context = vm.createContext({
         URL,
@@ -57,7 +57,9 @@ async function verify() {
     assert.equal(stable.shown.length, 1);
     assert.equal(stable.shown[0].kind, 'main');
     assert.equal(stable.shown[0].remoteLabel, '1.3.0');
-    assert.equal(stable.shown[0].messageFormat, 'markdown');
+    assert.equal(stable.shown[0].messageFormat, 'plain');
+
+    assert.equal(stable.shown[0].url, 'https://github.com/Kaizy48/KITSUNARR/releases/tag/v1.3.0');
 
     const development = await simulateNotices(false, true);
     assert.equal(development.indicator.hidden, false);
@@ -65,8 +67,8 @@ async function verify() {
     assert.equal(development.shown.length, 0);
     development.context.openDevelopUpdateNotice();
     assert.equal(development.shown[0].kind, 'develop');
-    assert.equal(development.shown[0].currentLabel, '1.2.0');
-    assert.equal(development.shown[0].remoteLabel, '1.4.0');
+    assert.equal(development.shown[0].currentLabel, 'aaaaaaaa');
+    assert.equal(development.shown[0].remoteLabel, 'bbbbbbbb');
     assert.equal(development.shown[0].message, '# Develop');
 
     const current = await simulateNotices(false, false);

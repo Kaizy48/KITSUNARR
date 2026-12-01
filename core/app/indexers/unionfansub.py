@@ -1771,18 +1771,22 @@ class UnionFansubIndexer(BaseIndexer):
 
     # ------------------------------------------------------------
     # Solicita una URL de descarga y devuelve la Response final después de hasta
-    # tres redirects HTTPS dentro de torrent.unionfansub.com. Recibe cliente,
-    # URL y cabeceras, hace I/O remoto pero no toca DB ni registra credenciales.
-    # Lanza TorrentDownloadError ante redirect ausente, externo o excesivo y
-    # propaga errores HTTPX de transporte; depende de urllib.parse y AsyncClient.
+    # tres redirects en el tracker. Recibe cliente, URL, cabeceras y el GUID
+    # opcional de la variante que puede confirmar el aviso. Usa solo HTTPS para
+    # el I/O, incluida la confirmación construida cuando aviso.php llega por HTTP.
+    # Lanza TorrentDownloadError ante destinos inválidos o exceso de redirects
+    # y propaga fallos de transporte. Depende de urllib.parse y AsyncClient.
     # ------------------------------------------------------------
     async def _get_torrent_response_with_safe_redirects(
         self,
         client: httpx.AsyncClient,
         url: str,
         headers: dict[str, str],
+        *,
+        notice_guid: str | None = None,
     ) -> httpx.Response:
         current_url = url
+        notice_confirmed = False
         for redirect_count in range(MAX_DOWNLOAD_REDIRECTS + 1):
             response = await client.get(
                 current_url,
@@ -1799,15 +1803,39 @@ class UnionFansubIndexer(BaseIndexer):
             if redirect_count >= MAX_DOWNLOAD_REDIRECTS:
                 raise TorrentDownloadError("demasiados_redirects")
 
-            next_url = urllib.parse.urljoin(str(response.url), location)
-            parsed = urllib.parse.urlparse(next_url)
+            try:
+                next_url = urllib.parse.urljoin(str(response.url), location)
+                parsed = urllib.parse.urlparse(next_url)
+                port = parsed.port
+            except ValueError:
+                raise TorrentDownloadError("redirect_invalido") from None
+
             if (
-                parsed.scheme.lower() != "https"
-                or (parsed.hostname or "").lower() != "torrent.unionfansub.com"
+                parsed.hostname != "torrent.unionfansub.com"
                 or parsed.username is not None
                 or parsed.password is not None
-                or parsed.port not in (None, 443)
             ):
+                raise TorrentDownloadError("redirect_fuera_del_tracker_permitido")
+
+            if notice_guid is not None and parsed.path == "/aviso.php":
+                default_port = {"http": 80, "https": 443}.get(parsed.scheme)
+                notice_query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+                if (
+                    default_port is None
+                    or port not in (None, default_port)
+                    or notice_query.get("torrent") != [notice_guid]
+                ):
+                    raise TorrentDownloadError("redirect_aviso_invalido")
+                if notice_confirmed:
+                    raise TorrentDownloadError("redirect_aviso_repetido")
+
+                current_url = (
+                    f"{DETAILS_BASE_URL}download.php?torrent={notice_guid}&aviso=1"
+                )
+                notice_confirmed = True
+                continue
+
+            if parsed.scheme != "https" or port not in (None, 443):
                 raise TorrentDownloadError("redirect_fuera_del_tracker_permitido")
             current_url = next_url
 
@@ -1830,8 +1858,8 @@ class UnionFansubIndexer(BaseIndexer):
 
     # ------------------------------------------------------------
     # Descarga el metainfo crudo de un GUID numérico probando las variantes
-    # torrent= e id= de Union Fansub de forma independiente. Recibe GUID/cookie,
-    # devuelve bytes bencode válidos, hace peticiones HTTPS y crea/cierra un
+    # torrent= e id= de Union Fansub. La primera puede confirmar el aviso del
+    # mismo torrent. Recibe GUID/cookie, devuelve bencode válido y usa un
     # AsyncClient; no toca DB. Continúa tras HTTP/transporte/payload inválido y
     # termina con TorrentDownloadError sin secretos; depende de los dos helpers.
     # ------------------------------------------------------------
@@ -1858,6 +1886,7 @@ class UnionFansubIndexer(BaseIndexer):
                         client,
                         candidate_url,
                         headers,
+                        notice_guid=source_guid if candidate_name == "torrent" else None,
                     )
                     response.raise_for_status()
                 except httpx.HTTPStatusError as exc:

@@ -201,7 +201,7 @@ def _retry_delay_from_headers(
 
 # ------------------------------------------------------------
 # Consulta un endpoint GitHub fijo con conditional GET. Recibe cliente, clave de
-# uno de los cinco slots, path y si 404 significa ausencia; devuelve JSON dict o
+# uno de los cuatro slots, path y si 404 significa ausencia; devuelve JSON dict o
 # None, actualiza únicamente ETag/payload acotados y puede lanzar un fallo seguro
 # con backoff. Hace I/O por streaming en bloques de 64 KiB, limita el cuerpo a
 # 512 KiB antes de retenerlo, nunca usa token ni refleja body/URL en errores y
@@ -366,9 +366,8 @@ def _parse_release(payload: dict | None) -> dict | None:
 # ------------------------------------------------------------
 # Construye el contrato local main/develop. Recibe ramas y release ya validadas,
 # devuelve avisos frente a la versión instalada sin hacer I/O ni mutar entradas.
-# Main compara VERSION y la release estable, que aporta las notas en caso de
-# igualdad. Develop compara su VERSION. Solo ramas sin archivo usan SHA de una
-# instalación del mismo canal. Depende de get_build_identity y _is_version_greater.
+# Main compara VERSION y enlaza las notas. Develop compara el SHA instalado con
+# el de la rama. Depende de get_build_identity y _is_version_greater.
 # ------------------------------------------------------------
 def _build_update_snapshot(
     main_branch: dict,
@@ -379,65 +378,35 @@ def _build_update_snapshot(
     installed_version = current["version"]
     installed_sha = current["sha"]
     main_version = main_branch.get("version", "")
-    develop_version = develop_branch.get("version", "")
-    release_tag = release.get("tag") if release else ""
-    release_available = (
-        _is_version_greater(release_tag, installed_version)
-        and not _is_version_greater(main_version, release_tag)
-    )
-    main_branch_available = _is_version_greater(main_version, installed_version) or bool(
-        not main_version and current["channel"] == "main" and installed_sha
-        and main_branch["sha"] != installed_sha
-    )
-    target_main_version = release_tag.removeprefix("v") if release_available else main_version
-
-    if release_available:
-        main_display_message = (
-            release.get("message")
-            or release.get("name")
-            or main_branch.get("message")
-        )
-        main_display_truncated = bool(
-            release.get("message") and release.get("message_truncated")
-        )
-    else:
-        main_display_message = main_branch.get("message")
-        main_display_truncated = bool(main_branch.get("message_truncated"))
-
-    develop_legacy_comparison = bool(not develop_version and current["channel"] == "develop" and installed_sha)
-    develop_available = _is_version_greater(develop_version, installed_version) or bool(
-        develop_legacy_comparison and develop_branch["sha"] != installed_sha
-    )
+    release_matches = bool(release and release["tag"].removeprefix("v") == main_version)
+    comparable = current["channel"] == "develop" and bool(installed_sha)
+    releases_url = f"https://github.com/{GITHUB_REPOSITORY}/releases"
 
     main_notice = dict(main_branch)
     main_notice.update({
-        "available": release_available or main_branch_available,
-        "source": "release" if release_available else "branch",
-        "identity": f"v{target_main_version}" if target_main_version else main_branch["sha"],
-        "version": target_main_version,
-        "tag": release_tag if release_available else "",
-        "release_name": release.get("name", "") if release_available else "",
-        "release_message": release.get("message", "") if release_available else "",
-        "release_message_format": release.get("message_format", "markdown") if release_available else "",
-        "release_message_truncated": bool(release.get("message_truncated")) if release_available else False,
-        "release_published_at": release.get("published_at", "") if release_available else "",
-        "release_url": release.get("url") if release_available else None,
-        "display_message": main_display_message,
-        "display_format": "markdown",
-        "display_truncated": main_display_truncated,
-        "display_url": (
-            release.get("url")
-            if release_available and release.get("url")
-            else main_branch.get("url")
-        ),
+        "available": current["channel"] != "develop" and _is_version_greater(main_version, installed_version),
+        "source": "release" if release_matches else "branch",
+        "identity": f"v{main_version}" if main_version else "",
+        "version": main_version,
+        "tag": release["tag"] if release_matches else "",
+        "release_name": release.get("name", "") if release_matches else "",
+        "release_url": release.get("url") if release_matches else None,
+        "release_message": release.get("message", "") if release_matches else "",
+        "release_message_format": release.get("message_format", "") if release_matches else "",
+        "release_message_truncated": release.get("message_truncated", False) if release_matches else False,
+        "release_published_at": release.get("published_at", "") if release_matches else "",
+        "display_message": "Consulta las novedades de esta versión en GitHub.",
+        "display_format": "plain",
+        "display_truncated": False,
+        "display_url": (release.get("url") if release_matches else None) or releases_url,
     })
 
     develop_notice = dict(develop_branch)
     develop_notice.update({
-        "available": develop_available,
-        "comparison_available": bool(develop_version or develop_legacy_comparison),
-        "identity": f"v{develop_version}" if develop_version else develop_branch["sha"],
-        "version": develop_version,
+        "available": comparable and develop_branch["sha"] != installed_sha,
+        "comparison_available": comparable,
+        "identity": develop_branch["sha"],
+        "version": "",
         "display_message": develop_branch.get("message"),
         "display_format": "markdown",
         "display_truncated": bool(develop_branch.get("message_truncated")),
@@ -455,7 +424,7 @@ def _build_update_snapshot(
 
 
 # ------------------------------------------------------------
-# Ejecuta hasta cinco lecturas GitHub en serie para respetar límites secundarios.
+# Ejecuta hasta cuatro lecturas GitHub en serie para respetar límites secundarios.
 # Recibe cliente abierto y devuelve el snapshot. Lee VERSION en el SHA ya validado
 # para que versión y notas pertenezcan al mismo commit. Los 404 de VERSION son
 # compatibles con ramas antiguas. Reutiliza ETags y propaga fallos clasificados.
@@ -473,14 +442,12 @@ async def _fetch_update_snapshot(client: httpx.AsyncClient) -> dict:
     )
     main = _parse_branch(main_payload, "main")
     develop = _parse_branch(develop_payload, "develop")
-    for branch in (main, develop):
-        payload = await _request_github_json(
-            client,
-            f"version_{branch['branch']}",
-            f"/repos/{GITHUB_REPOSITORY}/contents/VERSION?ref={branch['sha']}",
-            allow_not_found=True,
-        )
-        branch["version"] = _parse_version_file(payload)
+    payload = await _request_github_json(
+        client, "version_main",
+        f"/repos/{GITHUB_REPOSITORY}/contents/VERSION?ref={main['sha']}",
+        allow_not_found=True,
+    )
+    main["version"] = _parse_version_file(payload)
     release_payload = await _request_github_json(
         client,
         "latest_release",
@@ -640,7 +607,7 @@ async def get_update_status(http_client: httpx.AsyncClient | None = None) -> dic
 # ------------------------------------------------------------
 # Reinicia exclusivamente el estado efímero del checker para aislar pruebas. No
 # recibe ni devuelve datos, no hace red/archivo y mantiene el mismo Lock global;
-# vacía los cinco slots O(1). No está expuesto por API ni debe usarse como acción
+# vacía los cuatro slots O(1). No está expuesto por API ni debe usarse como acción
 # operativa porque la caché se renueva sola mediante TTL/backoff.
 # ------------------------------------------------------------
 def _reset_update_cache_for_tests() -> None:
