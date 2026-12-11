@@ -1,90 +1,93 @@
+import asyncio
 import re
-import time
 import json
-from datetime import datetime
-from email.utils import formatdate
+import uuid
+from functools import partial as bind
+from datetime import datetime, timezone
+from email.utils import format_datetime, parsedate_to_datetime
+from html import escape
 from fastapi import APIRouter, Request, Response
 from sqlmodel import Session, select, or_
 from typing import Optional
 
 from core.database.engine import engine
-from core.database.models import SystemConfig, IndexerConfig, TorrentCache, TVDBCache
+from core.database.models import SystemConfig, IndexerConfig, TorrentCache
 from core.app.logger import logger
-from core.app.background import wake_worker, is_worker_paused
+from core.app.background import wake_worker, is_worker_paused, _configured
 from core.app.encrypt import decrypt_secret
 from core.app.indexers.manager import indexer_manager
-
-router = APIRouter(prefix="/api", tags=["Torznab"])
-
-_TECH_BLOCK_PATTERN = re.compile(
-    r"(?i)(1080p|720p|2160p|1440p|4k|8k|x264|x265|h\.?264|h\.?265|hevc|av1|"
-    r"blu-?ray|bdrip|bdremux|web-?dl|webrip|hdtv|dvd|audio\s*:|subs?\s*:|"
-    r"flac|aac|ac3|dts|eac3|mp3|opus|mkv|mp4|avi|softsubs|hardsubs|hdr|dv)"
+from core.app.catalog_io import catalog_session
+from services.metadata.ingestion import upsert_search_snapshot
+from services.metadata.catalog import database_call
+from services.metadata.presentation import torrent_projection
+from services.metadata.publication import (
+    compose_publication_title, filter_xml10_chars, parse_tracker_metadata, sonarr_parser_title, technical_blocks,
+)
+from services.metadata.season_resolution import audio_only_snapshot
+from services.metadata.search_jobs import SearchJobs, SearchBusy, search_key, page_key
+from services.metadata.search import (
+    SearchError, SEARCH_SECONDS, parse_search, resolve_search,
+    matches_search, search_context_indexer, release_numbers, effective_season_range,
 )
 
+router = APIRouter(prefix="/api", tags=["Torznab"])
+RSS_REPLY_SECONDS = 25.0
+
 # ------------------------------------------------------------
-# Extrae temporadas normalizadas desde el título que Kitsunarr
-# enviará a Sonarr para que pueda aplicar filtros de temporada.
+# Devuelve el instante UTC actual sin tzinfo para compararlo/persistirlo según
+# la convención SQLite del proyecto. No recibe entradas ni tiene efectos/I/O,
+# no lanza errores esperados y evita datetime.utcnow(), deprecado en Python 3.12.
+# ------------------------------------------------------------
+def _utcnow_naive() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+# ------------------------------------------------------------
+# Proyecta evidencia explícita M6 como atributos XML. No interpreta S2016 como
+# S20 ni expande rangos gigantes; un rango >64 queda sin atributo, conserva título.
+# Puro y tolerante a títulos desconocidos mediante release_numbers.
 # ------------------------------------------------------------
 def _extract_seasons(title: str) -> list[int]:
-    seasons = []
-    range_match = re.search(r"S(\d{1,2})-S(\d{1,2})", title, re.IGNORECASE)
-    if range_match:
-        start, end = int(range_match.group(1)), int(range_match.group(2))
-        if start <= end and (end - start) < 20:
-            seasons = list(range(start, end + 1))
-    else:
-        single_match = re.search(r"S(\d{1,2})", title, re.IGNORECASE)
-        if single_match: seasons = [int(single_match.group(1))]
-    return seasons
+    seasons, _ = release_numbers(title)
+    if seasons and seasons[1] - seasons[0] < 64:
+        return list(range(seasons[0], seasons[1] + 1))
+    return []
 
 
 # ------------------------------------------------------------
-# Extrae episodios normalizados desde el título que Kitsunarr
-# enviará por Torznab cuando Sonarr solicita episodios concretos.
+# Proyecta intervalos explícitos como atributos XML, máximo64 valores. No
+# confunde codecs con episodios ni expande rangos gigantes; sin efectos/I/O.
 # ------------------------------------------------------------
 def _extract_episodes(title: str) -> list[int]:
-    episodes = []
-    for m in re.finditer(r"(?i)E(\d{1,3})", title or ""):
-        try:
-            episodes.append(int(m.group(1)))
-        except Exception:
-            continue
-    return sorted(set(episodes))
+    _, ranges = release_numbers(title)
+    if sum(end - start + 1 for start, end in ranges) > 64:
+        return []
+    return sorted({value for start, end in ranges for value in range(start, end + 1)})
 
 
 # ------------------------------------------------------------
 # Detecta bloques técnicos relevantes del título para conservar
-# calidad, codec, formato, audio y subtítulos en la respuesta final.
+# calidad, codec, formato, audio y subtítulos en la respuesta final. El prefijo
+# tracker/fansub nunca es técnico aunque su nombre contenga AAC/DV/etc.
 # ------------------------------------------------------------
 def _extract_technical_blocks(title: str) -> list[str]:
-    blocks = re.findall(r"\[[^\]]+\]", title or "")
-    return [b for b in blocks if _TECH_BLOCK_PATTERN.search(b)]
+    return technical_blocks(title)
+
+# ------------------------------------------------------------
+# Publicación pura compartida con WebUI: identidad acreditada usa título principal
+# Sonarr, sin identidad conserva tracker. Etiqueta/técnica y marcadores TVDB/S
+# independientes, sin escribir snapshot ni nombre manual/IA. Wrapper conserva
+# firma anterior; canonical opcional solo lo aporta proyección acreditada vigente.
+# ------------------------------------------------------------
+def _compose_sonarr_title(original_title: str, enriched_title: str, tvdb_id: str = None, season=None, *, canonical=None) -> str:
+    return compose_publication_title(original_title, enriched_title, tvdb_id, season, canonical=canonical)
 
 
 # ------------------------------------------------------------
-# Compone el título final que recibe Sonarr usando la normalización
-# de IA/TVDB y preservando los metadatos técnicos del tracker.
-# ------------------------------------------------------------
-def _compose_sonarr_title(ai_title: str, enriched_title: str, tvdb_id: str = None) -> str:
-    base = (ai_title or enriched_title or "").strip()
-    if not base:
-        return ""
-
-    if tvdb_id and not re.search(rf"(?i)tvdb\s*[-:_ ]\s*{re.escape(str(tvdb_id))}", base):
-        base = f"{base} [tvdb-{tvdb_id}]".strip()
-
-    base_blocks = {b.lower() for b in _extract_technical_blocks(base)}
-    source_blocks = _extract_technical_blocks(enriched_title or "")
-    missing = [b for b in source_blocks if b.lower() not in base_blocks]
-    if missing:
-        base = f"{base} {' '.join(missing)}".strip()
-    return base
-
-
-# ------------------------------------------------------------
-# Convierte parámetros numéricos opcionales de Sonarr en enteros
-# seguros para filtros de temporada, episodio o identificadores.
+# Recibe valor opcional compatible y devuelve int tras limpiar espacios o None si
+# falta/no se convierte. Es un helper puro y tolerante de proyección; no
+# sustituye la validación estricta de parse_search y no hace I/O ni propaga
+# errores de conversión.
 # ------------------------------------------------------------
 def _safe_int(value: Optional[str]) -> Optional[int]:
     if value in [None, "", "null", "None"]:
@@ -95,102 +98,128 @@ def _safe_int(value: Optional[str]) -> Optional[int]:
         return None
 
 
-# ------------------------------------------------------------
-# Decide la consulta que Kitsunarr usará cuando Sonarr realiza una
-# búsqueda Torznab, incluyendo el uso de TVDB local si Sonarr manda
-# un identificador sin texto de búsqueda.
-# ------------------------------------------------------------
-def _build_sonarr_query(
-    session: Session,
-    action_type: str,
-    raw_q: str,
-    tvdb_id: Optional[str],
-    season: Optional[int],
-    episode: Optional[int],
-) -> tuple[str, Optional[str], str]:
-    q = (raw_q or "").strip()
-    if q:
-        return q, None, "q"
-
-    if action_type in ["tvsearch", "tv-search"] and tvdb_id:
-        tvdb_entry = session.exec(
-            select(TVDBCache).where(TVDBCache.tvdb_id == str(tvdb_id).strip())
-        ).first()
-        if tvdb_entry:
-            candidate_title = (tvdb_entry.series_name_es or tvdb_entry.series_name_original or "").strip()
-            if candidate_title:
-                return candidate_title, None, "tvdb-cache-name"
-
-    return "", None, "empty-q"
 
 
 # ------------------------------------------------------------
-# Comprueba que un resultado candidato encaja con los filtros de
-# temporada o episodio que Sonarr ha enviado en la búsqueda.
+# Normaliza datetime, ISO o RFC 2822 a UTC sin zona para persistir en SQLite.
+# Recibe cualquier valor y devuelve datetime UTC-naive o None si no se interpreta;
+# no hace I/O ni muta estado, captura errores de formato/rango y depende de los
+# parsers estándar ISO/RFC para comparar scraper aware con filas SQLite naive.
 # ------------------------------------------------------------
-def _matches_tvsearch_constraints(
-    item: dict,
-    requested_season: Optional[int],
-    requested_episode: Optional[int],
-) -> bool:
-    if requested_season is None and requested_episode is None:
-        return True
+def _as_utc_naive_datetime(value) -> Optional[datetime]:
+    if value is None:
+        return None
+    try:
+        if isinstance(value, datetime):
+            parsed = value
+        else:
+            raw_value = str(value).strip()
+            try:
+                parsed = datetime.fromisoformat(raw_value.replace("Z", "+00:00"))
+            except ValueError:
+                parsed = parsedate_to_datetime(raw_value)
+        if parsed.tzinfo is None:
+            return parsed
+        return parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    except (TypeError, ValueError, OverflowError):
+        return None
 
-    title = item.get("title") or ""
-    seasons = _extract_seasons(title)
-    episodes = _extract_episodes(title)
-
-    if not seasons and item.get("parsed_season") is not None:
-        try:
-            seasons = [int(item.get("parsed_season"))]
-        except Exception:
-            seasons = []
-
-    if requested_season is not None and seasons and requested_season not in seasons:
-        return False
-
-    if requested_episode is not None and episodes and requested_episode not in episodes:
-        return False
-
-    return True
 
 # ------------------------------------------------------------
-# Construye el RSS Torznab que reciben Sonarr y otros clientes Arr
-# con resultados, atributos técnicos, temporada, TVDB, freeleech e
-# info hash cuando Kitsunarr dispone de esos datos.
+# Formatea una fecha de la base de datos como RFC 2822 para RSS. Si el dato
+# remoto no existe o es inválido devuelve None y Torznab omite pubDate, sin
+# fabricar la hora actual. Recibe cualquier valor, no tiene efectos ni propaga
+# errores de formato y depende de _as_utc_naive_datetime/format_datetime.
 # ------------------------------------------------------------
-def generate_torznab_xml(torrents: list, query: str) -> str:
+def _format_torznab_date(value) -> Optional[str]:
+    parsed = _as_utc_naive_datetime(value)
+    if parsed is None:
+        return None
+    return format_datetime(parsed.replace(tzinfo=timezone.utc), usegmt=True)
+
+
+# ------------------------------------------------------------
+# Escapa un escalar para atributos XML generados manualmente por Torznab y
+# devuelve siempre str. No tiene efectos secundarios ni propaga errores por
+# None; primero filtra XML 1.0 mediante filter_xml10_chars y después usa escape.
+# ------------------------------------------------------------
+def _xml_attr(value) -> str:
+    return escape(filter_xml10_chars(value), quote=True)
+
+
+# ------------------------------------------------------------
+# Protege un escalar para contenido CDATA y devuelve siempre str. No tiene
+# efectos ni errores relevantes: filtra XML 1.0 con filter_xml10_chars y divide
+# el cierre reservado para que el texto remoto no pueda terminar la sección.
+# ------------------------------------------------------------
+def _xml_cdata(value) -> str:
+    return filter_xml10_chars(value).replace("]]>", "]]]]><![CDATA[>")
+
+# ------------------------------------------------------------
+# Construye y devuelve el RSS Torznab para una lista de snapshots y su query. No
+# modifica DB; registra cada resultado omitido por tamaño inválido, escapa XML,
+# publica bytes exactos, freeleech, swarm y temporadas >=0, omitiendo el sentinel
+# -1. Offset/total opcionales describen la página observada por el caller. Usa
+# helpers de fechas/metadata/XML y tolera opcionales corruptos.
+# La temporada efectiva prevalece frente al texto original; solo snapshots sin
+# evaluación permiten fallback a rangos. Una revisión negativa no revive texto.
+# Audio-only reconocido no es un release de vídeo: se omite sin borrar la ficha.
+# No exige TVDB para publicar temporada; episodios explícitos vienen del snapshot.
+# El título y los marcadores de subtítulos se calculan con sonarr_parser_title,
+# compartido con la ficha, sin alterar el snapshot de la WebUI.
+# ------------------------------------------------------------
+def generate_torznab_xml(torrents: list, query: str, *, offset=None, total=None) -> str:
     xml_items = ""
+    page_xml = (f'<torznab:response offset="{_xml_attr(offset)}" total="{_xml_attr(total)}"/>'
+                if offset is not None and total is not None else "")
     for t in torrents:
-        size_bytes = t.get('size_bytes', 1) if t.get('size_bytes', 1) > 0 else 1
-        pub_date = t.get('publish_date') or formatdate(time.time(), localtime=False, usegmt=True)
+        if t.get('video_eligible') is False or audio_only_snapshot(t.get('file_entries_json')):
+            continue
+        try:
+            size_bytes = int(t.get("size_bytes"))
+        except (TypeError, ValueError):
+            size_bytes = 0
+        if size_bytes <= 1:
+            logger.warning(
+                "⚠️ [TORZNAB] Resultado omitido por tamaño desconocido o inválido: "
+                f"guid={t.get('guid')}"
+            )
+            continue
 
-        is_freeleech = bool(t.get('freeleech_until') and datetime.utcnow() < t.get('freeleech_until'))
+        pub_date = _format_torznab_date(t.get("published_at") or t.get("publish_date"))
+        pub_date_xml = f"\n            <pubDate>{_xml_attr(pub_date)}</pubDate>" if pub_date else ""
+
+        freeleech_until = _as_utc_naive_datetime(t.get("freeleech_until"))
+        tracker_freeleech = t.get("tracker_freeleech")
+        now_utc = _utcnow_naive()
+        if tracker_freeleech is None:
+            is_freeleech = bool(freeleech_until and now_utc < freeleech_until)
+        else:
+            is_freeleech = bool(tracker_freeleech) and bool(
+                freeleech_until is None or now_utc < freeleech_until
+            )
         dl_factor = 0 if is_freeleech else 1
             
         extra_attrs = ""
         tvdb_id = t.get('tvdb_id')
         if tvdb_id and str(tvdb_id).lower() not in ["null", "none", ""]:
-            extra_attrs += f'\n            <torznab:attr name="tvdbid" value="{tvdb_id}" />'
+            extra_attrs += f'\n            <torznab:attr name="tvdbid" value="{_xml_attr(tvdb_id)}" />'
 
         if is_freeleech:
             extra_attrs += '\n            <torznab:attr name="freeleech" value="1" />'
 
         info_hash = t.get('info_hash')
         if info_hash:
-            extra_attrs += f'\n            <torznab:attr name="infohash" value="{info_hash}" />'
+            extra_attrs += f'\n            <torznab:attr name="infohash" value="{_xml_attr(info_hash)}" />'
             
-        seasons = _extract_seasons(t.get('title', ''))
-        if not seasons and t.get('parsed_season') is not None:
-            try:
-                seasons = [int(t.get('parsed_season'))]
-            except Exception:
-                seasons = []
+        season_range = effective_season_range(t)
+        seasons = (list(range(season_range[0], season_range[1] + 1))
+                   if season_range and season_range[1] - season_range[0] < 64 else [])
         for s in seasons:
-            extra_attrs += f'\n            <torznab:attr name="season" value="{s}" />'
+            extra_attrs += f'\n            <torznab:attr name="season" value="{_xml_attr(s)}" />'
 
-        for ep in _extract_episodes(t.get('title', '')):
-            extra_attrs += f'\n            <torznab:attr name="episode" value="{ep}" />'
+        for ep in _extract_episodes(t.get('original_title') or t.get('title', '')):
+            extra_attrs += f'\n            <torznab:attr name="episode" value="{_xml_attr(ep)}" />'
 
         tags = t.get('tags')
         if tags:
@@ -198,22 +227,54 @@ def generate_torznab_xml(torrents: list, query: str) -> str:
                 parsed_tags = json.loads(tags) if isinstance(tags, str) else tags
                 if isinstance(parsed_tags, list):
                     for tag in parsed_tags[:12]:
-                        safe_tag = str(tag).replace('"', '')
-                        extra_attrs += f'\n            <torznab:attr name="tag" value="{safe_tag}" />'
+                        extra_attrs += f'\n            <torznab:attr name="tag" value="{_xml_attr(tag)}" />'
             except Exception:
                 pass
+
+        metadata = parse_tracker_metadata(t.get("tracker_metadata"))
+        stats = metadata.get("stats") if isinstance(metadata.get("stats"), dict) else metadata
+        for source_key, torznab_name in (("file_count", "files"), ("grabs", "grabs"), ("uploader", "poster")):
+            metadata_value = stats.get(source_key) if isinstance(stats, dict) else None
+            if metadata_value not in (None, ""):
+                extra_attrs += (
+                    f'\n            <torznab:attr name="{torznab_name}" '
+                    f'value="{_xml_attr(metadata_value)}" />'
+                )
+
+        tracker_seeders = t.get("tracker_seeders", t.get("seeders"))
+        tracker_leechers = t.get("tracker_leechers", t.get("leechers"))
+        normalized_seeders = None
+        normalized_leechers = None
+        if tracker_seeders is not None:
+            try:
+                normalized_seeders = max(0, int(tracker_seeders))
+                extra_attrs += f'\n            <torznab:attr name="seeders" value="{normalized_seeders}" />'
+            except (TypeError, ValueError):
+                pass
+        if tracker_leechers is not None:
+            try:
+                normalized_leechers = max(0, int(tracker_leechers))
+                extra_attrs += f'\n            <torznab:attr name="leechers" value="{normalized_leechers}" />'
+            except (TypeError, ValueError):
+                pass
+        if normalized_seeders is not None and normalized_leechers is not None:
+            extra_attrs += (
+                f'\n            <torznab:attr name="peers" '
+                f'value="{normalized_seeders + normalized_leechers}" />'
+            )
+
+        download_url = t.get("download_url") or ""
+        title = sonarr_parser_title(t.get('title'), tracker_metadata=metadata,
+            tags=tags, has_tags_override=t.get('has_tags_override', False))
         
         xml_items += f"""
         <item>
-            <title><![CDATA[{t.get('title')}]]></title>
-            <guid isPermaLink="false">{t.get('guid')}</guid>
-            <link><![CDATA[{t.get('download_url')}]]></link>
-            <pubDate>{pub_date}</pubDate>
-            <description><![CDATA[{t.get('description', 'Torrent')}]]></description>
-            <enclosure url="{t.get('download_url')}" length="{size_bytes}" type="application/x-bittorrent" />
+            <title><![CDATA[{_xml_cdata(title)}]]></title>
+            <guid isPermaLink="false">{_xml_attr(t.get('guid'))}</guid>
+            <link><![CDATA[{_xml_cdata(download_url)}]]></link>{pub_date_xml}
+            <description><![CDATA[{_xml_cdata(t.get('description') or 'Torrent')}]]></description>
+            <enclosure url="{_xml_attr(download_url)}" length="{size_bytes}" type="application/x-bittorrent" />
             <torznab:attr name="category" value="5070" />
-            <torznab:attr name="seeders" value="{t.get('seeders', 0)}" />
-            <torznab:attr name="peers" value="{t.get('seeders', 0) + t.get('leechers', 0)}" />
             <torznab:attr name="size" value="{size_bytes}" />
             <torznab:attr name="downloadvolumefactor" value="{dl_factor}" />
             <torznab:attr name="uploadvolumefactor" value="1" />{extra_attrs}
@@ -223,189 +284,442 @@ def generate_torznab_xml(torrents: list, query: str) -> str:
     <rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed">
         <channel>
             <title>Kitsunarr Multi-Indexer</title>
-            <description>Resultados para '{query}'</description>
+            <description>Resultados para '{_xml_attr(query)}'</description>
+            {page_xml}
             <language>es-es</language>
             {xml_items}
         </channel>
     </rss>
     """
 
+
 # ------------------------------------------------------------
-# Entrada Torznab de Kitsunarr para capacidades, búsquedas y
-# tvsearch. Consulta los indexadores activos, sincroniza la caché
-# local y devuelve a Sonarr un XML compatible.
+# Adaptador Torznab sobre upsert_search_snapshot: serializa la escritura por
+# ficha, proyecta decisiones vigentes y confirma atómicamente. Recibe snapshot,
+# indexador y URL; devuelve flags y actualiza result para publicar. Sin HTTP;
+# errores revierten la transacción. system_api_key es compatibilidad de firma,
+# nunca se persiste: el endpoint incorpora la credencial al enlace de salida.
+# seed_query_identity añade solo hipótesis en la misma transacción. La primera
+# respuesta y posteriores usan canónico si ya existe identidad acreditada;
+# ID/S se insertan independientemente, conservando snapshot y sin esperar al worker.
+# Incluye la procedencia de tags que el RSS necesita para respetar los manuales.
+# ------------------------------------------------------------
+def _upsert_and_enrich_torznab_result(
+    result: dict,
+    indexer_identifier: str,
+    indexer_name: str,
+    base_url: str,
+    system_api_key: str,
+    search_context=None,
+) -> tuple[bool, bool]:
+    with catalog_session(engine, write=True) as session:
+        db_t, created, updated = upsert_search_snapshot(
+            session, result, indexer_identifier, indexer_name, base_url)
+        from services.metadata.query_identity import seed_query_identity
+        seed_query_identity(session, db_t, search_context)
+        logger.info("[CACHE] [TORZNAB] Snapshot | guid=%s | creado=%s | actualizado=%s",
+                    db_t.guid, created, updated)
+        result["original_title"] = db_t.original_title
+        projected = torrent_projection(db_t, session)
+        # Un ID legacy no acredita la validación biblioteca+episodios del flujo
+        # actual. Solo el vínculo neutral confirmado puede anunciar identidad.
+        effective_id = projected.get("tvdb_id")
+        effective_season = projected.get("parsed_season", db_t.parsed_season)
+        result["title"] = projected.get("publication_title") or _compose_sonarr_title(
+            db_t.original_title, db_t.enriched_title, effective_id, effective_season)
+        result["tvdb_id"] = effective_id
+        # Solo el maestro neutral acreditado permite excluir por identidad.
+        result["confirmed_tvdb_id"] = (
+            _safe_int(effective_id) if projected.get("metadata_source") == "sonarr" else None
+        )
+        result["normalization_source"] = db_t.normalization_source
+        result['normalization_status'] = db_t.normalization_status
+        result['season_evaluated'] = bool(db_t.normalization_updated_at or db_t.normalization_source == 'manual')
+        result["freeleech_until"] = db_t.freeleech_until
+        result["tracker_freeleech"] = db_t.tracker_freeleech
+        result["parsed_season"] = projected.get("parsed_season", db_t.parsed_season)
+        result["info_hash"] = db_t.info_hash
+        result["tags"] = db_t.tags_override if db_t.tags_override is not None else db_t.tags
+        result["has_tags_override"] = db_t.tags_override is not None
+        result["description"] = (
+            db_t.description_override
+            if db_t.description_override is not None
+            else db_t.description
+        )
+        result["size_bytes"] = db_t.size_bytes
+        result["published_at"] = db_t.published_at
+        result["tracker_seeders"] = db_t.tracker_seeders
+        result["tracker_leechers"] = db_t.tracker_leechers
+        result["tracker_metadata"] = db_t.tracker_metadata_json
+
+
+    return created, updated
+
+
+# ------------------------------------------------------------
+# Relee las fichas de ESTA respuesta tras el raspado para reflejar identidades
+# confirmadas por el worker mientras se obtenían otras páginas. Solo SELECT y
+# proyección, sin sembrar hipótesis ni cambiar revisiones/frescura. Borrados
+# concurrentes se omiten. Reconstruye tamaño/swarm/técnica desde GUIDs sin
+# payloads retenidos; database_call cierra sesión fuera del loop.
+# Añade elegibilidad de vídeo a partir de archivos observados y procedencia de
+# tags para respetar overrides de subtítulos al serializar, sin alterar SQL.
+# ------------------------------------------------------------
+def _refresh_torznab_results(results):
+    refreshed = []
+    with catalog_session(engine) as session:
+        for result in results:
+            row = session.get(TorrentCache, result['guid'])
+            if row is None:
+                continue
+            result = dict(result)
+            result.update(original_title=row.original_title, size_bytes=row.size_bytes,
+                video_eligible=not audio_only_snapshot(row.file_entries_json),
+                published_at=row.published_at, tracker_seeders=row.tracker_seeders,
+                tracker_leechers=row.tracker_leechers, tracker_metadata=row.tracker_metadata_json,
+                tracker_freeleech=row.tracker_freeleech, freeleech_until=row.freeleech_until,
+                info_hash=row.info_hash,
+                tags=row.tags_override if row.tags_override is not None else row.tags,
+                has_tags_override=row.tags_override is not None,
+                description=row.description_override if row.description_override is not None else row.description)
+            projected = torrent_projection(row, session)
+            identifier = projected.get('tvdb_id')
+            result['tvdb_id'] = identifier
+            result['confirmed_tvdb_id'] = _safe_int(identifier) if projected.get('metadata_source') == 'sonarr' else None
+            result['parsed_season'] = projected.get('parsed_season', row.parsed_season)
+            result['normalization_source'] = row.normalization_source
+            result['normalization_status'] = row.normalization_status
+            result['season_evaluated'] = bool(row.normalization_updated_at or row.normalization_source == 'manual')
+            result['season_source'] = projected.get('season_source', row.normalization_source)
+            result['title'] = projected.get('publication_title') or _compose_sonarr_title(
+                row.original_title, row.enriched_title, identifier, result['parsed_season'])
+            refreshed.append(result)
+    return refreshed
+
+
+# ------------------------------------------------------------
+# Añade fichas descubiertas por foro que ya tengan el ID solicitado acreditado,
+# incluidas traducciones que el listado del tracker no devolvería por nombre.
+# Solo Sonarr por ID inequívoco y trackers activos; no amplía búsquedas de texto
+# interactivas/RSS. Relectura posterior revalida procedencia y aplica filtros.
+# No raspa, no asigna identidad, no modifica filas ni conserva payloads.
+# ------------------------------------------------------------
+def _include_forum_results(results, tvdb_id, active_indexers):
+    if tvdb_id is None:
+        return results
+    from core.database.models import Series, TorrentForumEvidence
+    merged = {item['guid']: item for item in results}
+    with catalog_session(engine) as session:
+        for row in session.exec(select(TorrentCache).join(TorrentForumEvidence,
+                TorrentForumEvidence.torrent_guid == TorrentCache.guid).join(Series,
+                Series.id == TorrentCache.series_id).where(Series.tvdb_id == tvdb_id,
+                TorrentCache.identification_status == 'ready', TorrentCache.indexer.in_(active_indexers))):
+            if torrent_projection(row, session).get('tvdb_id') == str(tvdb_id):
+                merged.setdefault(row.guid, {'guid': row.guid})
+    return list(merged.values())
+
+# ------------------------------------------------------------
+# Produce fichas sin conservar Request/Response. Recibe contexto/configuración
+# copiados y plazo operativo; emite GUID tras commit, avisa al worker y conserva
+# parciales. Retiene solo GUIDs, sin cortar fichas por cantidad. Cancelación
+# drena SQL; depende de search_context_indexer y writer. Plazo operativo finito.
+# persist=False mantiene raspado/proxy/XML, pero solo emite proyecciones en RAM:
+# no upsert, candidatos, workers ni estado de identificación. Solo para feed sin
+# texto/ID; el caller evita relectura SQL y no garantiza descarga sin ficha.
+# ------------------------------------------------------------
+async def _collect_torznab_search(context, active_indexers, base_url, system_api_key, deadline, emit=None, *, persist=True):
+    effective_query, query = context.tracker_query, context.text
+    all_results = []
+    seen_guids = set()
+    cache_inserts = 0
+    cache_updates = 0
+    failures = 0
+    completed_indexers = 0
+    partial = False
+
+    for idx_conf in active_indexers:
+        if asyncio.get_running_loop().time() >= deadline:
+            partial = True
+            break
+        indexer = indexer_manager.get_indexer(idx_conf["identifier"])
+        if not indexer:
+            failures += 1
+            partial = True
+            continue
+
+        cookie = (
+            decrypt_secret(idx_conf["cookie_string"])
+            if idx_conf["cookie_string"]
+            else ""
+        )
+
+        try:
+            # ------------------------------------------------
+            # Confirma una ficha del indexador actual y despierta el worker
+            # después del commit/drenaje. Captura valores de esta búsqueda;
+            # no crea tareas. Cuenta/retiene solo fichas confirmadas, incluso
+            # si una página posterior falla. No filtra identidad hasta releer.
+            # Solo tamaño publicable despierta espera RSS; nunca centinela1B.
+            # Feed sin búsqueda proyecta campos XML acotados sin transacción ni
+            # wake. Las fichas inválidas no despiertan la respuesta progresiva.
+            # ------------------------------------------------
+            async def consume(result):
+                nonlocal cache_inserts, cache_updates
+                guid = result.get('guid')
+                if not guid or guid in seen_guids:
+                    return
+                if not persist:
+                    if ((_safe_int(result.get('size_bytes')) or 0) <= 1
+                            or audio_only_snapshot(result.get('file_entries_json'))):
+                        return
+                    fields = ('guid', 'original_title', 'title', 'size_bytes', 'published_at',
+                        'publish_date', 'tracker_seeders', 'tracker_leechers', 'seeders', 'leechers',
+                        'tracker_freeleech', 'freeleech_until', 'tags')
+                    projected = {key: result.get(key) for key in fields}
+                    projected['tracker_metadata'] = result.get('tracker_metadata_json')
+                    projected['video_eligible'] = not audio_only_snapshot(result.get('file_entries_json'))
+                    projected['description'] = (result.get('description') or '')[:50000]
+                    seen_guids.add(guid)
+                    if emit is not None:
+                        emit(guid, projected)
+                    else:
+                        all_results.append(projected)
+                    return
+                try:
+                    created, updated = await database_call(_upsert_and_enrich_torznab_result,
+                        result=result, indexer_identifier=idx_conf['identifier'],
+                        indexer_name=idx_conf['name'], base_url=base_url,
+                        system_api_key=system_api_key, search_context=context)
+                finally:
+                    wake_worker('ficha confirmada o escritura drenada desde Sonarr')
+                cache_inserts += int(created)
+                cache_updates += int(updated)
+                logger.info('Ficha confirmada y worker avisado | guid=%s | creado=%s | actualizado=%s',
+                    guid, created, updated, extra={'category': 'CACHE'})
+                seen_guids.add(guid)
+                if emit is not None and (_safe_int(result.get('size_bytes')) or 0) > 1:
+                    emit(guid)
+                all_results.append({'guid': guid})
+
+            # Aliases acreditados comparten deadline y se deduplican antes de SQL.
+            results = await search_context_indexer(indexer, context, cookie, deadline, on_result=consume)
+            partial = partial or results.partial
+
+            logger.info(
+                f"📊 [TORZNAB] Indexador '{idx_conf['name']}' devolvió "
+                f"{len(results)} resultados para query='{effective_query or query}'."
+            )
+
+            for result in results:
+                await consume(result)
+
+            completed_indexers += 1
+        except asyncio.CancelledError:
+            if persist:
+                wake_worker("búsqueda Sonarr cancelada tras posible persistencia")
+            raise
+        except Exception as exc:
+            failures += 1
+            partial = True
+            logger.error(
+                f"❌ [INDEXER] Error buscando en el indexador "
+                f"'{idx_conf['name']}': {type(exc).__name__}"
+            )
+
+    if cache_inserts or cache_updates:
+        logger.info(
+            "💾 [SYSTEM] Caché de torrents actualizada desde Torznab: "
+            f"nuevas={cache_inserts}, actualizadas={cache_updates}."
+        )
+
+    if persist:
+        wake_worker(f"búsqueda Sonarr '{effective_query or query or 'vacía'}'")
+
+    return all_results, partial, bool(failures and not completed_indexers and not all_results)
+
+
+# ------------------------------------------------------------
+# Adapta productor a SearchJobs, sin Request/API key. Devuelve flags y emite
+# GUIDs confirmados; snapshots se liberan al terminar. Propaga cancelación.
+# Feed transitorio emite DTO XML al supervisor y omite todo writer/worker.
+# ------------------------------------------------------------
+async def _run_torznab_search(context, active_indexers, base_url, emit, deadline, *, persist=True):
+    _, partial, failed = await _collect_torznab_search(
+        context, active_indexers, base_url, '', deadline, emit, persist=persist)
+    return partial, failed
+
+
+# ------------------------------------------------------------
+# Atiende caps/search/tvsearch a partir del Request y devuelve una Response XML.
+# Valida el contexto M6 y resuelve ID mediante catálogo Sonarr, nunca por browse.
+# Lee configuración/query en una Session corta, cierra antes de cada await y usa
+# _upsert_and_enrich_torznab_result para una transacción breve por resultado. Sus
+# efectos son red, commits, logs y wake_worker; aísla fallos por indexador, pero
+# deja que errores de la lectura inicial se propaguen al handler global. Tiempo
+# compartido entre proveedores; no ejecuta IA ni comandos Sonarr. Paginación
+# sobre resultados válidos observados; parcial explícito ante fallos/deadline.
+# SearchJobs separa espera HTTP90s y trabajo15min; timeout/desconexión no lo
+# cancelan. Lifespan cancela/drena; respuesta relee GUIDs confirmados.
+# Consume fichas progresivas: commit y wake antes de continuar raspando. No
+# espera identificación solo con margen: máximo10s, reserva5s dentro del plazo
+# normal. RSS queda excluido y mantiene validación rápida; relectura final vigente.
+# RSS sin texto/ID espera primer resultado publicable+1s de gracia, máximo25s, no
+# toda la primera página. Conserva productor/pacing/raspado y no inventa ítems.
+# Ese feed ahora es efímero: no escribe fichas ni candidatos, ni avisa workers;
+# conserva enlaces habituales y opciones Sonarr. Consultas resueltas por ID
+# sí son búsquedas deseadas aunque no traigan q. Sin relectura SQL del feed.
 # ------------------------------------------------------------
 @router.get("")
 async def torznab_endpoint(request: Request):
     params = request.query_params
     action_type = (params.get("t") or "").lower().strip()
     query = params.get("q", "")
-    tvdb_id = params.get("tvdbid") or params.get("tvdbId") or params.get("tvdb")
-    season = _safe_int(params.get("season"))
-    episode = _safe_int(params.get("ep") or params.get("episode"))
     base_url = str(request.base_url).rstrip("/")
-    
+    deadline = asyncio.get_running_loop().time() + SEARCH_SECONDS
+
     if action_type == "caps":
         logger.info("🤝 [SYSTEM] Sonarr está comprobando las capacidades Torznab.")
-        caps_xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><caps><server version=\"1.0.0\" title=\"Kitsunarr\" /><limits max=\"100\" default=\"50\" /><retention days=\"500\" /><registration available=\"yes\" open=\"yes\" /><searching><search available=\"yes\" supportedParams=\"q\" /><tv-search available=\"yes\" supportedParams=\"q,season,ep\" /></searching><categories><category id=\"5000\" name=\"TV\"><subcat id=\"5070\" name=\"Anime\" /></category></categories></caps>"
+        caps_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?><caps>'
+            '<server version="1.0.0" title="Kitsunarr" />'
+            '<limits max="100" default="50" />'
+            '<registration available="no" open="no" />'
+            '<searching><search available="yes" supportedParams="q" />'
+            '<tv-search available="yes" supportedParams="q,season,ep,tvdbid" /></searching>'
+            '<categories><category id="5000" name="TV"><subcat id="5070" name="Anime" />'
+            '</category></categories></caps>'
+        )
         return Response(content=caps_xml, media_type="application/xml")
 
-    logger.info(f"📡 [SEARCH] Búsqueda iniciada por Sonarr: '{query}'")
+    try:
+        context = parse_search(params)
+    except SearchError as exc:
+        return Response(content=f'<error code="200" description="{_xml_attr(str(exc))}"/>',
+                        media_type="application/xml", status_code=400)
+
+    logger.info("📡 [SEARCH] Búsqueda Torznab | modo=%s | con_id=%s",
+                context.action, context.tvdb_id is not None)
 
     if is_worker_paused():
-        logger.warning("⏸️ [SYSTEM] Torznab responde sin resultados: importación o mantenimiento en curso.")
+        logger.warning(
+            "⏸️ [SYSTEM] Torznab responde sin resultados: "
+            "importación o mantenimiento en curso."
+        )
         torznab_xml = generate_torznab_xml([], query)
         return Response(content=torznab_xml, media_type="application/xml")
 
     with Session(engine) as session:
         sys_config = session.exec(select(SystemConfig)).first()
         system_api_key = sys_config.api_key if sys_config else ""
-        pending_cache_writes = False
-        
-        active_indexers = session.exec(
-            select(IndexerConfig).where(or_(IndexerConfig.is_enabled == True, IndexerConfig.is_enabled == None))
+        sonarr_connection = (sys_config.sonarr_url, sys_config.sonarr_key) if sys_config else None
+        active_indexer_rows = session.exec(
+            select(IndexerConfig).where(
+                or_(
+                    IndexerConfig.is_enabled == True,
+                    IndexerConfig.is_enabled == None,
+                )
+            )
         ).all()
-        
-        if not active_indexers:
-            logger.error("❌ [SYSTEM] Búsqueda rechazada: no hay indexadores habilitados.")
-            return Response(content="<?xml version='1.0' encoding='UTF-8'?><error description='No hay indexadores habilitados.'/>", media_type="application/xml", status_code=401)
+        active_indexers = [
+            {
+                "identifier": row.identifier,
+                "name": row.name,
+                "cookie_string": row.cookie_string,
+            }
+            for row in active_indexer_rows
+        ]
 
-        effective_query, fallback_query, query_source = _build_sonarr_query(
-            session=session,
-            action_type=action_type,
-            raw_q=query,
-            tvdb_id=tvdb_id,
-            season=season,
-            episode=episode,
+    if context.categories and not set(context.categories).intersection((5000, 5070)):
+        return Response(content=generate_torznab_xml([], query), media_type="application/xml")
+
+    catalog = getattr(getattr(getattr(request, "app", None), "state", None), "sonarr_catalog", None)
+    try:
+        context = await resolve_search(context, engine, catalog)
+    except SearchError as exc:
+        logger.warning("[SEARCH] Consulta por ID no ejecutada | motivo=%s", exc.code)
+        return Response(content=f'<error code="900" description="{_xml_attr(str(exc))}"/>',
+                        media_type="application/xml", status_code=503)
+    effective_query = context.tracker_query
+    recent_feed = (not context.text.strip() and context.tvdb_id is None
+                   and not effective_query.strip())
+    if recent_feed:
+        deadline = min(deadline, asyncio.get_running_loop().time() + RSS_REPLY_SECONDS)
+
+    if not active_indexers:
+        logger.error("❌ [SYSTEM] Búsqueda rechazada: no hay indexadores habilitados.")
+        return Response(
+            content=(
+                "<?xml version='1.0' encoding='UTF-8'?>"
+                "<error description='No hay indexadores habilitados.'/>"
+            ),
+            media_type="application/xml",
+            status_code=401,
         )
 
-        if action_type in ["tvsearch", "tv-search"] and not effective_query:
-            logger.info(
-                "ℹ️ [SYSTEM] TV Search sin `q` en la petición de Sonarr. "
-                "Se raspara solo la primera pagina para validar el indexador."
-            )
+    if action_type in ["tvsearch", "tv-search"] and not effective_query:
+        logger.info(
+            "ℹ️ [SYSTEM] TV Search sin `q` en la petición de Sonarr. "
+            "Se consultará primera página; RSS responderá tras obtener un resultado válido."
+        )
 
-        all_results = []
-        seen_guids = set()
-        cache_inserts = 0
-        cache_updates = 0
-        
-        for idx_conf in active_indexers:
-            indexer = indexer_manager.get_indexer(idx_conf.identifier)
-            if not indexer: continue
-                
-            cookie = decrypt_secret(idx_conf.cookie_string) if idx_conf.cookie_string else ""
-            
-            try:
-                results = await indexer.search(effective_query, cookie)
+    supervisor = getattr(getattr(getattr(request, 'app', None), 'state', None), 'search_jobs', None)
+    try:
+        if isinstance(supervisor, SearchJobs):
+            key = search_key(context, active_indexers, (str(engine.url), base_url), sonarr_connection)
+            snapshot = await supervisor.collect(key,
+                bind(_run_torznab_search, context, active_indexers, base_url, persist=not recent_feed), deadline,
+                window_key=page_key(key, context), offset=context.offset, first_result=recent_feed,
+                retain_results=recent_feed)
+            all_results = list(snapshot.results) if recent_feed else [{'guid': guid} for guid in snapshot.guids]
+            partial, failed = snapshot.partial, snapshot.failed
+            if recent_feed:
+                logger.info('Respuesta RSS progresiva | fichas=%s | parcial=%s', len(all_results), partial,
+                    extra={'category': 'TORZNAB'})
+        else:
+            # Adaptadores directos sin lifespan conservan cancelación del caller.
+            all_results, partial, failed = await _collect_torznab_search(
+                context, active_indexers, base_url, system_api_key, deadline, persist=not recent_feed)
+    except SearchBusy as error:
+        return Response(content=f'<error code="900" description="{_xml_attr(str(error))}"/>',
+                        media_type="application/xml", status_code=503)
+    if failed and not all_results:
+        return Response(content='<error code="900" description="Los indexadores no pudieron completar la búsqueda."/>',
+                        media_type="application/xml", status_code=503)
+    if not recent_feed:
+        all_results = await database_call(_include_forum_results, all_results, context.tvdb_id,
+            [item['identifier'] for item in active_indexers])
+    runner = getattr(getattr(getattr(request, 'app', None), 'state', None), 'identity_runner', None)
+    if not recent_feed and runner is not None and all_results:
+        started = asyncio.get_running_loop().time()
+        pending = await runner.progress.wait(engine, [row['guid'] for row in all_results], deadline,
+            paused=is_worker_paused, configured=_configured)
+        logger.info('Espera de metadatos antes de publicar | fichas=%s | segundos=%.3f | pendientes=%s | margen=%.3f',
+            len(all_results), asyncio.get_running_loop().time() - started, pending,
+            max(0, deadline - asyncio.get_running_loop().time()), extra={'category': 'TORZNAB'})
+        all_results = await database_call(_include_forum_results, all_results, context.tvdb_id,
+            [item['identifier'] for item in active_indexers])
+    if not recent_feed:
+        all_results = await database_call(_refresh_torznab_results, all_results)
+    for row in all_results:
+        row['download_url'] = f"{base_url}/api/download/{row['guid']}_base?apikey={system_api_key}"
+    valid_results = [row for row in all_results
+        if row.get('video_eligible') is not False
+        and (_safe_int(row.get('size_bytes')) or 0) > 1 and matches_search(row, context)]
+    # --------------------------------------------------------
+    # Orden estable por publicación tracker (no last_scraped_at) y GUID como
+    # desempate; fecha desconocida queda al final. Sin I/O ni modificación.
+    # --------------------------------------------------------
+    def publication_order(row):
+        return (_as_utc_naive_datetime(row.get("published_at")) or datetime.min, row["guid"])
 
-                if not results and fallback_query and fallback_query != effective_query:
-                    logger.info(f"🔁 [INDEXER] Sin resultados con query principal; fallback a '{fallback_query}'.")
-                    results = await indexer.search(fallback_query, cookie)
-                
-                result_guids = [str(r.get("guid")) for r in results if r.get("guid")]
-                existing_by_guid = {}
-                if result_guids:
-                    existing_rows = session.exec(
-                        select(TorrentCache).where(TorrentCache.guid.in_(result_guids))
-                    ).all()
-                    existing_by_guid = {row.guid: row for row in existing_rows}
-
-                for r in results:
-                    guid = r.get("guid")
-                    if not guid or guid in seen_guids:
-                        continue
-
-                    db_t = existing_by_guid.get(guid)
-                    title_for_log = (r.get("original_title") or r.get("title") or f"Torrent {guid}").strip()
-                    logger.info(
-                        f"📦 [CACHE] [SONARR] {'HIT' if db_t else 'MISS'} | ID={guid} | Título='{title_for_log}'"
-                    )
-
-                    if not db_t:
-                        db_t = TorrentCache(
-                            guid=guid,
-                            source_guid=r.get("source_guid"),
-                            original_title=r.get("original_title") or r.get("title") or f"Torrent {guid}",
-                            enriched_title=r.get("title") or r.get("original_title") or f"Torrent {guid}",
-                            description=r.get("description"),
-                            poster_url=r.get("poster_url"),
-                            fansub_name=r.get("fansub") or idx_conf.name,
-                            indexer=idx_conf.identifier,
-                            download_url=f"{base_url}/api/download/{guid}_base?apikey={system_api_key}",
-                            pub_date=r.get("publish_date"),
-                            size_bytes=r.get("size_bytes") or 0,
-                            freeleech_until=r.get("freeleech_until"),
-                            raw_filenames=r.get("raw_filenames"),
-                            tags=r.get("tags"),
-                        )
-                        session.add(db_t)
-                        existing_by_guid[guid] = db_t
-                        pending_cache_writes = True
-                        cache_inserts += 1
-                    else:
-                        updated = False
-                        if r.get("source_guid") and db_t.source_guid != r.get("source_guid"):
-                            db_t.source_guid = r.get("source_guid")
-                            updated = True
-                        if r.get("poster_url") and db_t.poster_url != r.get("poster_url"):
-                            db_t.poster_url = r.get("poster_url")
-                            updated = True
-                        if r.get("description") and not db_t.description:
-                            db_t.description = r.get("description")
-                            updated = True
-                        if r.get("raw_filenames") and not db_t.raw_filenames:
-                            db_t.raw_filenames = r.get("raw_filenames")
-                            updated = True
-                        if r.get("tags") and not db_t.tags:
-                            db_t.tags = r.get("tags")
-                            updated = True
-                        if r.get("publish_date") and not db_t.pub_date:
-                            db_t.pub_date = r.get("publish_date")
-                            updated = True
-                        if r.get("freeleech_until") and db_t.freeleech_until != r.get("freeleech_until"):
-                            db_t.freeleech_until = r.get("freeleech_until")
-                            updated = True
-                        incoming_fansub = r.get("fansub") or idx_conf.name
-                        if incoming_fansub and db_t.fansub_name != incoming_fansub:
-                            db_t.fansub_name = incoming_fansub
-                            updated = True
-
-                        if updated:
-                            session.add(db_t)
-                            pending_cache_writes = True
-                            cache_updates += 1
-                    
-                    if db_t:
-                        if db_t.ai_status in ["Listo", "Manual"] and db_t.ai_translated_title:
-                            r["title"] = _compose_sonarr_title(db_t.ai_translated_title, db_t.enriched_title, db_t.tvdb_id)
-                        else:
-                            r["title"] = _compose_sonarr_title(db_t.enriched_title, db_t.enriched_title, db_t.tvdb_id)
-
-                        r["tvdb_id"] = db_t.tvdb_id
-                        r["freeleech_until"] = db_t.freeleech_until
-                        r["parsed_season"] = db_t.parsed_season
-                        r["info_hash"] = db_t.info_hash
-                        r["tags"] = db_t.tags
-                        r["description"] = db_t.description or r.get("description")
-
-                    if not _matches_tvsearch_constraints(r, season, episode):
-                        continue
-                    
-                    r["download_url"] = f"{base_url}/api/download/{guid}_base?apikey={system_api_key}"
-                    seen_guids.add(guid)
-                    all_results.append(r)
-                    
-            except Exception as e:
-                logger.error(f"❌ [INDEXER] Error buscando en el indexador '{idx_conf.name}': {e}")
-
-        if pending_cache_writes:
-            session.commit()
-            logger.info(
-                f"💾 [SYSTEM] Caché de torrents actualizada desde Torznab: nuevas={cache_inserts}, actualizadas={cache_updates}."
-            )
-
-    wake_worker(f"búsqueda Sonarr '{effective_query or query or 'vacía'}'")
-
-    torznab_xml = generate_torznab_xml(all_results, effective_query)
-    return Response(content=torznab_xml, media_type="application/xml")
+    valid_results.sort(key=publication_order, reverse=True)
+    page = valid_results[context.offset:context.offset + context.limit]
+    response_id = uuid.uuid4().hex[:12]
+    for result in page:
+        logger.info('Resultado Torznab emitido | respuesta=%s | guid=%s | tvdb=%s | temporada=%s | fuente=%s',
+            response_id, result['guid'], result.get('tvdb_id') or 'sin identificar',
+            result.get('parsed_season', -1), result.get('season_source', 'sin evaluar'),
+            extra={'category': 'TORZNAB'})
+    torznab_xml = generate_torznab_xml(page, effective_query, offset=context.offset, total=len(valid_results))
+    return Response(content=torznab_xml, media_type="application/xml",
+                    headers={"X-Kitsunarr-Partial": "true" if partial else "false"})

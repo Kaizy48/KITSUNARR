@@ -4,6 +4,9 @@
 
 /*
  * Crea el primer administrador de Kitsunarr desde el asistente de instalación.
+ * Entradas: e. Dependencias: preventDefault, getElementById, trim, remove, add,
+ * fetch. Puede enviar HTTP mediante el transporte local; actualiza DOM/controles del
+ * ámbito; captura fallos según el bloque local.
  */
 async function handleSetup(e) {
     e.preventDefault();

@@ -61,7 +61,7 @@
         <div class="flex-1 grid grid-cols-1 lg:grid-cols-5 gap-4 p-4 overflow-hidden">
             <div class="lg:col-span-2 bg-gray-950 border border-gray-800 rounded p-4 overflow-y-auto custom-scrollbar text-xs text-gray-400 leading-relaxed">
                 <div class="text-sm font-bold text-white mb-3"><i class="fa-solid fa-book-open text-blue-400 mr-2"></i>Guía rápida</div>
-                <p class="mb-3">Un prompt custom reemplaza por completo el prompt maestro de Kitsunarr. Úsalo solo si quieres ajustar reglas, idioma o estilo de normalización.</p>
+                <p class="mb-3">El prompt custom añade preferencias; no sustituye las reglas de identidad y validación de Kitsunarr. Úsalo solo si quieres ajustar reglas, idioma o estilo de normalización.</p>
 
                 <div class="mb-4">
                     <div class="font-bold text-purple-300 mb-1">Contrato obligatorio</div>
@@ -77,7 +77,7 @@
                     <ul class="list-disc pl-5 space-y-1">
                         <li><code class="text-yellow-400 bg-black px-1 rounded">{title}</code>: título original del tracker.</li>
                         <li><code class="text-yellow-400 bg-black px-1 rounded">{description}</code>: sinopsis extraída del tracker.</li>
-                        <li><code class="text-yellow-400 bg-black px-1 rounded">{tvdb_candidates}</code>: candidatos TVDB en JSON.</li>
+                        <li><code class="text-yellow-400 bg-black px-1 rounded">{tvdb_candidates}</code>: candidatos acreditados por Sonarr (nombre histórico del marcador).</li>
                     </ul>
                 </div>
 
@@ -85,8 +85,8 @@
                     <div class="font-bold text-purple-300 mb-1">Buenas prácticas</div>
                     <ul class="list-disc pl-5 space-y-1">
                         <li>Conserva intacto el primer bloque de fansub.</li>
-                        <li>Usa el nombre exacto del candidato TVDB cuando haya match.</li>
-                        <li>Incluye siempre temporada: <code class="text-cyan-300">S01</code> o pack <code class="text-cyan-300">S01-S04</code>.</li>
+                        <li>Usa el nombre exacto del candidato Sonarr cuando haya match.</li>
+                        <li>Incluye temporada solo con evidencia: <code class="text-cyan-300">S00</code> para especiales confirmados por Sonarr, <code class="text-cyan-300">S01</code> o pack <code class="text-cyan-300">S01-S04</code>. Sin evidencia no inventa marcador.</li>
                         <li>No uses IDs fuera de <code class="text-yellow-400">{tvdb_candidates}</code>.</li>
                         <li>No bases el match en codec, audio, subs o resolución.</li>
                     </ul>

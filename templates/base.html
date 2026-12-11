@@ -7,59 +7,94 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"/>
     <link rel="stylesheet" href="{{ url_for('static', path='css/style.css') }}"/>
+    <link rel="stylesheet" href="{{ url_for('static', path='css/navigation.css') }}"/>
+    {% block extra_css %}{% endblock %}
     <link rel="icon" type="image/png" href="{{ url_for('static', path='img/Kitsunarr-logo-32x32.png') }}" />
   </head>
   <body class="flex h-screen overflow-hidden bg-[#0d0415] relative">
 
     <div id="toast-container" class="fixed top-5 left-1/2 transform -translate-x-1/2 z-[100] flex flex-col items-center space-y-2 pointer-events-none"></div>
 
-    <aside class="w-64 k-panel flex flex-col rounded-none border-y-0 border-l-0 overflow-visible shrink-0 z-20">
-      
-      <div class="p-6 flex items-center justify-center border-b border-gray-800">
-        <img src="{{ url_for('static', path='img/Kitsunarr-logo-512x512.png') }}" alt="Logo" class="h-10 w-10 mr-3 animate-pulse-slow">
-        <h1 class="text-2xl font-black text-white tracking-widest uppercase" style="text-shadow: 0 0 10px rgba(255, 215, 0, 0.5);">Kitsunarr</h1>
+    <div id="sidebar_backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+    <aside id="app_sidebar" class="app-sidebar k-panel flex flex-col rounded-none border-y-0 border-l-0 shrink-0" aria-label="Navegación principal">
+
+      <div class="app-sidebar-brand border-b border-gray-800">
+        <img src="{{ url_for('static', path='img/Kitsunarr-logo-512x512.png') }}" alt="" aria-hidden="true" class="sidebar-brand-logo h-10 w-10 animate-pulse-slow">
+        <h1 class="sidebar-brand-title text-2xl font-black text-white tracking-widest uppercase" style="text-shadow: 0 0 10px rgba(255, 215, 0, 0.5);">Kitsunarr</h1>
+        <button id="sidebar_mobile_close" type="button" class="sidebar-mobile-close text-gray-400 hover:text-yellow-500 hover:bg-purple-950/70 rounded-lg transition focus:outline-none focus:ring-2 focus:ring-yellow-500" aria-controls="app_sidebar" aria-expanded="false" aria-label="Cerrar menú lateral" title="Cerrar menú lateral">
+          <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+        </button>
       </div>
-      
+
       <nav class="flex-1 overflow-y-auto py-4 custom-scrollbar">
-        <ul class="space-y-1 px-3">
-          <li><a href="/indexers" class="flex items-center px-4 py-3 text-sm font-bold rounded-lg transition-all {% if active_page == 'indexers' %}bg-yellow-500 text-black shadow-[0_0_15px_rgba(255,215,0,0.4)]{% else %}text-gray-400 hover:bg-gray-800 hover:text-white{% endif %}"><i class="fa-solid fa-server w-6"></i> Indexadores</a></li>
-          <li><a href="/search" class="flex items-center px-4 py-3 text-sm font-bold rounded-lg transition-all {% if active_page == 'search' %}bg-yellow-500 text-black shadow-[0_0_15px_rgba(255,215,0,0.4)]{% else %}text-gray-400 hover:bg-gray-800 hover:text-white{% endif %}"><i class="fa-solid fa-magnifying-glass w-6"></i> Búsqueda Tracker</a></li>
-          <li><a href="/cache" class="flex items-center px-4 py-3 text-sm font-bold rounded-lg transition-all {% if active_page == 'cache' %}bg-yellow-500 text-black shadow-[0_0_15px_rgba(255,215,0,0.4)]{% else %}text-gray-400 hover:bg-gray-800 hover:text-white{% endif %}"><i class="fa-solid fa-database w-6"></i> Caché Local</a></li>
-          <li><a href="/torrent_lab" class="flex items-center px-4 py-3 text-sm font-bold rounded-lg transition-all {% if active_page == 'torrent_lab' %}bg-yellow-500 text-black shadow-[0_0_15px_rgba(255,215,0,0.4)]{% else %}text-gray-400 hover:bg-gray-800 hover:text-white{% endif %}"><i class="fa-solid fa-flask w-6"></i> Lab. Torrents</a></li>
-          <li><a href="/tvdb_search" class="flex items-center px-4 py-3 text-sm font-bold rounded-lg transition-all {% if active_page == 'tvdb_search' %}bg-blue-500 text-white shadow-[0_0_15px_rgba(59,130,246,0.4)]{% else %}text-gray-400 hover:bg-gray-800 hover:text-white{% endif %}"><i class="fa-solid fa-magnifying-glass-plus w-6"></i> Búsqueda TVDB</a></li>
-          <li><a href="/tvdb_cache" class="flex items-center px-4 py-3 text-sm font-bold rounded-lg transition-all {% if active_page == 'tvdb_cache' %}bg-blue-500 text-white shadow-[0_0_15px_rgba(59,130,246,0.4)]{% else %}text-gray-400 hover:bg-gray-800 hover:text-white{% endif %}"><i class="fa-solid fa-folder-tree w-6"></i> Biblioteca TVDB</a></li>
-          <li><a href="/ai" class="flex items-center px-4 py-3 text-sm font-bold rounded-lg transition-all {% if active_page == 'ai' %}bg-purple-500 text-white shadow-[0_0_15px_rgba(168,85,247,0.4)]{% else %}text-gray-400 hover:bg-gray-800 hover:text-white{% endif %}"><i class="fa-solid fa-microchip w-6"></i> IA & Auto</a></li>
-          <li><a href="/events" class="flex items-center px-4 py-3 text-sm font-bold rounded-lg transition-all {% if active_page == 'events' %}bg-gray-200 text-black shadow-[0_0_15px_rgba(255,255,255,0.4)]{% else %}text-gray-400 hover:bg-gray-800 hover:text-white{% endif %}"><i class="fa-solid fa-terminal w-6"></i> Logs & Eventos</a></li>
-          <li><a href="/config" class="flex items-center px-4 py-3 text-sm font-bold rounded-lg transition-all {% if active_page == 'config' %}bg-gray-200 text-black shadow-[0_0_15px_rgba(255,255,255,0.4)]{% else %}text-gray-400 hover:bg-gray-800 hover:text-white{% endif %}"><i class="fa-solid fa-gear w-6"></i> Configuración</a></li>
+        <ul class="sidebar-list space-y-1">
+          <li><a href="/indexers" aria-label="Indexadores" title="Indexadores" {% if active_page == 'indexers' %}aria-current="page"{% endif %} class="sidebar-link flex items-center py-3 text-sm font-bold rounded-lg transition-all {% if active_page == 'indexers' %}bg-yellow-500 text-black shadow-[0_0_15px_rgba(255,215,0,0.4)]{% else %}text-gray-400 hover:bg-gray-800 hover:text-white{% endif %}"><i class="sidebar-icon fa-solid fa-server" aria-hidden="true"></i><span class="sidebar-label">Indexadores</span></a></li>
+          <li><a href="/search" aria-label="Búsqueda Tracker" title="Búsqueda Tracker" {% if active_page == 'search' %}aria-current="page"{% endif %} class="sidebar-link flex items-center py-3 text-sm font-bold rounded-lg transition-all {% if active_page == 'search' %}bg-yellow-500 text-black shadow-[0_0_15px_rgba(255,215,0,0.4)]{% else %}text-gray-400 hover:bg-gray-800 hover:text-white{% endif %}"><i class="sidebar-icon fa-solid fa-magnifying-glass" aria-hidden="true"></i><span class="sidebar-label">Búsqueda Tracker</span></a></li>
+          <li><a href="/cache" aria-label="Biblioteca Fichas Torrent" title="Biblioteca Fichas Torrent" {% if active_page == 'cache' %}aria-current="page"{% endif %} class="sidebar-link flex items-center py-3 text-sm font-bold rounded-lg transition-all {% if active_page == 'cache' %}bg-yellow-500 text-black shadow-[0_0_15px_rgba(255,215,0,0.4)]{% else %}text-gray-400 hover:bg-gray-800 hover:text-white{% endif %}"><i class="sidebar-icon fa-solid fa-database" aria-hidden="true"></i><span class="sidebar-label">Biblioteca Fichas Torrent</span></a></li>
+          <li><a href="/series_search" aria-label="Búsqueda de metadatos de anime" title="Búsqueda de metadatos de anime" {% if active_page == 'series_search' %}aria-current="page"{% endif %} class="sidebar-link flex items-center py-3 text-sm font-bold rounded-lg transition-all {% if active_page == 'series_search' %}bg-blue-500 text-white shadow-[0_0_15px_rgba(59,130,246,0.4)]{% else %}text-gray-400 hover:bg-gray-800 hover:text-white{% endif %}"><i class="sidebar-icon fa-solid fa-magnifying-glass-plus" aria-hidden="true"></i><span class="sidebar-label">Búsqueda de metadatos de anime</span></a></li>
+          <li><a href="/library" aria-label="Biblioteca de metadatos TVDB" title="Biblioteca de metadatos TVDB" {% if active_page == 'library' %}aria-current="page"{% endif %} class="sidebar-link flex items-center py-3 text-sm font-bold rounded-lg transition-all {% if active_page == 'library' %}bg-blue-500 text-white shadow-[0_0_15px_rgba(59,130,246,0.4)]{% else %}text-gray-400 hover:bg-gray-800 hover:text-white{% endif %}"><i class="sidebar-icon fa-solid fa-folder-tree" aria-hidden="true"></i><span class="sidebar-label">Biblioteca de metadatos TVDB</span></a></li>
+          <li><a href="/ai" aria-label="IA y automatización" title="IA y automatización" {% if active_page == 'ai' %}aria-current="page"{% endif %} class="sidebar-link flex items-center py-3 text-sm font-bold rounded-lg transition-all {% if active_page == 'ai' %}bg-purple-500 text-white shadow-[0_0_15px_rgba(168,85,247,0.4)]{% else %}text-gray-400 hover:bg-gray-800 hover:text-white{% endif %}"><i class="sidebar-icon fa-solid fa-microchip" aria-hidden="true"></i><span class="sidebar-label">IA &amp; Auto</span></a></li>
+          <li><a href="/events" aria-label="Logs y Eventos" title="Logs y Eventos" {% if active_page == 'events' %}aria-current="page"{% endif %} class="sidebar-link flex items-center py-3 text-sm font-bold rounded-lg transition-all {% if active_page == 'events' %}bg-gray-200 text-black shadow-[0_0_15px_rgba(255,255,255,0.4)]{% else %}text-gray-400 hover:bg-gray-800 hover:text-white{% endif %}"><i class="sidebar-icon fa-solid fa-terminal" aria-hidden="true"></i><span class="sidebar-label">Logs &amp; Eventos</span></a></li>
+          <li><a href="/config" aria-label="Configuración" title="Configuración" {% if active_page == 'config' %}aria-current="page"{% endif %} class="sidebar-link flex items-center py-3 text-sm font-bold rounded-lg transition-all {% if active_page == 'config' %}bg-gray-200 text-black shadow-[0_0_15px_rgba(255,255,255,0.4)]{% else %}text-gray-400 hover:bg-gray-800 hover:text-white{% endif %}"><i class="sidebar-icon fa-solid fa-gear" aria-hidden="true"></i><span class="sidebar-label">Configuración</span></a></li>
         </ul>
       </nav>
     </aside>
 
-    <main class="flex-1 flex flex-col min-w-0 relative z-10">
-      <header class="h-20 border-b border-gray-800 flex items-center justify-between px-8 shrink-0 bg-[#0d0415]/80 backdrop-blur-md">
-        <h1 class="text-2xl font-black text-white tracking-wide">{% block header_title %}DASHBOARD{% endblock %}</h1>
-        <div class="flex items-center">
-          
-          <div class="flex items-center space-x-1 mr-6 bg-black/40 p-1.5 rounded-lg border border-gray-800 shadow-inner">
-              <button onclick="changeTextSize('compact')" class="w-8 h-8 flex items-center justify-center text-gray-500 hover:text-yellow-500 hover:bg-gray-800 rounded transition" title="Pósters Pequeños">
-                  <i class="fa-solid fa-table-cells text-sm"></i>
+    <main id="app_main" class="flex-1 flex flex-col min-w-0 relative z-10">
+      <header class="app-header h-20 border-b border-gray-800 flex items-center justify-between px-8 shrink-0 bg-[#0d0415]/80 backdrop-blur-md">
+        <div class="app-header-leading flex items-center min-w-0">
+          <button id="sidebar_toggle" type="button" class="sidebar-toggle shrink-0 flex items-center justify-center text-gray-400 hover:text-yellow-500 hover:bg-purple-950/70 rounded-lg transition focus:outline-none focus:ring-2 focus:ring-yellow-500" aria-controls="app_sidebar" aria-expanded="true" aria-label="Contraer menú lateral" title="Contraer menú lateral">
+            <i class="fa-solid fa-bars" aria-hidden="true"></i>
+          </button>
+          <h1 class="app-header-title text-2xl font-black text-white tracking-wide truncate">{% block header_title %}DASHBOARD{% endblock %}</h1>
+        </div>
+        <div class="app-header-actions flex items-center shrink-0">
+
+          <div class="poster-size-controls flex items-center space-x-1 mr-6 bg-black/40 p-1.5 rounded-lg border border-gray-800 shadow-inner">
+              <button type="button" onclick="changeTextSize('compact')" class="w-8 h-8 flex items-center justify-center text-gray-500 hover:text-yellow-500 hover:bg-gray-800 rounded transition focus:outline-none focus:ring-2 focus:ring-yellow-500" title="Pósters Pequeños" aria-label="Usar pósters pequeños">
+                  <i class="fa-solid fa-table-cells text-sm" aria-hidden="true"></i>
               </button>
-              <button onclick="changeTextSize('normal')" class="w-8 h-8 flex items-center justify-center text-gray-500 hover:text-yellow-500 hover:bg-gray-800 rounded transition" title="Pósters Normales">
-                  <i class="fa-solid fa-table-cells-large text-base"></i>
+              <button type="button" onclick="changeTextSize('normal')" class="w-8 h-8 flex items-center justify-center text-gray-500 hover:text-yellow-500 hover:bg-gray-800 rounded transition focus:outline-none focus:ring-2 focus:ring-yellow-500" title="Pósters Normales" aria-label="Usar pósters normales">
+                  <i class="fa-solid fa-table-cells-large text-base" aria-hidden="true"></i>
               </button>
-              <button onclick="changeTextSize('large')" class="w-8 h-8 flex items-center justify-center text-gray-500 hover:text-yellow-500 hover:bg-gray-800 rounded transition" title="Pósters Grandes">
-                  <i class="fa-solid fa-square text-lg"></i>
+              <button type="button" onclick="changeTextSize('large')" class="w-8 h-8 flex items-center justify-center text-gray-500 hover:text-yellow-500 hover:bg-gray-800 rounded transition focus:outline-none focus:ring-2 focus:ring-yellow-500" title="Pósters Grandes" aria-label="Usar pósters grandes">
+                  <i class="fa-solid fa-square text-lg" aria-hidden="true"></i>
               </button>
           </div>
-          <div class="flex items-center space-x-3 cursor-pointer group" onclick="handleLogout()">
-            <div class="w-10 h-10 rounded-full bg-gradient-to-tr from-yellow-600 to-yellow-400 flex items-center justify-center shadow-[0_0_15px_rgba(255,215,0,0.3)] group-hover:shadow-[0_0_20px_rgba(255,215,0,0.6)] transition-all">
-              <i class="fa-solid fa-user text-black"></i>
-            </div>
-            <div class="hidden md:block">
-              <div class="text-sm font-bold text-white group-hover:text-yellow-500 transition">Admin</div>
-              <div class="text-[10px] text-gray-400">Cerrar Sesión</div>
-            </div>
+          <div class="notification-anchor">
+            <button id="health_toggle" type="button" class="notification-indicator" data-severity="warning" aria-expanded="false" aria-controls="health_panel" aria-label="Notificaciones: comprobando configuración" title="Notificaciones">
+              <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+            </button>
+            <dialog id="health_panel" class="notification-panel k-panel" aria-labelledby="health_summary">
+              <div class="flex items-center justify-between gap-4 mb-4">
+                <h2 id="health_summary" class="text-yellow-500 font-bold">Notificaciones</h2>
+                <button id="health_close" type="button" aria-label="Cerrar notificaciones" class="text-gray-300 p-2"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+              </div>
+              <div id="health_notices" role="status" aria-live="polite"></div>
+              <div class="notification-checks">
+                <section><h3 class="notification-section-title">Conexiones <span>Cada 8 h · última prueba</span></h3><div id="health_tests" class="space-y-3"></div></section>
+                <section><h3 class="notification-section-title">Actividad</h3><div id="health_work" class="notification-work"></div></section>
+              </div>
+              <footer class="notification-footer">
+                <button id="health_refresh" type="button" class="notification-secondary"><i class="fa-solid fa-rotate mr-2" aria-hidden="true"></i>Actualizar estado</button>
+                <a href="/config" class="btn-primary glow-yellow"><i class="fa-solid fa-gear mr-2" aria-hidden="true"></i>Configuración</a>
+              </footer>
+            </dialog>
           </div>
+          <button id="develop_update_indicator" type="button" hidden aria-hidden="true" aria-haspopup="dialog" aria-controls="updateVersionModal" class="develop-update-indicator mr-3" title="Nuevo commit en develop">
+            <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+            <span class="sr-only">Abrir aviso de actualización develop</span>
+          </button>
+          <button type="button" class="flex items-center space-x-3 cursor-pointer group rounded-lg focus:outline-none focus:ring-2 focus:ring-yellow-500" onclick="handleLogout()" aria-label="Cerrar sesión de Admin">
+            <span class="w-10 h-10 rounded-full bg-gradient-to-tr from-yellow-600 to-yellow-400 flex items-center justify-center shadow-[0_0_15px_rgba(255,215,0,0.3)] group-hover:shadow-[0_0_20px_rgba(255,215,0,0.6)] transition-all">
+              <i class="fa-solid fa-user text-black" aria-hidden="true"></i>
+            </span>
+            <span class="hidden md:block text-left">
+              <span class="block text-sm font-bold text-white group-hover:text-yellow-500 transition">Administrador</span>
+              <span class="block text-[10px] text-gray-400">Cerrar Sesión</span>
+            </span>
+          </button>
         </div>
       </header>
 
@@ -68,26 +103,40 @@
       </div>
     </main>
 
-    <div id="updateVersionModal" class="fixed inset-0 bg-black/80 hidden flex items-center justify-center z-[100] backdrop-blur-sm">
-        <div class="k-panel w-full max-w-lg overflow-hidden shadow-[0_0_30px_rgba(255,215,0,0.15)] flex flex-col border border-yellow-500/30">
-            <div class="px-6 py-4 flex justify-center items-center border-b border-gray-800 bg-yellow-500/10">
-                <h2 class="text-lg font-bold text-yellow-500"><i class="fa-solid fa-bullhorn mr-2"></i> Actualización Kitsunarr</h2>
+    <div id="updateVersionModal" class="update-version-modal fixed inset-0 hidden items-center justify-center z-[100]" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="update_modal_title" aria-describedby="update_modal_message">
+        <section class="update-version-dialog k-panel" tabindex="-1">
+            <header class="update-version-header">
+                <span class="update-version-icon"><i class="fa-solid fa-bullhorn" aria-hidden="true"></i></span>
+                <div>
+                  <span id="update_modal_channel" class="update-version-channel">MAIN</span>
+                  <h2 id="update_modal_title">Actualización KITSUNARR</h2>
+                </div>
+            </header>
+            <div class="update-version-body">
+                <div class="update-version-comparison" aria-label="Comparación de versiones">
+                  <div><span>Instalada</span><strong id="update_modal_current">-</strong></div>
+                  <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+                  <div><span>Disponible</span><strong id="update_modal_remote">-</strong></div>
+                </div>
+                <div id="update_modal_message" class="update-version-message update-markdown-content" role="document"></div>
+                <p id="update_modal_date_row" class="update-version-date" hidden><i class="fa-regular fa-clock" aria-hidden="true"></i> Publicado: <span id="update_modal_date"></span></p>
             </div>
-            <div class="p-6 text-gray-300 text-sm space-y-4 leading-relaxed text-justify">
-                <p>Gracias por descargar/actualizar a la versión <strong id="modal_version_text" class="text-white font-mono bg-black px-1 rounded border border-gray-700"></strong>.</p>
-                <p>Tu apoyo y opiniones ayudan mucho, por eso si puedes abrir <em>issues</em> en GitHub con problemas o mejoras y dejar una valoración en la publicación del foro para que más personas se sumen a utilizar la app, se agradece.</p>
-                <p class="text-right italic text-yellow-500 font-bold mt-4">- Firmado Kaizy_48</p>
-            </div>
-            <div class="px-6 py-4 flex justify-end border-t border-gray-800 bg-black">
-                <button onclick="closeVersionModal()" class="btn-primary glow-yellow w-full"><i class="fa-solid fa-check mr-2"></i> ¡Entendido!</button>
-            </div>
-        </div>
+            <footer class="update-version-footer">
+                <a id="update_modal_link" href="#" target="_blank" rel="noopener noreferrer" class="update-version-link" hidden>Ver en GitHub</a>
+                <button id="update_modal_close" type="button" class="btn-primary glow-yellow"><i class="fa-solid fa-check" aria-hidden="true"></i> Entendido</button>
+            </footer>
+        </section>
     </div>
 
     {% block modals %}{% endblock %}
 
     <script src="{{ url_for('static', path='js/core/globals.js') }}"></script>
     <script src="{{ url_for('static', path='js/core/utils.js') }}"></script>
+    <script src="{{ url_for('static', path='js/core/health.js') }}"></script>
+    <script src="{{ url_for('static', path='js/core/navigation.js') }}"></script>
+    <script src="{{ url_for('static', path='vendor/marked/marked.umd.js') }}"></script>
+    <script src="{{ url_for('static', path='vendor/dompurify/purify.min.js') }}"></script>
+    <script src="{{ url_for('static', path='js/core/updates.js') }}?v={{ asset_version('js/core/updates.js') }}"></script>
     <script src="{{ url_for('static', path='js/core/tags.js') }}"></script>
     <script src="{{ url_for('static', path='js/core/modals.js') }}"></script>
     {% block extra_js %}{% endblock %}

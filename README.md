@@ -5,157 +5,169 @@
 <h1 align="center">Kitsunarr</h1>
 
 <p align="center">
-  <strong>Proxy Inteligente & Indexador Torznab</strong><br>
-  El puente entre trackers de anime y el ecosistema *arr
+  <strong>Indexador Torznab inteligente para trackers de anime</strong><br>
+  El puente entre trackers de anime y Sonarr
+</p>
+
+<p align="center">
+  <a href="https://github.com/Kaizy48/KITSUNARR/wiki">Wiki</a> ·
+  <a href="docs/README.md">Documentación técnica</a> ·
+  <a href="docs/releases/0.6.0.md">Novedades 0.6.0</a> ·
+  <a href="https://github.com/Kaizy48/KITSUNARR/issues">Reportar un problema</a>
 </p>
 
 ---
 
 ### 🦊 ¿Qué es Kitsunarr?
 
-**Kitsunarr** es una aplicación self-hosted que actúa como **proxy, indexador y normalizador de metadatos** para trackers que no encajan bien con el ecosistema *arr.
+**Kitsunarr** es una aplicación self-hosted que conecta trackers de anime sin soporte para el ecosistema *arr con **Sonarr**, mediante el protocolo **Torznab**.
 
-Su objetivo principal es recibir peticiones de **Sonarr** mediante **Torznab**, raspar trackers compatibles, enriquecer los resultados con **TheTVDB** e **IA**, guardar una caché local y devolver títulos limpios que Sonarr pueda entender mejor.
+A diferencia de un proxy de indexadores convencional, Kitsunarr no se limita a reenviar los títulos del tracker. Los **identifica contra tu biblioteca de Sonarr** y los publica con el nombre oficial de la serie, su TVDB ID y la temporada cuando hay evidencia suficiente. Así Sonarr puede reconocer y descargar releases que de otra forma rechazaría con `Unable to parse release` o `Unknown Series`.
+
+```
+Sonarr ──consulta──▶ Kitsunarr ──raspa──▶ Tracker
+   ▲                    │
+   │                    ├─ identifica la serie con tu biblioteca de Sonarr
+   │                    ├─ resuelve la temporada (título, archivos, foro)
+   └───── feed RSS ◀────┘  publica: Nombre oficial [tvdb-ID] [S01] [técnica]
+```
 
 ---
 
 ######### 🧪 ESTADO DEL PROYECTO #########
 
-* **Beta activa**: Kitsunarr ya es usable, pero todavía está en fase de validación con feedback real.
-* **Uso recomendado**: habilita solo la opción de busqueda interactiva y contrasta los resultados, en caso de error reporta una issue en github.
-* **Enfoque actual**: proporcionar compatibilidad con trackers de anime sin soporte al ecosistema *arr
+* **Versión actual:** `0.6.0` (beta).
+* **Tracker soportado:** Union Fansub.
+* **Aplicación Arr soportada:** Sonarr (v3 y v4). Los controles de Radarr se mantienen, pero Kitsunarr solo publica categorías de TV y Anime.
+* **Uso recomendado:** empieza con la **búsqueda interactiva** de Sonarr y contrasta los resultados antes de dejar activos RSS y la búsqueda automática.
+* **¿Encuentras un error?** Abre una [issue](https://github.com/Kaizy48/KITSUNARR/issues) con la versión, el GUID de la ficha (`UNF-xxxxx`), la temporada buscada, el título publicado y el motivo de rechazo que muestra Sonarr.
+
+> [!IMPORTANT]
+> **La 0.6.0 requiere una instalación limpia.** El esquema de la base de datos ha cambiado y no hay migración automática desde la 0.5.0. Consulta [Actualizar desde 0.5.0](#-actualizar-desde-050) antes de cambiar de versión.
 
 ---
 
-######### 🔐 SEGURIDAD Y CRIPTOGRAFÍA 🛡️ #########
+######### 🔎 CÓMO FUNCIONA UNA BÚSQUEDA #########
 
-* **Base de datos local**: SQLite para configuración, caché, fichas TVDB, candidatos, episodios y relaciones.
-* **Cifrado de secretos**: Fernet/AES para cookies, API keys, credenciales Arr, credenciales qBittorrent y claves sensibles.
-* **Descifrado en memoria**: las credenciales se descifran solo durante la ejecución de scrapers, IA, TVDB, Arr o qBittorrent.
-* **UI protegida**: login, sesión JWT y campos sensibles enmascarados.
-* **Torznab protegido**: Sonarr accede mediante la API key generada por Kitsunarr.
+1. **Sonarr pregunta** por una serie (por TVDB ID o por texto).
+2. **Kitsunarr amplía la búsqueda** con el nombre y todos los alias que Sonarr conoce de esa serie.
+3. **Prefiltro local:** descarta en el listado los títulos que no se parecen a la consulta antes de abrir ninguna ficha, para no cargar el tracker.
+4. **Guardado progresivo:** cada ficha nueva se guarda en la base local y se identifica en segundo plano mientras sigue la búsqueda.
+5. **Identificación:** el worker compara la ficha con las series de tu biblioteca de Sonarr (con reglas deterministas o con IA opcional) y confirma serie, temporadas y episodios antes de vincularla.
+6. **Publicación:** Sonarr recibe el título reescrito. Si la búsqueda tarda más de lo que Sonarr espera, recibe lo que ya está listo y Kitsunarr sigue trabajando para la siguiente consulta.
 
----
+Ejemplo de título publicado:
 
-######### 🔄 ECOSISTEMA ARR Y TORZNAB 🌐 #########
+```
+[Union Fansub | Fansub] The Quintessential Quintuplets [tvdb-355966] [S02] [HEVC] [Audio: Japonés] [Subs: SUBESPCAST, SUBENG] [MKV]
+```
 
-* **Endpoint Torznab compatible**: `/api?t=...` con soporte para `caps`, `search` y `tvsearch`.
-* **Categoría Anime**: respuesta Torznab orientada a `5000/5070`.
-* **Autoagregado en Sonarr/Radarr**: Kitsunarr puede crear o actualizar su indexador Torznab en aplicaciones arr.
-* **URL interna**: campo específico para instalaciones Docker, proxies inversos o redes internas.
-* **Regeneración de API key**: al regenerar la clave, Kitsunarr puede sincronizarla con Arr.
-
----
-
-######### 📡 INDEXADORES Y SCRAPING 🔍 #########
-
-* **Autenticación flexible**: soporte para cookie o usuario/contraseña según configuración del indexador.
-* **Scraping paginado**: recorre páginas sucesivas cuando la búsqueda contiene texto.
-* **Scraping profundo**: si una ficha no existe en caché, Kitsunarr abre la ficha del tracker y extrae más información.
-* **Metadatos técnicos**: resolución, fuente, codec, audio, subtítulos, contenedor, softsubs, freeleech, tamaño y archivos.
-* **Portadas**: obtiene imágenes desde el hilo/ficha asociada cuando el tracker lo permite.
-* **Protección de caché**: evita repetir trabajo cuando el GUID ya existe en la base local.
+* `[tvdb-ID]` solo aparece cuando la serie está confirmada.
+* `[Snn]` solo aparece cuando la temporada tiene evidencia suficiente. `S00` son especiales; si la temporada es desconocida no se añade marcador.
+* Los marcadores `SUBESPCAST`, `SUBESPLAT`, `SUBESP`, `SUBENG`… permiten puntuar subtítulos con **Custom Formats** de tipo *Release Title* en Sonarr.
 
 ---
 
-######### 🧠 MOTOR DE INTELIGENCIA ARTIFICIAL 🤖 #########
+######### 📺 SONARR COMO FUENTE DE VERDAD #########
 
-* **Multi-proveedor**: OpenAI, Gemini y Ollama.
-* **Modelos locales**: preparado para modelos tipo `qwen2.5-coder:7b`, `llama3.1:8b` o equivalentes vía Ollama.
-* **Prompt maestro**: normaliza títulos para Sonarr usando título, sinopsis, candidatos TVDB y reglas de temporada.
-* **Prompt personalizado**: la UI permite crear un prompt propio con guía y cargar el prompt maestro como ejemplo.
-* **Detección de temporadas**: por título, sinopsis del tracker, menciones tipo “tercera temporada”, packs y rangos.
-* **Respeto de TVDB**: evita inventar nombres y prioriza el nombre oficial/candidato vinculado.
-* **Procesamiento automático**: worker de fondo para fichas pendientes si la IA y el modo automático están activados.
-* **Procesamiento manual**: botón para reenviar fichas concretas o lotes a la IA.
-* **Cuotas por modelo**: control de RPM, TPM, RPD, backoff y estado runtime.
-* **Laboratorio de IA**: ping de proveedor, selección de ficha y prueba de normalización sin guardar cambios.
+* **Sin clave de TheTVDB:** los nombres, alias, temporadas, episodios y pósteres de TheTVDB llegan a través de la API de Sonarr.
+* **Solo tu biblioteca:** la identificación automática únicamente vincula series que ya están añadidas en Sonarr. Una coincidencia de búsqueda es una pista, nunca un vínculo automático.
+* **Conservador ante la duda:** una secuela no suma una temporada, un recuento parecido de archivos no acredita un pack completo y los empates entre series distintas quedan para revisión.
+* **Registro automático del indexador:** Kitsunarr crea o actualiza su indexador Torznab en Sonarr con la URL interna que configures.
+* **Alta de series:** desde la búsqueda de metadatos puedes previsualizar una serie y añadirla a Sonarr con un formulario explícito (carpeta raíz, perfil, monitorización).
 
 ---
 
-######### 📺 INTEGRACIÓN CON THETVDB (v4) 🇯🇵 #########
+######### 📡 INDEXADOR Y SCRAPING #########
 
-* **Configuración opcional**: TheTVDB puede estar activado o desactivado desde la UI.
-* **Búsqueda automática**: limpia títulos de torrents y busca candidatos TVDB.
-* **Búsqueda manual**: vista dedicada para consultar TheTVDB y descargar fichas maestras.
-* **Biblioteca local TVDB**: guarda series, alias, nombres, sinopsis, pósters, banners, estado y temporadas.
-* **Episodios locales**: descarga episodios y los agrupa por temporada para consulta desde la UI.
-* **Candidatos por ficha**: guarda relaciones entre torrents y posibles series TVDB.
-* **Vinculación manual**: omnibox con biblioteca local, sugerencias IA, alias y opción de forzar ID.
-
----
-
-######### 🗄️ CACHÉ LOCAL Y FICHAS TÉCNICAS 🔗 #########
-
-* **Caché de torrents**: almacena resultados del tracker con GUID, título original, título IA, TVDB, tags, archivos y telemetría.
-* **Ficha técnica del torrent**: muestra póster, título normalizado, nombre original, tags, sinopsis, tamaño, temporada, TVDB y archivos.
-* **Editor manual**: permite modificar título final, temporada, descripción, TVDB, tags y renombrado de archivos.
-* **Renombrado por archivo**: guarda nombres preparados para Sonarr cuando hay múltiples archivos de vídeo.
-* **Tags inteligentes**: resolución, fuente, codec, audio, subtítulos, contenedor y etiquetas personalizadas.
-* **Descarga manual**: permite descargar el `.torrent` original desde la ficha.
+* **Autenticación:** cookie o usuario/contraseña (Auto-Login) para Union Fansub.
+* **Búsqueda completa:** recorre todas las páginas de resultados del nombre y de cada alias, sin límites artificiales de páginas.
+* **Respeto al tracker:** pausa compartida de 0,75 s entre peticiones, enfriamiento ante HTTP 429 y prefiltro local antes de abrir fichas.
+* **Fichas completas:** título, fansub, descripción, tamaño real en bytes, fecha de publicación, semillas y pares, freeleech, portada, capturas, lista de archivos y primer mensaje del hilo del foro.
+* **Foro como evidencia:** las relaciones del hilo y la sección Otros Fansubs ayudan a confirmar series y temporadas equivalentes.
+* **Validación sin efectos:** al añadir o probar el indexador en Sonarr, Kitsunarr responde con resultados reales sin guardar nada en la biblioteca.
 
 ---
 
-######### 📚 ESTANTERÍA DE SERIES #########
+######### 🧠 INTELIGENCIA ARTIFICIAL (OPCIONAL) #########
 
-* **Vista por serie**: al vincular torrents a un TVDB, Kitsunarr crea una estantería de la serie.
-* **Hero TVDB**: banner, póster, año, estado, sinopsis y alias.
-* **Agrupación por temporada**: temporadas regulares, especiales/OVAs/películas y fichas sin temporada identificada.
-* **Filtros por tags**: filtra releases dentro de una serie por calidad, audio, subtítulos, freeleech o tags personalizados.
-
----
-
-######### 🧲 QBITTORRENT Y TELEMETRÍA #########
-
-* **Conexión qBittorrent**: configuración de URL, usuario y contraseña desde la UI.
-* **Laboratorio de torrents**: lista fichas locales sin hash y torrents visibles en qBittorrent.
-* **Vinculación manual**: empareja una ficha Kitsunarr con un torrent del cliente usando info hash.
-* **Telemetría en ficha**: estado, progreso, descarga, subida, ratio, ETA/hash y presencia en cliente.
-* **Refresco periódico**: la ficha actualiza la telemetría mientras está abierta.
-* **Cálculo de hash**: puede calcular el info hash desde el `.torrent` origen cuando falta vinculación.
+* **No es obligatoria:** sin IA, Kitsunarr identifica con un comparador determinista sobre tu biblioteca de Sonarr.
+* **Proveedores:** Ollama (local), OpenAI y Google Gemini.
+* **Lista cerrada:** la IA solo puede elegir entre los candidatos de Sonarr o responder que ninguno encaja. Sonarr confirma igualmente la elección.
+* **Límites por modelo:** peticiones por minuto, tokens estimados por minuto y peticiones diarias, también para Ollama. `0` desactiva cada límite.
+* **Laboratorio IA:** prueba de conexión y simulación sobre una ficha sin guardar cambios.
+* **Instrucciones personalizadas:** puedes añadir preferencias al prompt, que se tratan como pistas y nunca sustituyen las reglas de identificación.
 
 ---
 
-######### 🖼️ VISTA EN PÓSTER Y GALERÍA 🎭 #########
+######### 📚 BIBLIOTECAS Y FICHAS #########
 
-* **Cuadrículas responsive**: tarjetas de póster ajustadas al tamaño de pantalla.
-* **Escala visual configurable**: modos compacto, normal y grande.
-* **Fansub visible**: overlay con el fansub/origen del release.
-* **Badges de estado**: IA, TVDB, freeleech, lote, torrents vinculados y estados de emisión.
-* **Búsqueda instantánea**: por título, GUID, TVDB y alias.
-* **Portadas proxificadas**: Kitsunarr sirve imágenes remotas a través de su backend para evitar problemas de carga.
+* **Biblioteca Fichas Torrent:** galería de pósteres (25 por página), agrupación por serie, filtros por nombre, alias y etiquetas técnicas, y estanterías por temporada.
+* **Biblioteca de metadatos TVDB:** las series de Sonarr que ya tienen fichas vinculadas, con una página propia por serie (sinopsis, estado, alias, temporadas, episodios y fichas).
+* **Búsqueda de metadatos:** consulta series al vuelo, sin llenar la biblioteca, y guárdalas o añádelas a Sonarr cuando quieras.
+* **Ficha torrent:** nombre del tracker, título publicado, temporada, archivos, capturas, datos técnicos y edición manual protegida frente a cambios automáticos.
+* **Lote IA y reproceso:** vuelve a identificar fichas concretas o en bloque.
+* **Borrado de series:** elimina la serie y sus fichas vinculadas en una sola confirmación, mostrando antes el impacto real.
 
 ---
 
-######### 📦 EXPORTACIÓN E IMPORTACIÓN MODULAR 💾 #########
+######### 🧲 QBITTORRENT (OPCIONAL) #########
 
-* **Exportación de torrents**: comparte fichas crudas cacheadas.
-* **Exportación TVDB**: comparte fichas maestras, metadatos y episodios.
-* **Bundle verificado**: backup limpio de torrents con IA Lista y TVDB Listo, junto a fichas TVDB y relaciones/candidatos.
-* **Importación inteligente**: añade registros sin pisar existentes.
+* **Mandar al cliente** o **Descargar .torrent** desde la ficha.
+* **Telemetría:** estado, progreso, velocidades, ETA, semillas, pares y ratio, emparejados por info hash.
+* **Compatibilidad:** qBittorrent 4.x y 5.x, incluidas las cookies de sesión de cada versión.
+
+---
+
+######### 🖼️ IMÁGENES #########
+
+* **Prioridad:** póster de Sonarr, después el del tracker y, en último lugar, el logo de Kitsunarr.
+* **Tres modos:** peticiones bajo demanda, caché temporal en memoria (32 MiB, 5 min, recomendado) o descarga local en disco (256 MiB, renovación cada 24 h).
+* **Proxy seguro:** las imágenes y capturas se sirven a través del backend con destinos validados.
+
+---
+
+######### 🔔 OPERACIÓN Y DIAGNÓSTICO #########
+
+* **Panel de notificaciones:** el triángulo superior (rojo, naranja o verde) resume requisitos, pruebas de conexión y avisos. Sonarr y el indexador son críticos; qBittorrent es opcional.
+* **Pruebas periódicas:** primera ronda 30 s después de arrancar y después cada 8 horas.
+* **Logs y Eventos:** filtrables por nivel, categoría y GUID, con exportación que censura secretos, cabeceras e IPs conocidas.
+* **Avisos de versión:** Kitsunarr compara tu versión con `main` y `develop` y muestra las notas de la nueva versión.
+* **Rehidratación:** vuelve a consultar el tracker para refrescar las fichas, completas o solo las más antiguas, sin tocar tus decisiones manuales.
+* **Catálogo portable:** exporta e importa fichas, series y relaciones (JSON, hasta 16 MiB) sin configuración, credenciales ni telemetría.
+
+---
+
+######### 🔐 SEGURIDAD #########
+
+* **Base de datos local:** SQLite en modo WAL con claves foráneas activas.
+* **Secretos cifrados:** cookies, API keys y contraseñas cifradas con Fernet. La llave maestra vive en el directorio de secretos.
+* **WebUI protegida:** usuario administrador con contraseña Argon2 y sesión JWT.
+* **Torznab protegido:** Sonarr accede con la API key que genera Kitsunarr. Puedes regenerarla desde Configuración.
+* **Sin registro de accesos HTTP:** las consultas que incluyen la API key no quedan escritas en los logs de Uvicorn.
+* **Despliegue:** la cookie de sesión no fuerza `Secure`. Si expones Kitsunarr fuera de tu red, hazlo detrás de un proxy inverso con TLS.
 
 ---
 
 ### 🐳 Instalación con Docker
 
-La forma recomendada de ejecutar Kitsunarr es mediante Docker.
-
 #### 1. Preparar el archivo `.env`
-Copia el contenido de `.env.example` a un nuevo archivo llamado `.env` y ajusta tus valores:
+
+Copia `.env.example` como `.env` y ajusta tus valores:
 
 ```env
 # Puerto en el que accederás desde tu navegador
 KITSUNARR_PORT=4080
 
-# Ruta donde se guardará la base de datos y la llave maestra de cifrado
-KITSUNARR_DATA=/mnt/...
-KITSUNARR_SECRETS=/mnt/...
+# Carpeta persistente para la base de datos, logs, imágenes y la llave maestra
+KITSUNARR_CONFIG=./data
 
-# Zona horaria
+# Zona horaria (se usa para interpretar las fechas del tracker)
 TZ=Europe/Madrid
 ```
 
 #### 2. Preparar el archivo `docker-compose.yml`
+
 ```yaml
 services:
   kitsunarr:
@@ -167,21 +179,54 @@ services:
     ports:
       - "${KITSUNARR_PORT}:4080"
     environment:
+      - KITSUNARR_DATA_DIR=/app/data
+      - KITSUNARR_SECRETS_DIR=/app/secrets
       - TZ=${TZ}
     volumes:
-      - ${KITSUNARR_DATA}:/app/data
-      - ${KITSUNARR_SECRETS}:/app/secrets
+      - ${KITSUNARR_CONFIG}:/app/data
+      - ${KITSUNARR_CONFIG}:/app/secrets
 ```
+
+Puedes separar datos y secretos en dos carpetas distintas cambiando cada volumen. En ese caso respalda siempre **las dos juntas**: la base de datos no se puede descifrar sin su llave maestra.
+
+Etiquetas de imagen disponibles: `latest` (rama `main`), `develop` (en desarrollo) y `X.Y.Z` (versión concreta).
+
+Valida la configuración con `docker compose config --quiet` y arranca con `docker compose up -d`.
 
 #### 3. Primer arranque
 
-1. Abre `http://IP_DEL_SERVIDOR:4080`.
-2. Crea el usuario administrador en el asistente inicial.
-3. Añade el indexador.
-4. Configura TheTVDB si quieres identificación automática robusta.
-5. Configura IA si quieres normalización avanzada.
-6. Configura Sonarr desde Kitsunarr o añade manualmente el indexador Torznab.
-7. Opcionalmente configura qBittorrent para telemetría y emparejamiento.
+1. Abre `http://IP_DEL_SERVIDOR:4080` y crea el usuario administrador.
+2. En **Indexadores**, añade Union Fansub (Auto-Login recomendado) y pulsa **Guardar y Probar**.
+3. En **Configuración › Sonarr**, introduce la URL y la clave API de Sonarr y la **URL interna de Kitsunarr** (la dirección con la que Sonarr llega a Kitsunarr, por ejemplo `http://kitsunarr:4080`).
+4. Pulsa **Probar conexión**, guarda los cambios y después **Registrar indexador**.
+5. En Sonarr, empieza con la búsqueda interactiva de una serie que tengas en la biblioteca.
+6. Opcional: configura qBittorrent, la IA y el modo de imágenes.
+
+La guía paso a paso está en la [Wiki](https://github.com/Kaizy48/KITSUNARR/wiki).
+
+---
+
+### ⬆️ Actualizar desde 0.5.0
+
+La 0.6.0 cambia el esquema de SQLite y **no migra** una base anterior. Kitsunarr no borra nunca la base existente por su cuenta.
+
+1. Detén el contenedor y guarda una copia de la carpeta de datos y secretos, junto con la etiqueta de la imagen que usabas, por si necesitas volver atrás.
+2. Arranca la 0.6.0 sobre una carpeta vacía.
+3. Crea de nuevo el usuario, el indexador y las conexiones. Configuración y credenciales no se trasladan.
+4. Vuelve a registrar el indexador en Sonarr desde Kitsunarr.
+
+> [!WARNING]
+> Las exportaciones generadas con la 0.5.0 **no se pueden importar** en la 0.6.0. Las fichas se recuperan con nuevas búsquedas desde Sonarr o desde la búsqueda del tracker.
+
+Para volver a la 0.5.0, restaura la imagen anterior **junto con** su carpeta de datos y secretos. No abras una base de la 0.6.0 con una versión anterior.
+
+---
+
+### 📖 Documentación
+
+* [Wiki](https://github.com/Kaizy48/KITSUNARR/wiki): guía de uso y configuración.
+* [docs/](docs/README.md): documentación técnica por subsistema (arquitectura, base de datos, búsqueda, Sonarr, IA, WebUI, seguridad y pruebas).
+* [Novedades de la 0.6.0](docs/releases/0.6.0.md).
 
 ---
 
@@ -193,6 +238,8 @@ Este proyecto es de **Código Abierto** bajo la licencia **GNU GPL v3**. Creemos
 
 **Nota sobre Atribución**: Tienes derecho a ver, modificar y usar este código. Sin embargo, para cualquier clon o proyecto derivado, **se exige la mención expresa de Kitsunarr como el proyecto original**, manteniendo los créditos del autor de forma visible y clara en todo momento.
 
+**Metadatos**: los metadatos e imágenes de series proceden de [TheTVDB](https://thetvdb.com) a través de Sonarr. Kitsunarr no está afiliado a TheTVDB, Sonarr ni a los trackers compatibles.
+
 #####################
 
 ⚠️ Disclaimer (Aviso Legal)
@@ -202,7 +249,7 @@ Kitsunarr es una herramienta de software diseñada exclusivamente como un proxy 
 * **No aloja contenido**: Kitsunarr no almacena archivos multimedia protegidos por derechos de autor.
 * **No comparte archivos**: Kitsunarr no distribuye contenido ni opera como tracker.
 * **No es un cliente de descarga**: la aplicación no descarga contenido multimedia; solo comunica metadatos y enlaces gestionados por servicios externos configurados por el usuario.
-* **Responsabilidad**: el usuario es el único responsable del uso que haga de esta herramienta y de asegurar que su actividad cumple con las leyes locales.
+* **Responsabilidad**: el usuario es el único responsable del uso que haga de esta herramienta, de respetar las condiciones de cada fuente y de asegurar que su actividad cumple con las leyes locales.
 
 #####################
 

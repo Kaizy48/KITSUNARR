@@ -2,19 +2,13 @@
 
 {% set active_page = "cache" %}
 
-{% block title %}Caché de Torrents{% endblock %}
-{% block header_title %}CACHÉ DE TORRENTS{% endblock %}
+{% block title %}Biblioteca Fichas Torrent{% endblock %}
+{% block header_title %}BIBLIOTECA FICHAS TORRENT{% endblock %}
 
 {% block content %}
 <div class="h-full flex flex-col">
-    <div class="flex items-center justify-between mb-4">
-        <div class="flex items-center space-x-4 w-1/2">
-            <div class="relative w-full max-w-md">
-                <i class="fa-solid fa-magnifying-glass absolute left-3 top-2.5 text-gray-500"></i>
-                <input type="text" id="cacheSearch" onkeyup="filterCacheGrid()" placeholder="Buscar torrent por nombre o ID..." class="w-full bg-black border border-gray-700 rounded p-2 pl-10 text-white text-sm outline-none focus:border-yellow-500 transition">
-            </div>
-        </div>
-        <div class="flex items-center space-x-2">
+    <div class="flex flex-wrap items-center justify-end gap-3 mb-4">
+        <div class="flex flex-wrap items-center gap-2">
             <input type="file" id="import_cache_file" accept=".json" class="hidden" onchange="handleImportCache(event)">
             
             <button onclick="document.getElementById('import_cache_file').click()" class="px-3 py-1.5 bg-black text-white rounded border border-gray-600 transition text-sm hover:border-blue-500 font-bold shadow-sm" title="Importar JSON">
@@ -23,10 +17,15 @@
             <button onclick="openExportModal()" class="px-3 py-1.5 bg-black text-white rounded border border-gray-600 transition text-sm hover:border-green-500 font-bold shadow-sm" title="Exportar JSON">
                 <i class="fa-solid fa-file-export mr-1 text-green-400"></i> Exportar
             </button>
+            <button type="button" onclick="pollCatalogImport(true)" class="px-3 py-1.5 bg-black text-white rounded border border-gray-600 transition text-sm hover:border-purple-500 font-bold shadow-sm" title="Ver progreso de la última importación" aria-haspopup="dialog" aria-controls="catalog_import_dialog"><i class="fa-solid fa-list-check mr-1 text-purple-400" aria-hidden="true"></i> Estado importación</button>
+            <button id="btn_open_rehydrate" type="button" onclick="openRehydrateModal()" class="px-3 py-1.5 bg-black text-white rounded border border-gray-600 transition text-sm hover:border-yellow-500 font-bold shadow-sm" title="Rehidratar fichas" aria-haspopup="dialog" aria-controls="rehydrateDialog">
+                <i class="fa-solid fa-droplet mr-1 text-yellow-400"></i> Rehidratar
+            </button>
             
             <button onclick="deleteBatchSelection()" id="btn_batch_delete" class="px-3 py-1.5 bg-black text-white rounded border border-gray-600 transition text-sm hover:border-red-500 opacity-50 cursor-not-allowed font-bold shadow-sm" disabled title="Borrar Selección">
                 <i class="fa-solid fa-trash-can mr-1 text-red-500"></i> Borrar
             </button>
+            {% include 'components/delete_series_button.html' %}
             
             <button onclick="openBatchModal()" id="btn_batch_ai" class="px-3 py-1.5 bg-black text-white rounded border border-gray-600 transition text-sm hover:border-purple-500 opacity-50 cursor-not-allowed font-bold shadow-sm" disabled title="Procesar Lote con IA">
                 <i class="fa-solid fa-layer-group mr-1 text-purple-400"></i> Lote IA
@@ -38,12 +37,7 @@
         </div>
     </div>
 
-    <div class="bg-[#05080c] border border-gray-800 rounded p-3 mb-4 shrink-0 flex items-center gap-4 overflow-x-auto custom-scrollbar shadow-inner" id="global_tags_bar">
-        <div class="text-[10px] font-bold text-gray-500 uppercase tracking-widest shrink-0"><i class="fa-solid fa-tags mr-1"></i> Filtros:</div>
-        <div id="filter_tags_container" class="flex items-center gap-2">
-            <span class="text-[10px] text-gray-600 italic">Analizando Filtros...</span>
-        </div>
-    </div>
+    {% include 'components/torrent_filters.html' %}
 
     <div class="k-panel p-6 overflow-y-auto flex-1 custom-scrollbar">
         <div id="cache-grid" class="responsive-poster-grid">
@@ -52,52 +46,166 @@
             </div>
         </div>
     </div>
+    {% with pagination_prefix='cache', pagination_hidden=false %}
+        {% include 'components/library_pagination.html' %}
+    {% endwith %}
 </div>
 
+<dialog id="catalog_import_dialog" class="k-panel p-6 w-full max-w-3xl text-gray-200" aria-labelledby="catalog_import_title">
+    <h2 id="catalog_import_title" class="text-xl text-yellow-400 font-bold mb-4">Importar biblioteca torrent</h2>
+    <p id="catalog_import_message" role="status" aria-live="polite" class="mb-4 whitespace-pre-wrap"></p>
+    <progress id="catalog_import_progress" max="100" value="0" class="w-full accent-yellow-500"></progress>
+    <p id="catalog_import_counts" class="text-sm text-purple-300 my-4 whitespace-pre-wrap"></p>
+    <p class="text-xs text-gray-400 mb-4">Cerrar esta ventana no detiene el proceso. La importación solo está completa tras rehidratar y revisar con IA. Puedes reabrirla recargando la biblioteca.</p>
+    <form method="dialog"><button class="btn-primary">Cerrar</button></form>
+</dialog>
+
 <div id="exportModal" class="fixed inset-0 bg-black/80 hidden flex items-center justify-center z-[100] backdrop-blur-sm p-4">
-    <div class="k-panel w-full max-w-2xl overflow-hidden shadow-2xl flex flex-col border border-green-900/50">
-        <div class="px-6 py-4 flex justify-between items-center border-b border-gray-800 bg-green-900/20">
-            <h2 class="text-lg font-bold text-green-400"><i class="fa-solid fa-file-export mr-2"></i> Exportar Base de Conocimientos</h2>
+    <div class="k-panel w-full max-w-2xl max-h-[90vh] overflow-hidden shadow-2xl flex flex-col border border-purple-800/50">
+        <div class="px-6 py-4 flex justify-between items-center border-b border-gray-800 bg-purple-950/60 shrink-0">
+            <h2 class="text-lg font-bold text-yellow-400"><i class="fa-solid fa-file-export mr-2"></i> Exportar catálogo</h2>
             <button onclick="closeExportModal()" class="text-gray-400 hover:text-white transition"><i class="fa-solid fa-xmark text-xl"></i></button>
         </div>
-        <div class="p-6 space-y-4">
-            <p class="text-sm text-gray-300 mb-2">Selecciona qué quieres exportar. Los JSON no incluyen credenciales, cookies, API keys ni datos del cliente qBittorrent; esos valores se rehidratan en la instalación destino.</p>
+        <div class="p-6 space-y-4 overflow-y-auto custom-scrollbar">
+            <p class="text-sm text-gray-300 mb-2">El catálogo portable conserva fichas y relaciones sin configuración, credenciales, imágenes binarias ni telemetría qBittorrent. Límite: 16 MiB. Revisa el texto libre antes de compartir el archivo.</p>
 
-            <label class="flex items-start p-4 border border-gray-700 rounded-lg cursor-pointer hover:bg-gray-800/50 transition">
-                <div class="flex-shrink-0 mt-1 mr-4">
-                    <input type="radio" name="export_type" value="torrents" class="w-4 h-4 text-green-500 bg-gray-900 border-gray-600 focus:ring-green-500">
-                </div>
+            <label class="flex items-start p-4 border border-yellow-500/40 bg-purple-950/60 rounded-lg cursor-pointer hover:bg-purple-900/40 transition">
+                <input type="radio" name="export_type" value="catalog" checked class="mt-1 mr-4 accent-yellow-500">
                 <div>
-                    <div class="text-white font-bold text-sm mb-1"><i class="fa-solid fa-download text-purple-400 mr-1"></i> Solo fichas Torrents</div>
-                    <div class="text-xs text-gray-400 leading-relaxed">Exporta todas las fichas cacheadas del tracker con títulos, sinopsis, tags, archivos, estados IA/TVDB, URL de descarga e info hash. No exporta telemetría viva de qBittorrent.</div>
+                    <div class="text-yellow-400 font-bold text-sm mb-1">Catálogo portable completo</div>
+                    <div class="text-xs text-gray-300">Todas las fichas, pendientes y manuales, sus datos del tracker, temporadas, identidades, formato IA, episodios y metadatos Sonarr. Al importar se conservan los torrents locales más recientes; después son obligatorias la rehidratación y la revisión con Sonarr; la IA solo se utiliza si está habilitada.</div>
                 </div>
             </label>
 
-            <label class="flex items-start p-4 border border-gray-700 rounded-lg cursor-pointer hover:bg-gray-800/50 transition">
-                <div class="flex-shrink-0 mt-1 mr-4">
-                    <input type="radio" name="export_type" value="tvdb" class="w-4 h-4 text-green-500 bg-gray-900 border-gray-600 focus:ring-green-500">
-                </div>
-                <div>
-                    <div class="text-white font-bold text-sm mb-1"><i class="fa-solid fa-book-bookmark text-blue-400 mr-1"></i> Solo Biblioteca TVDB</div>
-                    <div class="text-xs text-gray-400 leading-relaxed">Exporta fichas maestras TheTVDB, alias, sinopsis, pósters, banners, temporadas y episodios locales. No incluye torrents ni credenciales de TheTVDB.</div>
-                </div>
-            </label>
-
-            <label class="flex items-start p-4 border border-green-500/30 bg-green-900/10 rounded-lg cursor-pointer hover:bg-green-900/20 transition">
-                <div class="flex-shrink-0 mt-1 mr-4">
-                    <input type="radio" name="export_type" value="bundle" checked class="w-4 h-4 text-green-500 bg-gray-900 border-gray-600 focus:ring-green-500">
-                </div>
-                <div>
-                    <div class="text-green-400 font-bold text-sm mb-1"><i class="fa-solid fa-boxes-packing mr-1"></i> Bundle verificado</div>
-                    <div class="text-xs text-gray-400 leading-relaxed">Empaqueta torrents ya validados por IA y TVDB junto a sus fichas maestras, episodios y relaciones. Es la opción recomendada para backup limpio, migración o compartir una base fiable.</div>
-                    <div class="text-[10px] text-yellow-500 mt-2 font-bold"><i class="fa-solid fa-filter mr-1"></i> FILTRO INTELIGENTE: solo incluye torrents con IA Lista y TVDB Listo para evitar transferir fichas pendientes o basura.</div>
-                </div>
-            </label>
+            <p class="text-xs text-gray-400">La importación también admite el formato anterior compatible 0.6.0, sin convertirlo en una copia completa de configuración.</p>
         </div>
-        <div class="px-6 py-4 border-t border-gray-800 bg-black flex justify-end space-x-3">
+        <div class="px-6 py-4 border-t border-gray-800 bg-black flex justify-end space-x-3 shrink-0">
             <button onclick="closeExportModal()" class="px-4 py-2 bg-gray-800 hover:bg-gray-700 text-white text-sm font-bold rounded transition">Cancelar</button>
-            <button onclick="submitExport()" class="px-4 py-2 bg-green-600 hover:bg-green-500 text-white text-sm font-bold rounded shadow-lg transition flex items-center">
+            <button onclick="submitExport()" class="btn-primary glow-yellow flex items-center">
                 <i class="fa-solid fa-file-arrow-down mr-2"></i> Generar JSON
+            </button>
+        </div>
+    </div>
+</div>
+
+<div id="rehydrateModal" class="fixed inset-0 bg-black/80 hidden flex items-center justify-center z-[100] backdrop-blur-sm p-4" aria-hidden="true">
+    <div id="rehydrateDialog" role="dialog" aria-modal="true" aria-labelledby="rehydrate_dialog_title" tabindex="-1" class="k-panel w-full max-w-3xl max-h-[92vh] overflow-hidden shadow-[0_0_35px_rgba(255,215,0,0.12)] flex flex-col border border-yellow-500/30 focus:outline-none">
+        <div class="px-5 sm:px-6 py-4 flex justify-between items-center border-b border-purple-900/70 bg-yellow-500/10 shrink-0">
+            <h2 id="rehydrate_dialog_title" class="text-lg font-bold text-yellow-400"><i class="fa-solid fa-droplet mr-2"></i> Rehidratar fichas de caché</h2>
+            <button id="btn_rehydrate_header_close" type="button" onclick="closeRehydrateModal()" class="w-9 h-9 inline-flex items-center justify-center rounded text-gray-400 hover:text-yellow-400 hover:bg-purple-950/70 focus:outline-none focus:ring-2 focus:ring-yellow-500 transition" aria-label="Cerrar ventana de rehidratación">
+                <i class="fa-solid fa-xmark text-xl" aria-hidden="true"></i>
+            </button>
+        </div>
+
+        <div class="p-5 sm:p-6 overflow-y-auto custom-scrollbar flex-1">
+            <section id="rehydrate_config_panel" class="space-y-5">
+                <p class="text-sm text-gray-300 leading-relaxed">
+                    Vuelve a consultar el tracker para refrescar los datos remotos de las fichas. Las decisiones manuales y los datos locales de TVDB, IA y qBittorrent no forman parte de este proceso.
+                </p>
+                <p id="rehydrate_config_error" class="hidden rounded border border-red-700/60 bg-red-950/30 px-4 py-3 text-sm font-bold text-red-300" role="alert" aria-live="assertive"></p>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+                    <fieldset class="rounded-lg border border-purple-700/60 bg-black/25 p-4 space-y-3">
+                        <legend class="px-2 text-xs font-black uppercase tracking-widest text-yellow-400">Ámbito</legend>
+
+                        <label id="rehydrate_scope_selected_card" class="flex items-start gap-3 p-3 rounded border border-purple-700/50 bg-purple-950/30 cursor-pointer hover:border-yellow-500/60 transition">
+                            <input id="rehydrate_scope_selected" type="radio" name="rehydrate_scope" value="selected" onchange="handleRehydrateScopeChange()" class="mt-1 w-4 h-4 text-yellow-500 bg-gray-900 border-gray-600 focus:ring-yellow-500">
+                            <span>
+                                <span class="block text-sm font-bold text-white"><i class="fa-solid fa-list-check text-yellow-400 mr-1" aria-hidden="true"></i> Fichas marcadas <span id="rehydrate_selected_count" class="text-yellow-400">(0)</span></span>
+                                <span class="block mt-1 text-xs text-gray-400 leading-relaxed">Solo los torrents individuales marcados en la cuadrícula. Las tarjetas agrupadas por serie no son seleccionables aquí.</span>
+                            </span>
+                        </label>
+
+                        <label class="flex items-start gap-3 p-3 rounded border border-purple-700/50 bg-purple-950/30 cursor-pointer hover:border-yellow-500/60 transition">
+                            <input id="rehydrate_scope_all" type="radio" name="rehydrate_scope" value="all" onchange="handleRehydrateScopeChange()" class="mt-1 w-4 h-4 text-yellow-500 bg-gray-900 border-gray-600 focus:ring-yellow-500">
+                            <span>
+                                <span class="block text-sm font-bold text-white"><i class="fa-solid fa-database text-yellow-400 mr-1" aria-hidden="true"></i> Toda la caché</span>
+                                <span class="block mt-1 text-xs text-gray-400 leading-relaxed">Incluye torrents individuales y fichas vinculadas a series.</span>
+                            </span>
+                        </label>
+                    </fieldset>
+
+                    <fieldset class="rounded-lg border border-purple-700/60 bg-black/25 p-4 space-y-3">
+                        <legend class="px-2 text-xs font-black uppercase tracking-widest text-yellow-400">Actualización</legend>
+
+                        <label class="flex items-start gap-3 p-3 rounded border border-yellow-500/30 bg-yellow-500/5 cursor-pointer hover:border-yellow-500/70 transition">
+                            <input id="rehydrate_policy_stale" type="radio" name="rehydrate_policy" value="stale" checked onchange="updateRehydratePolicyUi()" class="mt-1 w-4 h-4 text-yellow-500 bg-gray-900 border-gray-600 focus:ring-yellow-500">
+                            <span>
+                                <span class="block text-sm font-bold text-yellow-300"><i class="fa-solid fa-clock-rotate-left mr-1" aria-hidden="true"></i> Solo fichas antiguas</span>
+                                <span class="block mt-1 text-xs text-gray-400 leading-relaxed">Recomendado para reducir peticiones innecesarias al tracker.</span>
+                            </span>
+                        </label>
+
+                        <label class="flex items-start gap-3 p-3 rounded border border-purple-700/50 bg-purple-950/30 cursor-pointer hover:border-yellow-500/60 transition">
+                            <input id="rehydrate_policy_complete" type="radio" name="rehydrate_policy" value="complete" onchange="updateRehydratePolicyUi()" class="mt-1 w-4 h-4 text-yellow-500 bg-gray-900 border-gray-600 focus:ring-yellow-500">
+                            <span>
+                                <span class="block text-sm font-bold text-white"><i class="fa-solid fa-arrows-rotate text-yellow-400 mr-1" aria-hidden="true"></i> Rehidratación completa</span>
+                                <span class="block mt-1 text-xs text-gray-400 leading-relaxed">Ignora la fecha del último raspado correcto.</span>
+                            </span>
+                        </label>
+                    </fieldset>
+                </div>
+
+                <div id="rehydrate_days_container" class="rounded-lg border border-purple-700/60 bg-purple-950/30 p-4">
+                    <label for="rehydrate_older_than_days" class="block text-sm font-bold text-white mb-2">Antigüedad mínima</label>
+                    <div class="flex flex-wrap items-center gap-3">
+                        <span class="text-xs text-gray-300">Actualizar si el último raspado correcto fue hace más de</span>
+                        <input id="rehydrate_older_than_days" type="number" min="1" max="3650" step="1" value="1" inputmode="numeric" oninput="clearRehydrateDaysError()" aria-describedby="rehydrate_days_help rehydrate_days_error" aria-invalid="false" class="w-24 bg-black border border-purple-700 rounded px-3 py-2 text-center text-yellow-300 font-black outline-none focus:border-yellow-500 focus:ring-1 focus:ring-yellow-500">
+                        <span class="text-xs text-gray-300">día(s).</span>
+                    </div>
+                    <p id="rehydrate_days_help" class="mt-2 text-xs text-gray-400">Las fichas sin fecha y las creadas con una revisión anterior del scraper también se incluyen.</p>
+                    <p id="rehydrate_days_error" class="hidden mt-2 text-xs font-bold text-red-400" role="alert"></p>
+                </div>
+
+                <div id="rehydrate_complete_warning" class="hidden rounded-lg border border-yellow-500/50 bg-yellow-500/10 p-4 text-sm text-yellow-200" role="note">
+                    <i class="fa-solid fa-triangle-exclamation mr-2" aria-hidden="true"></i>
+                    La rehidratación completa consultará todas las fichas del ámbito y puede tardar más o generar más peticiones al tracker.
+                </div>
+            </section>
+
+            <section id="rehydrate_progress_panel" class="hidden space-y-5" aria-busy="false">
+                <div class="rounded-lg border border-purple-700/60 bg-black/25 p-4">
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                            <div id="rehydrate_job_context" class="text-xs font-bold uppercase tracking-wider text-gray-400">Preparando rehidratación</div>
+                            <div id="rehydrate_status_badge" class="mt-1 text-lg font-black text-yellow-400">En cola</div>
+                        </div>
+                        <div id="rehydrate_progress_percent" class="text-2xl font-black text-yellow-300">0%</div>
+                    </div>
+
+                    <div id="rehydrate_progress_track" role="progressbar" aria-label="Progreso total de la rehidratación" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0%, 0 de 0 fichas procesadas" class="mt-4 w-full h-4 bg-black/60 border border-purple-900 rounded-full overflow-hidden">
+                        <div id="rehydrate_progress_bar" class="h-full bg-gradient-to-r from-purple-700 via-purple-500 to-yellow-400 transition-all duration-300" style="width: 0%;"></div>
+                    </div>
+
+                    <p id="rehydrate_progress_message" class="mt-3 text-sm text-gray-300" role="status" aria-live="polite" aria-atomic="true">Esperando al backend</p>
+                    <p class="mt-2 text-xs text-gray-500">Cerrar esta ventana no detiene el proceso. Detener conserva los cambios ya aplicados y una ejecución posterior comenzará como un job nuevo.</p>
+                </div>
+
+                <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-center">
+                    <div class="rounded border border-purple-800/60 bg-purple-950/30 p-3"><div class="text-[10px] uppercase tracking-wider text-gray-500">Ámbito</div><div id="rehydrate_stat_scope" class="mt-1 text-sm font-black text-white">0</div></div>
+                    <div class="rounded border border-purple-800/60 bg-purple-950/30 p-3"><div class="text-[10px] uppercase tracking-wider text-gray-500">Elegibles</div><div id="rehydrate_stat_total" class="mt-1 text-sm font-black text-white">0</div></div>
+                    <div class="rounded border border-purple-800/60 bg-purple-950/30 p-3"><div class="text-[10px] uppercase tracking-wider text-gray-500">Procesadas</div><div id="rehydrate_stat_processed" class="mt-1 text-sm font-black text-yellow-300">0</div></div>
+                    <div class="rounded border border-purple-800/60 bg-purple-950/30 p-3"><div class="text-[10px] uppercase tracking-wider text-gray-500">Restantes</div><div id="rehydrate_stat_remaining" class="mt-1 text-sm font-black text-white">0</div></div>
+                    <div class="rounded border border-green-900/60 bg-green-950/20 p-3"><div class="text-[10px] uppercase tracking-wider text-gray-500">Actualizadas</div><div id="rehydrate_stat_updated" class="mt-1 text-sm font-black text-green-400">0</div></div>
+                    <div class="rounded border border-purple-800/60 bg-purple-950/30 p-3"><div class="text-[10px] uppercase tracking-wider text-gray-500">Sin cambios</div><div id="rehydrate_stat_unchanged" class="mt-1 text-sm font-black text-white">0</div></div>
+                    <div class="rounded border border-yellow-900/60 bg-yellow-950/20 p-3"><div class="text-[10px] uppercase tracking-wider text-gray-500">Parciales</div><div id="rehydrate_stat_partial" class="mt-1 text-sm font-black text-yellow-300">0</div></div>
+                    <div class="rounded border border-purple-800/60 bg-purple-950/30 p-3"><div class="text-[10px] uppercase tracking-wider text-gray-500">Frescas omitidas</div><div id="rehydrate_stat_fresh" class="mt-1 text-sm font-black text-white">0</div></div>
+                    <div class="rounded border border-purple-800/60 bg-purple-950/30 p-3"><div class="text-[10px] uppercase tracking-wider text-gray-500">Otros omitidos</div><div id="rehydrate_stat_skipped" class="mt-1 text-sm font-black text-white">0</div></div>
+                    <div class="rounded border border-red-900/60 bg-red-950/20 p-3"><div class="text-[10px] uppercase tracking-wider text-gray-500">Fallidas</div><div id="rehydrate_stat_failed" class="mt-1 text-sm font-black text-red-400">0</div></div>
+                </div>
+            </section>
+        </div>
+
+        <div class="px-5 sm:px-6 py-4 border-t border-purple-900/70 bg-black flex flex-wrap justify-end gap-3 shrink-0">
+            <button id="btn_rehydrate_close" type="button" onclick="closeRehydrateModal()" class="px-4 py-2 bg-gray-800 hover:bg-gray-700 text-white text-sm font-bold rounded border border-gray-700 focus:outline-none focus:ring-2 focus:ring-yellow-500 transition">Cerrar</button>
+            <button id="btn_rehydrate_cancel" type="button" onclick="cancelRehydrateJob()" class="hidden px-4 py-2 bg-red-700 hover:bg-red-600 text-white text-sm font-bold rounded shadow-lg border border-red-600 focus:outline-none focus:ring-2 focus:ring-red-400 transition items-center">
+                <i class="fa-solid fa-stop mr-2" aria-hidden="true"></i><span id="btn_rehydrate_cancel_text">Detener proceso</span>
+            </button>
+            <button id="btn_rehydrate_new" type="button" onclick="startNewRehydrateConfiguration()" class="hidden btn-primary glow-yellow items-center">
+                <i class="fa-solid fa-rotate-right mr-2" aria-hidden="true"></i> Nueva rehidratación
+            </button>
+            <button id="btn_rehydrate_submit" type="button" onclick="submitRehydrate()" class="btn-primary glow-yellow flex items-center">
+                <i class="fa-solid fa-play mr-2" aria-hidden="true"></i> Iniciar rehidratación
             </button>
         </div>
     </div>
@@ -109,6 +217,7 @@
 {% endblock %}
 
 {% block extra_js %}
-<script src="{{ url_for('static', path='js/core/tags.js') }}"></script>
-<script src="{{ url_for('static', path='js/views/cache.js') }}"></script>
+<script src="{{ url_for('static', path='js/core/torrent_filters.js') }}"></script>
+<script src="{{ url_for('static', path='js/core/series_delete.js') }}"></script>
+<script src="{{ url_for('static', path='js/views/cache.js') }}?v={{ asset_version('js/views/cache.js') }}"></script>
 {% endblock %}

@@ -1,0 +1,141 @@
+name: 🎯 Release mal identificada o rechazada por Sonarr
+description: Una ficha con serie o temporada incorrecta, sin identificar, o que Sonarr no acepta.
+title: "[RELEASE] Serie · motivo breve"
+labels: ["bug"]
+assignees:
+  - Kaizy48
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Gracias por el reporte. Con estos datos se puede reproducir el caso sin acceder a tu instalación.
+        **No pegues claves API, cookies, URLs autenticadas ni contraseñas.** Revisa también el texto libre antes de enviarlo.
+
+  - type: checkboxes
+    id: precheck
+    attributes:
+      label: Comprobaciones previas
+      options:
+        - label: La serie está añadida a mi biblioteca de Sonarr (Kitsunarr solo identifica series de la biblioteca).
+          required: true
+        - label: He esperado a que termine la identificación y he repetido la búsqueda en Sonarr.
+          required: true
+        - label: He revisado los [límites conocidos de la 0.6.0](https://github.com/Kaizy48/KITSUNARR/blob/develop/docs/releases/0.6.0.md#límites-conocidos-de-la-beta).
+
+  - type: input
+    id: version
+    attributes:
+      label: Versión de Kitsunarr y etiqueta de imagen
+      placeholder: "0.6.0 · ghcr.io/kaizy48/kitsunarr:develop"
+    validations:
+      required: true
+
+  - type: input
+    id: guid
+    attributes:
+      label: GUID de la ficha
+      description: Aparece en la ficha torrent y en Logs y Eventos.
+      placeholder: "UNF-12345"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: problema
+    attributes:
+      label: ¿Qué ocurre?
+      options:
+        - Serie incorrecta (TVDB ID equivocado)
+        - Sin identificar (no aparece [tvdb-ID])
+        - Temporada incorrecta
+        - Sin temporada (no aparece [Snn])
+        - Identificada correctamente pero Sonarr la rechaza
+        - No aparece en los resultados de Sonarr
+        - Otro
+    validations:
+      required: true
+
+  - type: input
+    id: serie
+    attributes:
+      label: Serie buscada en Sonarr y su TVDB ID
+      placeholder: "The Quintessential Quintuplets · 355966"
+    validations:
+      required: true
+
+  - type: input
+    id: busqueda
+    attributes:
+      label: Temporada o episodio buscado
+      placeholder: "Temporada 2 completa / S01E03 / episodio absoluto 15"
+
+  - type: dropdown
+    id: tipo_busqueda
+    attributes:
+      label: Tipo de búsqueda
+      options:
+        - Interactiva desde Sonarr
+        - Automática desde Sonarr
+        - RSS
+        - Búsqueda Tracker de Kitsunarr
+    validations:
+      required: true
+
+  - type: textarea
+    id: titulos
+    attributes:
+      label: Títulos de la ficha
+      description: Cópialos de la ficha torrent en Kitsunarr.
+      value: |
+        Título recibido del tracker:
+        Título publicado en Torznab:
+        Identidad Sonarr · ID TVDB mostrada:
+        Temporada mostrada:
+    validations:
+      required: true
+
+  - type: textarea
+    id: rechazo
+    attributes:
+      label: Motivo de rechazo en Sonarr
+      description: En la búsqueda interactiva, pasa el ratón sobre el icono rojo de la release.
+      placeholder: "Unable to parse release / Unknown Series / Episode wasn't requested: 2x1-12 ..."
+
+  - type: textarea
+    id: esperado
+    attributes:
+      label: Resultado esperado
+      description: Qué serie y temporada debería tener, y en qué te basas (título, archivos, descripción o foro).
+    validations:
+      required: true
+
+  - type: input
+    id: sonarr
+    attributes:
+      label: Versión de Sonarr
+      placeholder: "4.0.20.3014"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: ia
+    attributes:
+      label: IA
+      options:
+        - Desactivada
+        - Activada solo para acciones manuales
+        - Activada con procesamiento automático
+    validations:
+      required: true
+
+  - type: input
+    id: modelo
+    attributes:
+      label: Proveedor y modelo de IA
+      placeholder: "Ollama · qwen2.5:7b"
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs filtrados por el GUID
+      description: En Logs y Eventos, busca el GUID y pega el fragmento. Usa la exportación censurada y revísala antes de compartirla.
+      render: text

@@ -1,41 +1,57 @@
 ---
 name: 🐛 Reporte de Error (Bug Report)
-about: Informar sobre un fallo o comportamiento inesperado en Kitsunarr.
+about: Un fallo de la aplicación, la WebUI, la instalación o una integración. Para releases mal identificadas usa la plantilla de Release.
 title: "[BUG] Breve descripción del problema"
 labels: bug
 assignees: Kaizy48
 ---
 
-## 📋 Lista de verificación (Pre-check)
-*Por favor, marca las casillas correspondientes antes de enviar la issue.*
+> [!TIP]
+> Si el problema es una ficha con serie o temporada incorrecta, o una release que Sonarr rechaza, usa la plantilla **🎯 Release mal identificada o rechazada por Sonarr**.
 
-- [ ] He seguido la guía de configuración en la [Wiki de Kitsunarr](https://github.com/Kaizy48/Kitsunarr/wiki).
-- [ ] He revisado los logs en la **Consola de Eventos** de la interfaz web.
-- [ ] He verificado que mi versión de Kitsunarr está actualizada (Imagen `latest` o `X.X.X`).
+## 📋 Lista de verificación
+*Marca las casillas antes de enviar la issue.*
 
-## 📝 Descripción del Problema
-*Describe de forma clara y concisa qué es lo que está fallando.*
+- [ ] He seguido la guía de la [Wiki de Kitsunarr](https://github.com/Kaizy48/KITSUNARR/wiki).
+- [ ] He revisado **Logs y Eventos** y el panel de avisos (triángulo de la cabecera).
+- [ ] Si vengo de la 0.5.0, he hecho una instalación limpia ([cómo actualizar](https://github.com/Kaizy48/KITSUNARR/wiki/ACTUALIZAR-A-0.6.0)).
+
+## 📝 Descripción del problema
 
 **Comportamiento actual:**
-(Ejemplo: La IA devuelve un error 404 al intentar procesar un torrent).
+(Ejemplo: al pulsar «Registrar indexador» aparece un error de conexión con Sonarr).
 
 **Comportamiento esperado:**
-(Ejemplo: La IA debería normalizar el título y asignar el ID de TVDB).
+(Ejemplo: el indexador KITSUNARR debería aparecer en Sonarr).
 
-## 🖥️ Información del Sistema
-- **Proveedor de IA:** (Gemini / OpenAI / Ollama)
-- **Modelo utilizado:** (Ej: gemini-2.0-flash)
-- **Tipo de instalación:** (Docker / Ejecución local en Python)
-- **Tvdb configurado:** (Si / No)
+## 🔍 Pasos para reproducir
 
-## 📄 Logs de la Consola de Eventos
-*Pega aquí los logs relevantes que aparecen en la interfaz de Kitsunarr o en la terminal.*
+1.
+2.
+3.
 
-> [!CUIDADO]
-> **SEGURIDAD:** Antes de pegar los logs, asegúrate de haber **borrado o censurado** cualquier dato sensible como:
-> - API Keys (Ej: AIzaSy...)
-> - Nombres de usuario o contraseñas de trackers.
-> - IPs privadas.
+Indica en qué pantalla o paso falla. Si afecta a una ficha, incluye su GUID (`UNF-xxxxx`). Si lo sustituyes por un marcador, usa el mismo en el relato y en los logs.
+
+## 🖥️ Información del sistema
+- **Versión de Kitsunarr y etiqueta de imagen:** (ejemplo: `0.6.0` · `ghcr.io/kaizy48/kitsunarr:latest`)
+- **Tipo de instalación:** (Docker / ejecución local con Python)
+- **Base de datos:** (nueva / fichas importadas / base reutilizada de otra versión)
+- **Versión de Sonarr:**
+- **qBittorrent:** (no lo uso / versión)
+- **IA:** (desactivada / activada · proveedor y modelo · procesamiento automático sí o no)
+- **Navegador y dispositivo:** (solo si el fallo es de la WebUI)
+
+## 📄 Logs
+Exporta el log desde **Logs y Eventos** (la exportación censura secretos, cabeceras e IPs conocidas) y pega solo el fragmento relevante.
+
+> [!CAUTION]
+> **Seguridad:** revisa el texto antes de pegarlo y borra cualquier dato sensible que quede:
+> - Claves API, cookies y URLs autenticadas.
+> - Usuarios o contraseñas de trackers, Sonarr o qBittorrent.
+> - IPs privadas y datos personales.
+>
+> No adjuntes archivos `.torrent`, bases de datos, la carpeta de secretos ni contenido protegido.
 
 ```text
 (Pega tus logs censurados aquí)
+```

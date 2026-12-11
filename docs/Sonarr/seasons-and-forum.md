@@ -1,0 +1,234 @@
+# Identidad corta, temporadas deterministas y relaciones del foro
+
+## Responsabilidades
+
+- `services/metadata/identity.py`: fallback local de raíz de subtítulo cuando no
+  existe elección normal suficiente; no realiza consultas por palabra.
+- `normalization.py`: evidencias explícitas del título y descripciones declarativas.
+- `season_resolution.py`: contraste puro con temporadas, episodios, aliases y archivos.
+- `identity_store.py`: cálculo y escritura transaccional después de confirmar identidad.
+- `normalization_store.py`: mismo cálculo para fichas ya identificadas y normalización
+  pendiente; huella incluye archivos y vínculo para descartar snapshots obsoletos.
+- `catalog_store.py`: conserva ámbitos de aliases y reabre normalización automática
+  solo si cambia el contenido de episodios/scopes, no por renovar una fecha.
+- `core/app/indexers/forum.py`: observaciones acotadas del primer post, sin navegación.
+- `forum_resolution.py`: equivalencias locales, contraste de cobertura y procedencia.
+- `forum_discovery.py`: exploración supervisada y acotada de Otros Fansubs.
+- `metadata_wait.py`: señal de commits/prioridad y espera HTTP dentro del deadline.
+
+## Fallback de nombre
+
+El ranking global mantiene sus umbrales y vetos. Si no encuentra evidencia suficiente
+permite una raíz exacta antes de `:` seguido de espacio o guion espaciado, con al menos
+cinco letras significativas. Un título largo como `Campione!: Matsurowanu…` puede
+coincidir con `Campione!`. No se recortan prefijos arbitrarios ni números de secuelas.
+Marcadores de película/especial/OVA y referencias exactas descartadas impiden degradar
+una obra distinta. Dos IDs con raíz exacta siguen siendo ambiguos.
+
+Descubrimiento incluye esa hipótesis aunque existan alternativas débiles; elección
+solo utiliza el fallback sin una elección normal suficiente. La coincidencia debe
+confirmarse en biblioteca Sonarr y con episodios como cualquier otro candidato.
+Es una heurística, no prueba semántica de equivalencia entre todos los subtítulos.
+
+## Fase de temporada
+
+La fase de temporada es local. El runner confirma la serie y después
+resuelve temporada con datos locales dentro de la transacción de decisión. También
+puede ejecutar solo normalización pendiente de una identidad existente.
+
+Entradas utilizadas:
+
+- Título: `S02`, `T2`, `Season2`, `Temporada 02`, `2nd Season`, ordinales españoles.
+- Descripción: etiquetas completas o introducciones como `Segunda temporada de…`
+  y `Continuación de la segunda temporada…`. Una mención narrativa a otra temporada
+  no acredita la ficha; el5de `Segunda temporada 5-toubun…` pertenece al nombre.
+- Aliases completos con ámbito Sonarr, preservando símbolos como `∬` y `∽`.
+- Vídeos por extensión; marcadores S/E y T; numeración relativa, absoluta o scene
+  cuando es legible en todos los nombres. Nunca se mezclan sistemas para forzar match.
+- Temporadas y episodios acreditados del mismo maestro.
+
+La numeración scene se convierte solo cuando los episodios ofrecen un destino
+único; sin mapping puede usarse el número oficial existente. Si no hay equivalencia,
+no se crea una temporada nueva. La mera cantidad de archivos no elige entre varias
+temporadas. Una única temporada normal S01 permite fallback con vídeos y recuento/
+numeración compatibles, sin evidencia contraria. Un catálogo sin episodios suficientes
+no habilita ese fallback.
+
+OP/ED/NCOP/NCED/trailers reconocibles se separan. Los bloques de checksum
+hexadecimales de7–8caracteres se excluyen del análisis
+semántico y los tokens usan límites alfanuméricos. Un episodio SxxExx positivo o
+un título de episodio numerado «12 - Ending» no se elimina por esa palabra.
+Los nombres originales se conservan sin cambios. No se aplica tolerancia ciega de
+dos/cuatro vídeos: pueden ser OVA o capítulos alternativos. Mezclas S00/S01, rangos,
+contradicciones, duplicados numerados, archivos sobrantes y packs parciales quedan
+`parsed_season=-1`, `normalization_status=blocked` cuando requieren revisión.
+Ausencia de evidencia suficiente conserva-1 y termina sin sondeo repetitivo.
+S00 requiere contenido especial respaldado por catálogo o marcador explícito.
+
+La cobertura parcial/mixta no tiene representación publicable en esta entrega.
+Por ejemplo, GATE «2nd Season» no se publica como S02 si Sonarr solo tiene S01/24;
+ReZero S02 Part2 no se anuncia como pack completo de25episodios teniendo12vídeos.
+La identidad de serie puede estar ready aunque la temporada necesite revisión.
+
+Si falta el marcador de temporada y todos los vídeos tienen un número único,
+el worker compara la secuencia con los episodios completos de Sonarr. Puede
+confirmar una temporada cuando esa es la única numeración compatible y se
+cubren todos sus episodios. Si los mismos números también encajan en parte
+de otra temporada, se deja pendiente. Los rótulos de arco o parte acreditan
+la serie por su raíz exacta y la cobertura se comprueba por separado.
+
+Decisiones manuales, hash, bytes originales, snapshot y datos qBittorrent se conservan.
+Los logs por GUID incluyen temporada calculada, motivo, vídeos, extras y revisión;
+el evento de estado persistido del runner acredita el resultado del commit.
+
+## Activación y actualización
+
+Las nuevas identificaciones ejecutan la fase inmediatamente. Cambios reales de
+episodios/scopes reabren solo normalización automática y despiertan el worker tras
+commit. Una rehidratación explícita recalcula normalización aunque el contenido no
+haya cambiado, permitiendo aplicar reglas nuevas sin reidentificar identidades ready.
+Un cache hit de búsqueda no vuelve a raspar ni reabre trabajo por sí mismo.
+
+Las fichas bloqueadas por identificación anterior necesitan reproceso explícito o
+nueva recomendación elegible, conforme al contrato de terminales. Reiniciar no
+resetea automáticamente decisiones ni vuelve a procesar toda la biblioteca.
+
+`series_season_alias` es una tabla auxiliar con FK al maestro, posición0–199, título
+y ámbitos oficial/scene opcionales. No se añaden columnas ni se alteran las tablas
+existentes. El arranque registra/crea la tabla ausente mediante la inicialización
+habitual. Esto no convierte bases históricas incompatibles con el esquema actual en compatibles:
+no existe ALTER, checker ni migrador. Reiniciar la aplicación antes de usar esta revisión.
+
+Exportación nativa incluye `series[].season_aliases`; archivos anteriores sin ese
+campo siguen admitidos. Importar restaura scopes de maestros nuevos como datos
+importados, sin acreditar identidad; los maestros existentes y sus scopes se conservan.
+Un lector anterior estricto puede rechazar el nuevo campo opcional del formato v1.
+
+## Foro
+
+El scraper solo acepta el hilo de una fila/enlace rotulado de descarga directa,
+con host/path y `tid` numérico validados. Nunca toma el primer `showthread.php`
+general: puede ser ayuda para abrir puertos. Una ausencia observada limpia una
+URL legacy incorrecta al rehidratar. El primer post debe incluir el ID de torrent
+solicitado para prestar portada o relaciones; replies y páginas de ayuda se excluyen.
+
+El mismo GET de portada aporta `tracker_metadata_json.forum`:
+
+- Versión, verificación de correspondencia, URL y título de hilo.
+- IDs de torrents del primer post (un hilo puede contener serie y audios externos).
+- Año de producción y cantidad de episodios si los campos estructurados están
+  presentes (`span.produccion`, `span.episodios` o etiquetas exactas).
+- Relaciones con tipo, título, `thread_id` y URL canónica: secuela, precuela, otros
+  fansubs, historia paralela, capítulo/versión/entorno alternativo y relacionado.
+
+Hasta100aristas/20torrents por observación, texto acotado y URLs HTTPS allowlisted;
+login, mismatch y payload excesivo no se interpretan como correspondencia válida.
+Fallos de transporte no borran silenciosamente observaciones previas válidas.
+Los datos se incluyen en export/import por el snapshot JSON existente.
+
+### Equivalencias y cobertura
+
+Una ficha con identidad Sonarr/episodios acreditados y temporada confirmada es un
+ancla. El mismo hilo u Otros Fansubs permiten vincular otra ficha aunque su nombre
+esté traducido. Ambos primeros posts deben incluir sus IDs; se contrasta el archivo
+propio con el catálogo, no se copian metadatos técnicos. Identidades confirmadas
+distintas, contradicciones, manuales, audios sin vídeo y packs parciales/mixtos no
+se sobrescriben mediante una equivalencia. Anclas incompatibles dejan revisión.
+Una relación unidireccional puede validarse al explorar desde el ancla.
+
+La ausencia de precuela no demuestra S01. El caso de primera temporada con secuela
+requiere conjuntamente año de producción igual al estreno Sonarr, cantidad de
+episodios, secuela con alias scoped inequívoco de Sonarr haciaS02, archivos completos
+y ausencia de contradicciones/Part/Cour. No se usa fecha de subida. No hay regla
+general de sumar/restar temporadas: secuelas pueden ser películas u otras series.
+
+`torrent_forum_evidence` conserva GUID destino/ancla, serie, temporada, causa y
+huellas de entradas/decisiones/catálogo, fuera del snapshot remoto. Las cadenas
+tienen validación recursiva hasta16y rechazo de ciclos. Editar/borrar el ancla o
+cambiar catálogo impide publicarla inmediatamente; el worker reabre solo trabajo
+automático derivado tras señal. Borrado del ancla conserva marcador inválido vía
+SET NULL; borrar destino elimina su evidencia. Actualizar únicamente frescura/swarm
+no invalida las entradas. Son tablas auxiliares nuevas, sin ALTER/migrador.
+
+Añadir una recomendación de búsqueda puede cambiar la revisión de hipótesis,
+pero no invalida por sí mismo el contenido ni la decisión del ancla. La espera
+considera también evidencias derivadas inválidas, evitando publicar el hueco
+transitorio mientras el worker las revalida.
+
+Exportación conserva las observaciones, no la acreditación derivada local. Importar
+mantiene aristas/año/cantidad, pero pone `forum.verified=false` hasta rehydrate; una
+copia importada nunca prueba que se haya visitado ese hilo desde esta instancia.
+
+### Descubrimiento de otros fansubs
+
+El lifespan posee un consumidor y cola16con semillas deduplicadas. Cada grupo recorre
+solo Otros Fansubs, hasta16hilos/64GUIDs/90s, con visitados y cache local primero.
+No recorre secuelas/precuelas como una franquicia. Nuevos IDs pasan el pipeline
+normal details/filelist/foro, exclusión por GUID, pertenencia al hilo, tamaño válido,
+commit progresivo y wake. Fichas existentes no se raspan ni renuevan su fecha.
+Hasta32observaciones por grupo evitan duplicar GET de hilo audio/vídeo. Todos los
+GET comparten pacing0,75s. Hilos no verificables tienen cooldown5min en LRU128;
+403no implica automáticamente contraseña errónea ni asignación por suposición.
+
+Saturación/plazo conserva altas confirmadas y registra parcial; no hay reanudación
+durable tras reiniciar. Apagado cancela/draina consumidor, SQL y cliente. Una ficha
+ya derivada y acreditada del mismo TVDB puede incorporarse a la respuesta Torznab
+por ID aunque el tracker no la encuentre por su título traducido; se mantienen
+trackers activos y filtros de temporada/episodio. Texto interactivo/RSS no se amplían.
+
+### Contrato efectivo y espera
+
+XML, filtro y WebUI usan la decisión efectiva. Una temporada rechazada o desconocida
+ya evaluada no reaparece desde el título original. Solo el snapshot sin evaluar o
+legacy conserva fallback textual; una temporada automática positiva y una manual
+prevalecen. El estado desconocido no supone reintentos indefinidos.
+
+Torznab por serie puede esperar hasta10s al worker dentro del plazo90s, reservando5s
+para releer/publicar. No hay polling: señal rotatoria por runner tras commits,
+máximo8intereses/500GUIDs cada uno; cola automática revisada entre fichas alterna
+prioridad y trabajo ordinario sin resets/manuales/backoff saltados. Terminales,
+pausa o falta de configuración no justifican esperar; desconexión retira interés,
+no cancela productores/workers. RSS/registro conserva primer resultado+1s/max25s.
+SQL iniciado se drena: los plazos no son una garantía de corte duro de un thread.
+Logs finales correlacionan respuesta/GUID/TVDB/temporada/fuente, sin claves ni XML.
+
+## Verificación y fuentes
+
+`tests/test_season_resolution.py` cubre raíces/ambigüedad/vetos, ordinales y falsas
+cifras, single-season, archivos/extras/mezclas/parciales, scopes, propiedad manual,
+invalidaciones, rehidratación, export/import, primer post y un solo GET del foro.
+La suite ejecuta ejemplos sintéticos con SQLite temporal, sockets bloqueados y
+`ResourceWarning` como error.
+
+`tests/test_forum_refinement.py` añade corpusCRC, contrato efectivo XML/filtro,
+vacío autenticado, campos estructurados, equivalencia/traducción, invalidación/FKs,
+fechas/scopes, protecciones audio/part/manual, importación, descubrimiento/dedupe,
+prioridad, espera/cancelación y cooldown/cierre.
+
+Contratos consultados: [API Sonarr](https://sonarr.tv/docs/api/),
+[AlternateTitleResource](https://github.com/Sonarr/Sonarr/blob/develop/src/Sonarr.Api.V3/Series/AlternateTitleResource.cs)
+y [EpisodeResource](https://github.com/Sonarr/Sonarr/blob/develop/src/Sonarr.Api.V3/Episodes/EpisodeResource.cs).
+Coordinación: [asyncio.Event](https://docs.python.org/3/library/asyncio-sync.html#event)
+y [sesiones SQLAlchemy](https://docs.sqlalchemy.org/en/20/orm/session_basics.html).
+
+Evidencia y comandos reproducibles: [verificación](../testing/history/verification-forum-resolution.md).
+
+## Cierre 0.6.0: audio y especiales
+
+`audio_only` distingue una lista observada de audio/auxiliares de un listado
+desconocido. Audio conocido no se publica como vídeo ni acredita cobertura de
+una temporada de otro fansub. Se conserva su identidad y metadatos descriptivos.
+Archivos comprimidos o listas incompletas no se clasifican automáticamente como audio.
+
+`specials.py` contrasta subtítulos de película/especial con episodios S00 del mismo
+padre Sonarr. Un padre adicional es solo hipótesis hasta ese contraste. Se exige
+coincidencia de franquicia y evidencia del título del episodio; un sufijo numérico
+aislado no convierte Steins;Gate0 en especial de Steins;Gate.
+
+S01 por fecha/recuento/secuela scoped admite precuela narrativa cuando un hilo ya
+observado acredita un especial S00 del mismo padre. No basta la ausencia de precuela
+ni un recuento coincidente. Las variantes Season2/2ndSeason y Re:Zero/ReZero se
+normalizan solo con ámbito de temporada equivalente. Cambiar o borrar el hilo de
+precuela invalida inmediatamente esa procedencia derivada al presentar la ficha.
+
+`test_beta_polish.py` cubre estos casos y preserva los vetos de partes/mixtos.

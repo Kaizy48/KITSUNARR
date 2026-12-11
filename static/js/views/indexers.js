@@ -105,7 +105,13 @@ async function saveIndexer() {
         if (data.success && data.status === 'ok') {
             showToast("Indexador guardado y conectado con éxito.");
             closeModals();
-            setTimeout(() => window.location.reload(), 1000);
+            setTimeout(
+                /*
+                 * Ejecuta window.location.reload() al activarse setTimeout en saveIndexer; usa el estado
+                 * capturado y la cancelación queda en el controlador dueño del temporizador. Entradas:
+                 * ninguna; usa su cierre léxico. Depende de reload.
+                 */
+                () => window.location.reload(), 1000);
         } else {
             const errorMsg = data.error ? data.error : "Error desconocido al conectar con el tracker.";
             showToast(errorMsg, false);
@@ -159,7 +165,13 @@ async function deleteIndexer(identifier) {
         const data = await res.json();
         if (data.success) {
             showToast("Indexador eliminado correctamente.");
-            setTimeout(() => window.location.reload(), 1000);
+            setTimeout(
+                /*
+                 * Ejecuta window.location.reload() al activarse setTimeout en deleteIndexer; usa el
+                 * estado capturado y la cancelación queda en el controlador dueño del temporizador.
+                 * Entradas: ninguna; usa su cierre léxico. Depende de reload.
+                 */
+                () => window.location.reload(), 1000);
         } else {
             showToast("Error al eliminar el indexador.", false);
         }
@@ -183,7 +195,13 @@ async function toggleIndexer(identifier) {
             } else {
                 showToast(`Indexador ${estado} correctamente.`);
             }
-            setTimeout(() => window.location.reload(), 1000);
+            setTimeout(
+                /*
+                 * Ejecuta window.location.reload() al activarse setTimeout en toggleIndexer; usa el
+                 * estado capturado y la cancelación queda en el controlador dueño del temporizador.
+                 * Entradas: ninguna; usa su cierre léxico. Depende de reload.
+                 */
+                () => window.location.reload(), 1000);
         } else {
             showToast("No se pudo cambiar el estado del indexador.", false);
         }

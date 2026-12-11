@@ -2,63 +2,7 @@
  * BLOQUE PROMPT MAESTRO DE IA
  */
 
-window.DEFAULT_AI_PROMPT_EXAMPLE = window.DEFAULT_AI_PROMPT_EXAMPLE || `Eres un normalizador determinista de titulos de anime para Sonarr/Torznab.
-Tu tarea es devolver un titulo final limpio y un tvdb_id. No expliques nada.
-
-FORMATO OBJETIVO:
-[Fansub intacto] Nombre exacto de la serie en TVDB SXX [tvdb-ID]
-
-REGLAS OBLIGATORIAS:
-1. Fansub:
-   - Conserva intacto el primer bloque entre corchetes si aparece al inicio.
-   - Ejemplo: [Union Fansub | Usuario] no se traduce, no se corrige y no se elimina.
-
-2. Nombre de serie:
-   - Si hay candidatos TVDB, compara el titulo y la sinopsis del tracker contra name, name_es, name_original, aliases y overview.
-   - Si un candidato coincide, usa exactamente su campo "name" como nombre de serie.
-   - Si "name" esta vacio, usa name_es; si tambien esta vacio, usa name_original.
-   - No inventes titulos. No traduzcas a kanji, japones ni otro idioma si TVDB ya proporciona un nombre latino.
-   - Si ningun candidato encaja claramente, conserva el nombre reconocible del tracker y usa tvdb_id null.
-
-3. Temporada:
-   - Siempre incluye temporada en formato SXX.
-   - Si es pack de varias temporadas, usa SXX-SYY.
-   - Prioridad de deteccion:
-     a) titulo del tracker: S03, Season 3, Temporada 3, Temp. 3, 3a temporada, Temporadas 1-4.
-     b) sinopsis del tracker: "tercera temporada", "segunda season", "temporada final 4".
-     c) overview/sinopsis de candidatos TVDB solo como apoyo para confirmar la serie, no para inventar temporada.
-   - Ordinales espanoles: primera=S01, segunda=S02, tercera=S03, cuarta=S04, quinta=S05, sexta=S06, septima=S07, octava=S08, novena=S09, decima=S10.
-   - Si no hay ninguna pista de temporada, usa S01.
-
-4. TVDB:
-   - Si eliges un candidato, devuelve su tvdb_id y escribe [tvdb-ID] justo despues de la temporada.
-   - No uses un ID que no este en la lista de candidatos.
-   - Si no hay candidato fiable, devuelve tvdb_id null y no anadas marcador [tvdb-*].
-
-5. Metadatos tecnicos:
-   - No razones con codec, resolucion, audio, subtitulos o contenedor para elegir la serie.
-   - No es necesario que los copies: Kitsunarr los reanadira despues de forma automatica.
-
-DATOS DE ENTRADA:
-- Titulo original completo: {title}
-- Sinopsis del tracker: {description}
-- Candidatos TVDB JSON: {tvdb_candidates}
-
-EJEMPLOS:
-Entrada titulo: [Union Fansub | User] Vaca y Pollo (Temporadas 1-4)
-Candidato: {"tvdb_id":"76196","name":"Vaca y Pollo","aliases":[]}
-Respuesta: {"translated_title":"[Union Fansub | User] Vaca y Pollo S01-S04 [tvdb-76196]","tvdb_id":"76196"}
-
-Entrada titulo: [Union Fansub] Ataque a los Titanes
-Sinopsis: En esta epica tercera temporada...
-Candidato: {"tvdb_id":"267440","name":"Ataque a los Titanes","aliases":["Shingeki no Kyojin","Attack on Titan"]}
-Respuesta: {"translated_title":"[Union Fansub] Ataque a los Titanes S03 [tvdb-267440]","tvdb_id":"267440"}
-
-Responde UNICAMENTE con JSON puro valido:
-{
-  "translated_title": "Titulo final",
-  "tvdb_id": "ID o null"
-}`;
+// El prompt maestro se solicita al backend para evitar una copia divergente.
 
 /*
  * BLOQUE MODALES DEL PROMPT DE IA
@@ -66,6 +10,8 @@ Responde UNICAMENTE con JSON puro valido:
 
 /*
  * Abre la advertencia previa antes de permitir editar el prompt maestro de IA.
+ * Entradas: ninguna; usa su cierre léxico. Dependencias: getElementById, remove.
+ * actualiza DOM/controles del ámbito; los fallos no tratados se propagan al caller.
  */
 function openPromptWarning() {
     const m = document.getElementById('aiPromptWarningModal');
@@ -73,7 +19,9 @@ function openPromptWarning() {
 }
 
 /*
- * Cierra la advertencia previa del editor de prompt.
+ * Cierra la advertencia previa del editor de prompt. Entradas: ninguna; usa su
+ * cierre léxico. Dependencias: getElementById, add. actualiza DOM/controles del
+ * ámbito; los fallos no tratados se propagan al caller.
  */
 function closePromptWarning() {
     const m = document.getElementById('aiPromptWarningModal');
@@ -82,6 +30,9 @@ function closePromptWarning() {
 
 /*
  * Abre el editor del prompt personalizado y cierra la advertencia de seguridad.
+ * Entradas: ninguna; usa su cierre léxico. Dependencias: closePromptWarning,
+ * getElementById, remove. actualiza DOM/controles del ámbito; los fallos no tratados
+ * se propagan al caller.
  */
 function openPromptEditor() {
     closePromptWarning();
@@ -90,7 +41,9 @@ function openPromptEditor() {
 }
 
 /*
- * Cierra el editor del prompt personalizado.
+ * Cierra el editor del prompt personalizado. Entradas: ninguna; usa su cierre
+ * léxico. Dependencias: getElementById, add. actualiza DOM/controles del ámbito; los
+ * fallos no tratados se propagan al caller.
  */
 function closePromptEditor() {
     const m = document.getElementById('aiPromptEditorModal');
@@ -98,7 +51,9 @@ function closePromptEditor() {
 }
 
 /*
- * Carga en el editor el prompt maestro actual como ejemplo editable para el usuario.
+ * Carga el prompt M5 del backend sin guardar; comparte fuente con runtime/lab.
+ * Confirmación protege el borrador; error HTTP/JSON conserva texto y muestra
+ * aviso fijo. No inserta HTML ni devuelve secretos.
  */
 async function loadDefaultPromptExample() {
     const textarea = document.getElementById('custom_prompt_textarea');
@@ -112,7 +67,15 @@ async function loadDefaultPromptExample() {
         if (!accepted) return;
     }
 
-    textarea.value = window.DEFAULT_AI_PROMPT_EXAMPLE;
+    try {
+        const response = await fetch('/api/ui/ai/config');
+        const data = await response.json();
+        if (!response.ok || !data.success || typeof data.default_prompt !== 'string') throw new Error('prompt');
+        textarea.value = data.default_prompt;
+    } catch {
+        showToast('No se pudo cargar el prompt maestro; se conserva el borrador.', false);
+        return;
+    }
     textarea.focus();
     if (typeof showToast === 'function') {
         showToast("Prompt maestro cargado como ejemplo editable.");
@@ -122,7 +85,10 @@ async function loadDefaultPromptExample() {
 window.loadDefaultPromptExample = loadDefaultPromptExample;
 
 /*
- * Guarda el prompt personalizado que Kitsunarr enviará a la IA para normalizar fichas.
+ * Guarda el prompt personalizado que Kitsunarr enviará a la IA para normalizar
+ * fichas. Entradas: ninguna; usa su cierre léxico. Dependencias: getElementById,
+ * fetch, stringify, json, showToast, closePromptEditor. Puede enviar HTTP mediante
+ * el transporte local; captura fallos según el bloque local.
  */
 async function saveCustomPrompt() {
     const promptText = document.getElementById('custom_prompt_textarea').value;
@@ -146,6 +112,9 @@ async function saveCustomPrompt() {
 
 /*
  * Borra el prompt personalizado y restaura el uso del prompt maestro interno.
+ * Entradas: ninguna; usa su cierre léxico. Dependencias: appConfirm, getElementById,
+ * saveCustomPrompt. actualiza DOM/controles del ámbito; los fallos no tratados se
+ * propagan al caller.
  */
 async function resetPrompt() {
     const accepted = await appConfirm(

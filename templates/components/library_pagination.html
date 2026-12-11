@@ -1,0 +1,5 @@
+<nav id="{{ pagination_prefix }}_pagination" aria-label="Páginas de biblioteca" class="flex flex-wrap items-center justify-center gap-4 my-5" {% if pagination_hidden %}hidden{% endif %}>
+    <button id="{{ pagination_prefix }}_previous" type="button" class="btn-primary" disabled>Anterior</button>
+    <span id="{{ pagination_prefix }}_page" class="text-purple-300" aria-live="polite"></span>
+    <button id="{{ pagination_prefix }}_next" type="button" class="btn-primary" disabled>Siguiente</button>
+</nav>

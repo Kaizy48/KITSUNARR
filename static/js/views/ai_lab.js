@@ -51,7 +51,10 @@ function buildSummaryBadge(label, value, colorClass = 'text-cyan-300') {
 }
 
 /*
- * Renderiza la vista de éxito de una prueba de IA sin guardar cambios en la base.
+ * Renderiza una previsualización IA sin persistirla. Recibe la respuesta y
+ * devuelve HTML escapado; etiqueta -1 como no identificada, 0 como S00 y
+ * depende de normalizeSeasonNumber y los helpers de badges. Distingue preview
+ * sin modificar torrent de refresco del catálogo/cuota que sí puede ocurrir.
  */
 function renderAITestSuccess(data) {
     const preview = data.preview || {};
@@ -59,30 +62,31 @@ function renderAITestSuccess(data) {
 
     const translatedTitle = preview.ai_translated_title || data?.result?.translated_title || data?.result?.titulo_limpio || '-';
     const acceptedTvdb = resolution.accepted_tvdb_id || '-';
-    const seasonText = preview.parsed_season !== undefined && preview.parsed_season !== null
-        ? `S${String(preview.parsed_season).padStart(2, '0')}`
-        : '-';
+    const parsedSeason = normalizeSeasonNumber(preview.parsed_season);
+    const seasonText = parsedSeason >= 0
+        ? `S${String(parsedSeason).padStart(2, '0')}`
+        : 'Sin identificar';
     const batchText = preview.is_batch ? 'Sí' : 'No';
     const tvdbStatus = preview.tvdb_status || '-';
     const rejection = resolution.rejection_reason || 'Ninguno';
 
     return `
         <div class="space-y-4 w-full">
-            <div class="text-green-300 font-semibold">Previsualización del post-proceso IA (modo simulación, sin guardar en BD)</div>
+            <div class="text-green-300 font-semibold">Previsualización sin modificar la ficha torrent. Puede actualizar el catálogo Sonarr y consumir cuota IA.</div>
 
             <div class="grid grid-cols-2 lg:grid-cols-5 gap-2">
                 ${buildSummaryBadge('Título Final', translatedTitle, 'text-green-300')}
                 ${buildSummaryBadge('TVDB Final', acceptedTvdb, acceptedTvdb === '-' ? 'text-yellow-300' : 'text-cyan-300')}
                 ${buildSummaryBadge('Temporada', seasonText, 'text-purple-300')}
                 ${buildSummaryBadge('Pack', batchText, 'text-blue-300')}
-                ${buildSummaryBadge('Estado TVDB', tvdbStatus, tvdbStatus === 'Listo' ? 'text-green-300' : 'text-yellow-300')}
+                ${buildSummaryBadge('Identidad Sonarr', tvdbStatus, tvdbStatus === 'Listo' ? 'text-green-300' : 'text-yellow-300')}
             </div>
 
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
                 <div class="bg-black/60 border border-gray-800 rounded p-3">
-                    <div class="text-[11px] uppercase tracking-wider text-yellow-500 font-bold mb-2">Diagnóstico de Resolución TVDB</div>
+                    <div class="text-[11px] uppercase tracking-wider text-yellow-500 font-bold mb-2">Diagnóstico de identidad Sonarr (ID externo TVDB)</div>
                     <div class="text-xs text-gray-300 leading-relaxed">
-                        <div><span class="text-gray-500">Sugerido por IA:</span> <span class="text-cyan-300 font-mono">${escapeHtml(resolution.suggested_tvdb_id || '-')}</span></div>
+                        <div><span class="text-gray-500">Candidato del resolvedor:</span> <span class="text-cyan-300 font-mono">${escapeHtml(resolution.suggested_tvdb_id || '-')}</span></div>
                         <div><span class="text-gray-500">Aceptado tras validación:</span> <span class="text-green-300 font-mono">${escapeHtml(resolution.accepted_tvdb_id || '-')}</span></div>
                         <div><span class="text-gray-500">Candidatos permitidos:</span> <span class="text-white font-mono">${escapeHtml((resolution.candidate_ids || []).join(', ') || '-')}</span></div>
                         <div><span class="text-gray-500">Rechazo:</span> <span class="text-red-300">${escapeHtml(rejection)}</span></div>
@@ -104,7 +108,25 @@ function renderAITestSuccess(data) {
 }
 
 /*
- * Ejecuta un ping contra el proveedor de IA configurado y muestra el resultado en la terminal del laboratorio.
+ * Añade una línea segura a la terminal de ping. Recibe contenedor, texto y clases
+ * locales, devuelve el nodo creado y modifica solo ese DOM mediante textContent;
+ * no hace red ni interpreta respuestas del proveedor como HTML. Puede propagar
+ * errores DOM y depende de document.createElement.
+ */
+function appendAIPingLine(container, message, className) {
+    const line = document.createElement('div');
+    line.className = className;
+    line.textContent = String(message ?? '');
+    container.appendChild(line);
+    return line;
+}
+
+/*
+ * Ejecuta un ping contra la configuración IA temporal. No recibe ni devuelve un
+ * valor útil; lee el formulario, bloquea/restaura el botón, hace POST y añade
+ * diagnóstico como texto seguro. Errores HTTP/proveedor se muestran sin insertar
+ * HTML remoto y fallos de red usan mensaje fijo; depende de fetch, showToast y
+ * appendAIPingLine.
  */
 async function runAIPing() {
     const term = document.getElementById('ping_terminal');
@@ -114,8 +136,9 @@ async function runAIPing() {
     const key = document.getElementById('ping_key').value;
     const url = document.getElementById('ping_url').value;
 
-    term.innerHTML = `<div class="text-yellow-400 mb-1">> Iniciando ping al proveedor: ${provider}...</div>`;
-    term.innerHTML += `<div class="text-gray-500 mb-2">> Modelo objetivo: ${model}</div>`;
+    term.replaceChildren();
+    appendAIPingLine(term, `> Iniciando ping al proveedor: ${provider}...`, 'text-yellow-400 mb-1');
+    appendAIPingLine(term, `> Modelo objetivo: ${model}`, 'text-gray-500 mb-2');
 
     btn.disabled = true;
     btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-2"></i> Conectando...';
@@ -131,13 +154,18 @@ async function runAIPing() {
         });
         const data = await res.json();
         const ms = (performance.now() - start).toFixed(0);
+        if (typeof window !== 'undefined') window.KitsunarrHealth?.refresh(true);
 
         if (data.success) {
-            term.innerHTML += `<div class="text-green-400">> Respuesta recibida en ${ms}ms:</div>`;
-            term.innerHTML += `<div class="text-green-300 ml-4 border-l-2 border-green-800 pl-2 my-2 whitespace-pre-wrap break-words">"${data.result}"</div>`;
-            term.innerHTML += `<div class="text-blue-400 font-bold mt-2">> ESTADO: CONEXIÓN ESTABLECIDA.</div>`;
+            appendAIPingLine(term, `> Respuesta recibida en ${ms}ms:`, 'text-green-400');
+            appendAIPingLine(
+                term,
+                `"${String(data.result ?? '')}"`,
+                'text-green-300 ml-4 border-l-2 border-green-800 pl-2 my-2 whitespace-pre-wrap break-words',
+            );
+            appendAIPingLine(term, '> ESTADO: CONEXIÓN ESTABLECIDA.', 'text-blue-400 font-bold mt-2');
         } else {
-            term.innerHTML += `<div class="text-red-400 mt-2">> ERROR: ${data.error}</div>`;
+            appendAIPingLine(term, `> ERROR: ${String(data.error || 'Error desconocido')}`, 'text-red-400 mt-2');
             if ((data.error || '').toLowerCase().includes('motor de ia está desactivado')) {
                 showToast('Activa el switch del motor de IA en Configuración para usar Ping.', false);
             }
@@ -149,7 +177,7 @@ async function runAIPing() {
             }
         }
     } catch (e) {
-        term.innerHTML += `<div class="text-red-400 mt-2">> FALLO CRÍTICO: No se pudo alcanzar el servidor interno.</div>`;
+        appendAIPingLine(term, '> FALLO CRÍTICO: No se pudo alcanzar el servidor interno.', 'text-red-400 mt-2');
     } finally {
         btn.disabled = false;
         btn.innerHTML = '<i class="fa-solid fa-wifi text-yellow-500 mr-2"></i> Testear Conexión';
@@ -169,7 +197,14 @@ async function populateAITestDropdown() {
         if (data.success) {
             labCacheData = data.torrents;
 
-            labCacheData.sort((a, b) => {
+            labCacheData.sort(
+                /*
+                 * Compara dos elementos mediante { const weights = { 'Pendiente': 3, 'Error': 2,
+                 * 'Manual': 1, 'Listo': 0 }; const wA = weights[a.ai_status] || 0; const wB =
+                 * weights[b.ai_status]… en populateAITestDropdown; devuelve el signo de orden que
+                 * consume sort, no una colección nueva.
+                 */
+                (a, b) => {
                 const weights = { 'Pendiente': 3, 'Error': 2, 'Manual': 1, 'Listo': 0 };
                 const wA = weights[a.ai_status] || 0;
                 const wB = weights[b.ai_status] || 0;
@@ -186,27 +221,52 @@ async function populateAITestDropdown() {
 }
 
 /*
- * Renderiza el desplegable de torrents disponibles para pruebas de IA.
+ * Renderiza el desplegable de torrents para pruebas IA. Recibe una colección, no
+ * devuelve datos y reemplaza hasta cincuenta opciones; títulos tracker se escriben
+ * con textContent y estados usan clases de una tabla local cerrada. Cada opción
+ * conserva su DTO en clausura y delega la selección; errores DOM se propagan y
+ * depende de selectAITestTorrent.
  */
 function renderAITestDropdown(torrents) {
     const list = document.getElementById('test_ai_dropdown_list');
     if (!list) return;
-    list.innerHTML = '';
+    list.replaceChildren();
 
-    torrents.slice(0, 50).forEach(t => {
+    const statusStyles = {
+        Listo: 'text-xs bg-green-900/50 text-green-400 px-2 py-0.5 rounded border border-green-700',
+        Pendiente: 'text-xs bg-yellow-900/50 text-yellow-400 px-2 py-0.5 rounded border border-yellow-700',
+        Error: 'text-xs bg-red-900/50 text-red-400 px-2 py-0.5 rounded border border-red-700',
+        Manual: 'text-xs bg-blue-900/50 text-blue-400 px-2 py-0.5 rounded border border-blue-700',
+    };
+    for (const t of torrents.slice(0, 50)) {
         const div = document.createElement('div');
         div.className = "p-3 border-b border-gray-800 hover:bg-gray-800 cursor-pointer text-sm text-gray-300 flex justify-between items-center transition w-full";
 
-        let statusBadge = '';
-        if (t.ai_status === 'Listo') statusBadge = '<span class="text-xs bg-green-900/50 text-green-400 px-2 py-0.5 rounded border border-green-700">Listo</span>';
-        else if (t.ai_status === 'Pendiente') statusBadge = '<span class="text-xs bg-yellow-900/50 text-yellow-400 px-2 py-0.5 rounded border border-yellow-700">Pendiente</span>';
-        else if (t.ai_status === 'Error') statusBadge = '<span class="text-xs bg-red-900/50 text-red-400 px-2 py-0.5 rounded border border-red-700">Error</span>';
-        else if (t.ai_status === 'Manual') statusBadge = '<span class="text-xs bg-blue-900/50 text-blue-400 px-2 py-0.5 rounded border border-blue-700">Manual</span>';
+        const title = document.createElement('span');
+        title.className = 'truncate flex-1 min-w-0 pr-4';
+        title.textContent = String(t.enriched_title || t.original_title || 'Torrent sin título');
+        const statusContainer = document.createElement('div');
+        statusContainer.className = 'shrink-0';
+        if (statusStyles[t.ai_status]) {
+            const statusBadge = document.createElement('span');
+            statusBadge.className = statusStyles[t.ai_status];
+            statusBadge.textContent = String(t.ai_status);
+            statusContainer.appendChild(statusBadge);
+        }
+        div.append(title, statusContainer);
 
-        div.innerHTML = `<span class="truncate flex-1 min-w-0 pr-4">${t.enriched_title}</span> <div class="shrink-0">${statusBadge}</div>`;
-        div.onclick = () => selectAITestTorrent(t);
+        div.addEventListener('click',
+            /*
+             * Selecciona el torrent asociado al pulsar su opción. No recibe ni devuelve datos;
+             * delega la mutación del formulario en selectAITestTorrent, mantiene el DTO en clausura
+             * y no interpreta texto ni espera errores propios. Entradas: ninguna; usa su cierre
+             * léxico. Depende de selectAITestTorrent.
+             */
+            function handleAITestTorrentClick() {
+            selectAITestTorrent(t);
+        });
         list.appendChild(div);
-    });
+    }
 }
 
 /*
@@ -218,7 +278,13 @@ function filterAITestDropdown() {
         renderAITestDropdown(labCacheData);
         return;
     }
-    const filtered = labCacheData.filter(t =>
+    const filtered = labCacheData.filter(
+        /*
+         * Selecciona los elementos que cumplen (t.enriched_title &&
+         * t.enriched_title.toLowerCase().includes(q)) || (t.guid && t.guid.includes(q)) en
+         * filterAITestDropdown; devuelve el predicado sin sustituir la colección de origen.
+         */
+        t =>
         (t.enriched_title && t.enriched_title.toLowerCase().includes(q)) ||
         (t.guid && t.guid.includes(q))
     );
@@ -234,14 +300,24 @@ function showAITestDropdown() { document.getElementById('test_ai_dropdown_list')
  * Oculta el desplegable de selección de torrents tras permitir el clic de selección.
  */
 function hideAITestDropdownDelayed() {
-    setTimeout(() => {
+    setTimeout(
+        /*
+         * Ejecuta { const l = document.getElementById('test_ai_dropdown_list'); if (l)
+         * l.classList.add('hidden'); } al activarse setTimeout en hideAITestDropdownDelayed; usa
+         * el estado capturado y la cancelación queda en el controlador dueño del temporizador.
+         * Entradas: ninguna; usa su cierre léxico. Depende de getElementById, add.
+         */
+        () => {
         const l = document.getElementById('test_ai_dropdown_list');
         if (l) l.classList.add('hidden');
     }, 200);
 }
 
 /*
- * Selecciona una ficha torrent y rellena la previsualización de entrada para la IA.
+ * Selecciona una ficha para el laboratorio IA. Recibe el DTO, no devuelve valor
+ * y rellena campos/previsualización sin persistir; datos ausentes usan textos
+ * seguros. Depende de buildTorrentPosterUrl y JSON.stringify para asignar una
+ * URL CSS local/proxificada sin permitir que comillas alteren su token url().
  */
 function selectAITestTorrent(t) {
     document.getElementById('test_ai_search_input').value = t.enriched_title;
@@ -251,13 +327,8 @@ function selectAITestTorrent(t) {
     document.getElementById('test_ai_description').innerText = t.description || 'Sin sinopsis proporcionada...';
 
     const poster = document.getElementById('test_ai_poster');
-    if (t.poster_url) {
-        poster.style.backgroundImage = `url('/api/ui/poster?url=${encodeURIComponent(t.poster_url)}')`;
-        poster.innerHTML = '';
-    } else {
-        poster.style.backgroundImage = 'none';
-        poster.innerHTML = '<i class="fa-solid fa-image text-4xl text-gray-800"></i>';
-    }
+    poster.style.backgroundImage = `url(${JSON.stringify(buildTorrentPosterUrl(t))})`;
+    poster.innerHTML = '';
 
     document.getElementById('test_ai_result_title').innerHTML = '<span class="text-gray-500">Pulsa "Procesar Ficha" para ver la simulación completa del post-proceso IA.</span>';
 }
@@ -301,7 +372,14 @@ async function runAITest() {
         const data = await res.json();
         progressBar.style.width = "100%";
         progressText.innerText = "100%";
-        setTimeout(() => { progressContainer.classList.add('hidden'); progressBar.style.width = "0%"; }, 1000);
+        setTimeout(
+            /*
+             * Ejecuta { progressContainer.classList.add('hidden'); progressBar.style.width = "0%"; }
+             * al activarse setTimeout en runAITest; usa el estado capturado y la cancelación queda
+             * en el controlador dueño del temporizador. Entradas: ninguna; usa su cierre léxico.
+             * Depende de add.
+             */
+            () => { progressContainer.classList.add('hidden'); progressBar.style.width = "0%"; }, 1000);
 
         if (data.success) {
             resultBox.innerHTML = renderAITestSuccess(data);
@@ -331,10 +409,13 @@ async function runAITest() {
  * BLOQUE INICIALIZACION DEL LABORATORIO DE IA
  */
 
-/*
- * Inicializa el listado de torrents cuando la vista del laboratorio está cargada.
- */
-document.addEventListener("DOMContentLoaded", () => {
+document.addEventListener("DOMContentLoaded",
+    /*
+     * Inicializa el listado de torrents cuando la vista del laboratorio está cargada.
+     * Entradas: ninguna; usa su cierre léxico. Depende de getElementById,
+     * populateAITestDropdown.
+     */
+    () => {
     if (document.getElementById('test_ai_dropdown_list')) {
         populateAITestDropdown();
     }

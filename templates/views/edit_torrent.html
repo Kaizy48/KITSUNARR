@@ -22,6 +22,11 @@
         </div>
     </div>
 
+    <div class="k-panel p-3 mb-3 flex flex-wrap gap-2 items-center shrink-0 text-xs">
+        <span class="text-gray-400">Volver al modo automático:</span>
+        <button type="button" onclick="releaseManualDecision('identity', this)" class="px-3 py-2 rounded border border-purple-700 text-yellow-400 hover:bg-purple-950 focus:ring-2 focus:ring-yellow-500">Identidad de serie</button>
+        <button type="button" onclick="releaseManualDecision('normalization', this)" class="px-3 py-2 rounded border border-purple-700 text-yellow-400 hover:bg-purple-950 focus:ring-2 focus:ring-yellow-500">Título y temporada</button>
+    </div>
     <div id="edit_main_area" class="flex flex-col lg:flex-row gap-4 w-full h-full min-h-0">
         
         <div class="w-full lg:w-1/4 xl:w-1/5 h-full flex flex-col gap-4 overflow-y-auto custom-scrollbar pr-2 lg:pr-1 shrink-0 pb-2">
@@ -34,11 +39,11 @@
             <div class="k-panel flex flex-col border-t-2 border-t-blue-500 shrink-0 shadow-lg bg-[#0a0f18] overflow-hidden">
                 <div class="flex justify-between bg-black p-3 border-b border-gray-800">
                     <div class="text-center w-1/2 border-r border-gray-800">
-                        <div class="text-[9px] text-green-500/70 font-bold uppercase mb-0.5"><i class="fa-solid fa-arrow-up text-green-500 mr-1"></i> Semillas</div>
+                        <div class="text-[9px] text-green-500/70 font-bold uppercase mb-0.5"><i class="fa-solid fa-arrow-up text-green-500 mr-1"></i> Semillas tracker</div>
                         <div id="edit_seeders" class="text-sm font-mono text-green-400 font-bold">-</div>
                     </div>
                     <div class="text-center w-1/2">
-                        <div class="text-[9px] text-red-500/70 font-bold uppercase mb-0.5"><i class="fa-solid fa-arrow-down text-red-500 mr-1"></i> Pares</div>
+                        <div class="text-[9px] text-red-500/70 font-bold uppercase mb-0.5"><i class="fa-solid fa-arrow-down text-red-500 mr-1"></i> Pares tracker</div>
                         <div id="edit_leechers" class="text-sm font-mono text-red-400 font-bold">-</div>
                     </div>
                 </div>
@@ -73,7 +78,7 @@
 
                 <div class="mb-4 pb-4 border-b border-gray-800/50 relative">
                     <label class="text-[10px] text-blue-400 font-bold uppercase tracking-widest block mb-2">
-                        <i class="fa-solid fa-magnifying-glass-arrow-right mr-1"></i> Vincular a Ficha Maestra TVDB Oficial
+                        <i class="fa-solid fa-magnifying-glass-arrow-right mr-1"></i> Vincular a serie acreditada por Sonarr
                     </label>
                     <div class="relative w-full max-w-3xl">
                         <i class="fa-solid fa-magnifying-glass absolute left-3 top-3 text-gray-500"></i>
@@ -83,6 +88,7 @@
                         <div id="omnibox_dropdown" class="absolute z-50 w-full mt-1 bg-[#0a0f18] border border-blue-500/50 rounded shadow-[0_10px_40px_rgba(0,0,0,0.8)] max-h-64 overflow-y-auto custom-scrollbar hidden"></div>
                     </div>
 
+                    <button type="button" onclick="searchSonarrCandidates(this)" class="mt-2 px-3 py-2 rounded border border-purple-700 text-yellow-400 hover:bg-purple-950 text-xs">Consultar candidatos en Sonarr</button>
                     <div id="omnibox_selected_badge" class="mt-2 hidden flex items-center justify-between bg-blue-900/30 border border-blue-800 rounded p-2 max-w-3xl">
                         <div class="flex items-center">
                             <i class="fa-solid fa-circle-check text-blue-400 mr-2 text-lg"></i>
@@ -96,9 +102,17 @@
                 </div>
 
                 <div>
-                    <label class="text-[10px] text-purple-400 font-bold uppercase tracking-widest block mb-2">
-                        <i class="fa-solid fa-tags mr-1"></i> Etiquetas del Torrent (Tags)
-                    </label>
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                        <label class="text-[10px] text-purple-400 font-bold uppercase tracking-widest">
+                            <i class="fa-solid fa-tags mr-1"></i> Etiquetas del Torrent (Tags)
+                        </label>
+                        <div class="flex items-center gap-3">
+                            <span id="tags_override_status" class="text-[9px] font-bold text-purple-300">Sincronizado con tracker</span>
+                            <button type="button" onclick="restoreTagsFromTracker()" class="text-[9px] font-bold text-yellow-400 hover:text-yellow-300 border border-yellow-500/40 hover:border-yellow-400 rounded px-2 py-1 transition">
+                                Usar valor del tracker
+                            </button>
+                        </div>
+                    </div>
                     
                     <div class="flex flex-wrap gap-2 mb-3 min-h-[28px]" id="edit_tags_container">
                         </div>
@@ -123,25 +137,31 @@
                 </div>
                 <div class="k-panel p-3 text-center border-t border-t-blue-500 bg-gray-900/30 flex justify-between items-center px-4">
                     <div class="text-[9px] text-blue-500/70 font-bold uppercase mr-2">Temporada</div>
-                    <input type="number" id="edit_parsed_season" class="w-16 bg-black border border-blue-500/50 focus:border-blue-400 rounded px-2 py-1 text-white text-sm font-mono text-right outline-none" placeholder="0">
+                    <input type="number" id="edit_parsed_season" min="-1" max="2147483647" step="1" value="-1" title="-1: sin identificar; 0: especial/OVA; 1 o superior: temporada normal" aria-label="Temporada: menos uno sin identificar, cero especial, uno o superior temporada normal" class="w-16 bg-black border border-blue-500/50 focus:border-blue-400 rounded px-2 py-1 text-white text-sm font-mono text-right outline-none">
                 </div>
                 <div class="k-panel p-3 border-t border-t-purple-500 bg-gray-900/30 flex justify-between items-center px-4">
                     <div class="text-[9px] text-purple-400 font-bold uppercase">Estado IA</div>
                     <div id="edit_ai_status" class="text-xs font-bold truncate">-</div>
                 </div>
                 <div class="k-panel p-3 border-t border-t-blue-500 bg-gray-900/30 flex justify-between items-center px-4">
-                    <div class="text-[9px] text-blue-400 font-bold uppercase">TVDB Oficial</div>
+                    <div class="text-[9px] text-blue-400 font-bold uppercase">Identidad Sonarr · ID TVDB</div>
                     <div id="edit_tvdb_status" class="text-xs font-bold truncate">-</div>
                 </div>
             </div>
 
             <div class="flex-1 flex flex-col lg:flex-row gap-4 min-h-[300px]">
                 <div class="flex-1 k-panel flex flex-col min-h-0 border border-gray-800 shadow-inner">
-                    <div class="bg-[#0a0f18] px-4 py-2 border-b border-gray-800 shrink-0">
+                    <div class="bg-[#0a0f18] px-4 py-2 border-b border-gray-800 shrink-0 flex flex-wrap items-center justify-between gap-2">
                         <h3 class="text-white font-bold text-xs"><i class="fa-solid fa-align-left text-yellow-500 mr-2"></i> Sinopsis del Uploader</h3>
+                        <div class="flex items-center gap-3">
+                            <span id="description_override_status" class="text-[9px] font-bold text-purple-300">Sincronizado con tracker</span>
+                            <button type="button" onclick="restoreDescriptionFromTracker()" class="text-[9px] font-bold text-yellow-400 hover:text-yellow-300 border border-yellow-500/40 hover:border-yellow-400 rounded px-2 py-1 transition">
+                                Usar valor del tracker
+                            </button>
+                        </div>
                     </div>
                     <div class="flex-1 p-0 bg-[#05080c] flex">
-                        <textarea id="edit_cache_description" class="w-full h-full bg-transparent border-none p-4 text-xs text-gray-300 italic leading-relaxed whitespace-pre-wrap outline-none resize-none custom-scrollbar" placeholder="Corrige la descripción aquí..."></textarea>
+                        <textarea id="edit_cache_description" oninput="markDescriptionOverride()" class="w-full h-full bg-transparent border-none p-4 text-xs text-gray-300 italic leading-relaxed whitespace-pre-wrap outline-none resize-none custom-scrollbar" placeholder="Corrige la descripción aquí..."></textarea>
                     </div>
                 </div>
                 
@@ -164,6 +184,5 @@
 {% endblock %}
 
 {% block extra_js %}
-<script src="{{ url_for('static', path='js/core/tags.js') }}"></script>
 <script src="{{ url_for('static', path='js/views/edit_torrent.js') }}"></script>
 {% endblock %}

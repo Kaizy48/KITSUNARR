@@ -5,26 +5,77 @@
 {% block title %}Eventos{% endblock %}
 {% block header_title %}EVENTOS DE SISTEMA{% endblock %}
 
+{% block extra_css %}
+<link rel="stylesheet" href="{{ url_for('static', path='css/events.css') }}"/>
+{% endblock %}
+
 {% block content %}
-<div class="h-full flex flex-col">
-    <div class="flex items-center justify-between mb-4">
-        <h2 class="text-lg font-bold text-white"><i class="fa-solid fa-terminal mr-2" style="color: var(--accent-yellow)"></i> Consola de Eventos</h2>
-        <div class="flex items-center space-x-4">
-            <span style="color: var(--text-muted)" class="text-xs"><i class="fa-solid fa-rotate fa-spin mr-1"></i> Auto-refresco: 5s</span>
-            <div class="flex items-center space-x-2">
-                <button onclick="clearLogs()" class="px-3 py-1 bg-black text-red-500 rounded border border-gray-600 transition text-sm hover:border-red-500" title="Vaciar Eventos">
-                    <i class="fa-solid fa-trash"></i>
-                </button>
-                <button onclick="fetchLogs()" class="px-3 py-1 bg-black text-white rounded border border-gray-600 transition text-sm hover:border-yellow-500">
-                    <i class="fa-solid fa-arrows-rotate mr-1"></i> Actualizar
-                </button>
-            </div>
+<section class="events-page" aria-labelledby="events_title">
+    <header class="events-heading">
+        <div>
+            <p class="events-eyebrow"><i class="fa-solid fa-wave-square" aria-hidden="true"></i> Observabilidad local</p>
+            <h2 id="events_title">Consola de eventos</h2>
+            <p class="events-subtitle">Actividad del core organizada por severidad y componente, con redacción automática de credenciales conocidas.</p>
+        </div>
+        <div class="events-heading-actions">
+            <span id="logs_refresh_status" class="events-refresh-status" role="status" aria-live="polite">
+                <i class="fa-solid fa-circle-notch" aria-hidden="true"></i>
+                Preparando eventos
+            </span>
+            <button id="btn_clear_logs" type="button" class="events-icon-button events-icon-button-danger" title="Vaciar eventos" aria-label="Vaciar todos los eventos">
+                <i class="fa-solid fa-trash" aria-hidden="true"></i>
+            </button>
+            <button id="btn_export_logs" type="button" class="events-export-button" title="Exportar diagnóstico censurado">
+                <i class="fa-solid fa-file-shield" aria-hidden="true"></i>
+                Exportar log
+            </button>
+            <button id="btn_refresh_logs" type="button" class="events-refresh-button">
+                <i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i>
+                Actualizar
+            </button>
+        </div>
+    </header>
+
+    <div class="events-summary" aria-label="Resumen por nivel">
+        <div class="events-stat events-stat-all"><span>Total</span><strong id="log_count_all">0</strong></div>
+        <div class="events-stat events-stat-info"><span>Info</span><strong id="log_count_info">0</strong></div>
+        <div class="events-stat events-stat-warning"><span>Avisos</span><strong id="log_count_warning">0</strong></div>
+        <div class="events-stat events-stat-error"><span>Errores</span><strong id="log_count_error">0</strong></div>
+    </div>
+
+    <div class="events-toolbar k-panel" aria-label="Filtros de eventos">
+        <div id="log_level_filters" class="events-level-filters" role="group" aria-label="Filtrar por nivel">
+            <button type="button" class="events-filter-chip is-active" data-log-level="" aria-pressed="true">Todos</button>
+            <button type="button" class="events-filter-chip" data-log-level="INFO" aria-pressed="false">Info</button>
+            <button type="button" class="events-filter-chip" data-log-level="WARNING" aria-pressed="false">Warning</button>
+            <button type="button" class="events-filter-chip" data-log-level="ERROR" aria-pressed="false">Error</button>
+            <button type="button" class="events-filter-chip" data-log-level="CRITICAL" aria-pressed="false">Crítico</button>
+        </div>
+        <label class="events-field">
+            <span>Componente</span>
+            <select id="log_category_filter" aria-label="Filtrar por componente">
+                <option value="">Todos los componentes</option>
+            </select>
+        </label>
+        <label class="events-field events-search-field">
+            <span>Buscar</span>
+            <span class="events-search-box">
+                <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                <input id="log_search_filter" type="search" maxlength="120" autocomplete="off" placeholder="Mensaje o categoría">
+            </span>
+        </label>
+    </div>
+
+    <div class="events-console k-panel">
+        <div class="events-console-topbar">
+            <span><i class="fa-solid fa-terminal" aria-hidden="true"></i> kitsunarr.log</span>
+            <span id="logs_visible_count">0 eventos visibles</span>
+        </div>
+        <div id="log-console" class="events-list custom-scrollbar" role="log" aria-live="polite" aria-relevant="additions text">
+            <div class="events-empty">Cargando eventos…</div>
         </div>
     </div>
-    <div class="k-panel p-4 flex-1 overflow-hidden">
-        <pre id="log-console" class="w-full h-full overflow-y-auto text-xs text-gray-300 font-mono bg-black p-4 rounded border border-gray-800 custom-scrollbar whitespace-pre-wrap">Cargando eventos...</pre>
-    </div>
-</div>
+</section>
 {% endblock %}
 
 {% block extra_js %}

@@ -70,6 +70,8 @@ function getTagWeight(tag) {
 
 /*
  * Ordena dos etiquetas usando su peso de categoría y, si empatan, el nombre visible.
+ * Entradas: a, b. Dependencias: getTagWeight, localeCompare. los fallos no tratados
+ * se propagan al caller.
  */
 function sortTags(a, b) {
     const weightA = getTagWeight(a);

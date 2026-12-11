@@ -1,0 +1,30 @@
+<dialog id="sonarr_add_dialog" aria-labelledby="sonarr_add_title" class="k-panel p-6 w-full max-w-3xl max-h-[90vh] overflow-y-auto text-gray-200">
+    <form id="sonarr_add_form" class="space-y-4">
+        <h2 id="sonarr_add_title" class="text-xl text-yellow-500 font-bold">Añadir serie a Sonarr</h2>
+        <div class="grid md:grid-cols-[9rem_minmax(0,1fr)] gap-5">
+        <img id="sonarr_add_poster" class="hidden md:block w-full max-w-36 rounded" width="144" height="216"
+             src="/static/img/Kitsunarr-logo-512x512.png" alt="">
+        <div class="space-y-3">
+        <p id="sonarr_add_overview" class="text-sm text-gray-300 line-clamp-4"></p>
+        <label class="block">Directorio raíz<select id="sonarr_add_root" required class="block w-full bg-black p-2 rounded"></select></label>
+        <p id="sonarr_add_folder" class="text-xs text-gray-400"></p>
+        <label class="block">Perfil de calidad<select id="sonarr_add_profile" required class="block w-full bg-black p-2 rounded"></select></label>
+        <label id="sonarr_add_language_row" class="block" hidden>Perfil de idioma<select id="sonarr_add_language" class="block w-full bg-black p-2 rounded"></select></label>
+        <label class="block">Monitorización<select id="sonarr_add_monitor" class="block w-full bg-black p-2 rounded">
+            <option value="none">Ningún episodio</option><option value="all">Todos</option><option value="future">Futuros</option><option value="missing">Faltantes</option><option value="existing">Existentes</option><option value="firstSeason">Primera temporada</option><option value="lastSeason">Última temporada</option>
+            <option value="recent">Recientes</option><option value="pilot">Piloto</option>
+            <option value="monitorSpecials">Monitorizar especiales</option><option value="unmonitorSpecials">No monitorizar especiales</option>
+        </select></label>
+        <label class="block">Tipo<select id="sonarr_add_type" class="block w-full bg-black p-2 rounded"><option value="anime">Anime</option><option value="standard">Estándar</option><option value="daily">Diaria</option></select></label>
+        <label class="block"><input id="sonarr_add_folders" type="checkbox" checked> Crear carpetas por temporada</label>
+        <label id="sonarr_add_tags_row" class="block" hidden>Etiquetas<select id="sonarr_add_tags" multiple size="3" class="block w-full bg-black p-2 rounded"></select></label>
+        </div>
+        </div>
+        <div class="border-t border-purple-800 pt-3 space-y-2">
+            <label class="block text-yellow-500"><input id="sonarr_add_search" type="checkbox"> Buscar episodios faltantes al añadir</label>
+            <label class="block text-yellow-500"><input id="sonarr_add_cutoff" type="checkbox"> Buscar episodios por debajo del objetivo de calidad al añadir</label>
+        </div>
+        <p id="sonarr_add_status" role="status" aria-live="polite" class="text-sm text-purple-300"></p>
+        <div class="flex justify-end gap-4"><button id="sonarr_add_close" type="button">Cancelar</button><button id="sonarr_add_submit" type="submit" class="btn-primary" disabled>Confirmar alta</button></div>
+    </form>
+</dialog>

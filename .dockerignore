@@ -1,27 +1,50 @@
-# Python
-__pycache__/
-*.pyc
-*.pyo
-*.pyd
-.Python
-env/
-venv/
+# Entornos y bytecode locales
+**/__pycache__/
+**/*.py[cod]
+**/.Python
+**/env/
+**/venv/
+**/.venv/
 
-# Configuración sensible y Secretos
-.env
-secrets/
-secrets.xml
+# Configuración y credenciales, también en subdirectorios
+**/.env
+**/.env.*
+!.env.example
+**/secrets/
+**/secrets.xml
+**/*.key
+**/*.pem
+**/*.p12
+**/*.pfx
+**/.aws/
+**/.codex/
+**/.agents/
 
-# Docker / Git
-.git
+# Archivos de desarrollo y publicación
+**/.git
 .gitignore
+.github/
 Dockerfile
+dockerfile
 docker-compose.yml
+docs/
+tests/
+**/Modificado/
+**/contexto.md
 
-# Datos locales
-data/
-*.db
-*.db-wal
-*.db-shm
-*.log
-*.bak
+# Bases, logs, respaldos y capturas del operador
+**/data/
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/*.sqlite
+**/*.sqlite-wal
+**/*.sqlite-shm
+**/*.sqlite3
+**/*.sqlite3-wal
+**/*.sqlite3-shm
+**/*.log
+**/*.bak
+**/*.mhtml
+**/*.mht
+**/*.torrent

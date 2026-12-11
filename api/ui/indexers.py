@@ -25,8 +25,11 @@ class IndexerForm(BaseModel):
     api_key: Optional[str] = None
 
 # ------------------------------------------------------------
-# Guarda o actualiza un indexador, valida sus credenciales contra
-# el tracker y deja la conexión lista para búsquedas de Kitsunarr.
+# Recibe IndexerForm y devuelve resultado de alta/actualización. Resuelve
+# adaptador, autentica si corresponde, cifra cookie/clave y prueba conexión;
+# confirma estado incluso cuando el test devuelve error. Usa Session durante la
+# operación HTTP existente, cerrándola al salir; login no válido/configuración
+# ausente retorna error local y fallos inesperados se propagan.
 # ------------------------------------------------------------
 @router.post("")
 async def save_indexer(data: IndexerForm):
@@ -74,8 +77,9 @@ async def save_indexer(data: IndexerForm):
         return {"success": True, "status": indexer_conf.status}
 
 # ------------------------------------------------------------
-# Elimina de Kitsunarr la configuración de un indexador registrado
-# por el usuario.
+# Recibe identifier, busca IndexerConfig y elimina solo esa configuración en una
+# sesión cerrada al salir. Devuelve success o false si no existe; no borra fichas
+# ni hace HTTP. Errores SQL se propagan.
 # ------------------------------------------------------------
 @router.delete("/{identifier}")
 async def delete_indexer(identifier: str):
@@ -92,8 +96,10 @@ async def delete_indexer(identifier: str):
         return {"success": False}
 
 # ------------------------------------------------------------
-# Activa o desactiva un indexador desde la UI y comprueba su estado
-# cuando vuelve a quedar habilitado.
+# Recibe identifier; invierte habilitación y, al activar, usa test_connection del
+# adaptador con cookie descifrada. Guarda estado en Session y devuelve
+# indicadores o false si falta configuración. No borra fichas; sesión se cierra
+# al salir, con HTTP dentro de su alcance actual y fallos inesperados propagados.
 # ------------------------------------------------------------
 @router.patch("/{identifier}/toggle")
 async def toggle_indexer(identifier: str):
@@ -131,8 +137,11 @@ async def toggle_indexer(identifier: str):
         }
 
 # ------------------------------------------------------------
-# Ejecuta una prueba manual de conexión con el tracker configurado
-# y renueva la cookie cuando el indexador permite login automático.
+# Recibe identifier y devuelve success/status tras test_connection del tracker
+# configurado. Si falla y hay login, intenta una renovación, cifra cookie y
+# confirma estado. No borra fichas; conserva la Session durante HTTP y la cierra
+# al salir. Ausencia de fila/adaptador devuelve false y errores inesperados se
+# propagan.
 # ------------------------------------------------------------
 @router.post("/test/{identifier}")
 async def test_indexer(identifier: str):

@@ -1,24 +1,52 @@
 # Entornos virtuales
 venv/
 env/
+.venv/
 .env
+.env.*
+!.env.example
 
 # Caché de Python
 __pycache__/
 *.py[cod]
 *$py.class
 
-# Base de datos local y temporales WAL
+# Bases de datos locales, temporales y respaldos
 data/
 *.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
 *.db
 *.db-wal
 *.db-shm
+*.log
+*.bak
 .DS_Store
+
+# Capturas privadas y metainfo descargada
+*.mhtml
+*.mht
+*.torrent
+
+# Documentación privada de contexto de desarrollo
+/contexto.md
+
+# Proyecto local usado solo como referencia visual
+/Modificado/
 
 # Credenciales y Secretos
 secrets/
 secrets.xml
+*.key
+*.pem
+*.p12
+*.pfx
+.aws/
+.codex/
+.agents/
 
 # IDEs
 .vscode/

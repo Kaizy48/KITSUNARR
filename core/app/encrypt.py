@@ -12,8 +12,10 @@ SECRETS_DIR = os.getenv("KITSUNARR_SECRETS_DIR", "secrets")
 SECRETS_FILE = os.path.join(SECRETS_DIR, "secrets.xml")
 
 # ------------------------------------------------------------
-# Obtiene o crea la clave maestra persistente que Kitsunarr usa
-# para cifrar secretos locales como cookies, API keys y credenciales.
+# Sin argumentos: crea el directorio de secretos y genera/escribe secrets.xml
+# solo si no existe; en otro caso lee EncryptionKey. Devuelve la clave Fernet
+# usada también como MASTER_KEY de sesión. Errores de archivos/XML se propagan al
+# importar; no regenera una clave existente ni recupera una clave inválida.
 # ------------------------------------------------------------
 def get_or_create_master_key():
     os.makedirs(SECRETS_DIR, exist_ok=True)
@@ -33,8 +35,9 @@ MASTER_KEY = get_or_create_master_key()
 cipher_suite = Fernet(MASTER_KEY.encode())
 
 # ------------------------------------------------------------
-# Cifra un secreto antes de guardarlo en la base de datos local de
-# Kitsunarr.
+# Recibe texto y devuelve un token Fernet mediante cipher_suite; una entrada
+# vacía devuelve cadena vacía. Solo cifra en RAM, no escribe DB ni logs. Depende
+# de la clave maestra cargada; los errores del cifrador se propagan.
 # ------------------------------------------------------------
 def encrypt_secret(plain_text: str) -> str:
     if not plain_text: 
@@ -42,8 +45,10 @@ def encrypt_secret(plain_text: str) -> str:
     return cipher_suite.encrypt(plain_text.encode()).decode()
 
 # ------------------------------------------------------------
-# Descifra un secreto guardado por Kitsunarr y mantiene compatibilidad
-# con valores antiguos que todavía estuvieran en texto plano.
+# Recibe texto cifrado y devuelve texto descifrado con cipher_suite; vacío
+# devuelve cadena vacía. Si falla Fernet devuelve la entrada original por
+# compatibilidad, sin demostrar que sea un secreto válido. No hace I/O ni
+# registra datos; depende de la clave maestra cargada.
 # ------------------------------------------------------------
 def decrypt_secret(cipher_text: str) -> str:
     if not cipher_text: 
@@ -54,15 +59,17 @@ def decrypt_secret(cipher_text: str) -> str:
         return cipher_text
 
 # ------------------------------------------------------------
-# Genera el hash seguro de la contraseña del administrador de
-# Kitsunarr.
+# Recibe contraseña en claro y devuelve un hash Argon2 usando pwd_context. No
+# guarda la contraseña ni el hash y no hace red; los handlers de setup persisten
+# el resultado. Los errores de Passlib se propagan.
 # ------------------------------------------------------------
 def hash_password(password: str) -> str:
     return pwd_context.hash(password)
 
 # ------------------------------------------------------------
-# Verifica la contraseña introducida en el login contra el hash del
-# administrador guardado por Kitsunarr.
+# Recibe contraseña y hash Argon2 guardado; devuelve False si falta hash o el
+# resultado de pwd_context.verify. No escribe ni registra la contraseña. Errores
+# de formato/backend de Passlib se propagan al handler de autenticación.
 # ------------------------------------------------------------
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     if not hashed_password:
