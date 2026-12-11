@@ -27,7 +27,7 @@ pydantic==2.13.4
 pydantic_core==2.46.4
 python-dotenv==1.2.3
 python-multipart==0.0.32
-soupsieve==2.9.2
+soupsieve==4.0
 sqlmodel==0.0.39
 starlette==1.6.0
 typing-inspection==0.4.4
