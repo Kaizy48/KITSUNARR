@@ -1,0 +1,44 @@
+name: 💡 Propuesta de mejora
+description: Sugiere una funcionalidad nueva o un cambio en el comportamiento actual.
+title: "[MEJORA] Breve descripción"
+labels: ["enhancement"]
+assignees:
+  - Kaizy48
+body:
+  - type: textarea
+    id: problema
+    attributes:
+      label: ¿Qué problema resuelve?
+      description: Describe la situación actual y por qué te limita.
+    validations:
+      required: true
+
+  - type: textarea
+    id: propuesta
+    attributes:
+      label: Propuesta
+      description: Cómo te gustaría que funcionara. Si otra aplicación (Prowlarr, Jackett, Sonarr...) ya lo resuelve, enlázala.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Área
+      options:
+        - Búsqueda y Torznab
+        - Identificación de series o temporadas
+        - Indexadores o trackers nuevos
+        - Integración con Sonarr
+        - qBittorrent
+        - IA
+        - WebUI y bibliotecas
+        - Instalación y Docker
+        - Otra
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternativas
+    attributes:
+      label: Alternativas consideradas

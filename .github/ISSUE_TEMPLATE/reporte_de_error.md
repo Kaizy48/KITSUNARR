@@ -1,26 +1,28 @@
 ---
 name: 🐛 Reporte de Error (Bug Report)
-about: Informar sobre un fallo o comportamiento inesperado en Kitsunarr.
+about: Un fallo de la aplicación, la WebUI, la instalación o una integración. Para releases mal identificadas usa la plantilla de Release.
 title: "[BUG] Breve descripción del problema"
 labels: bug
 assignees: Kaizy48
 ---
 
-## 📋 Lista de verificación (Pre-check)
-*Por favor, marca las casillas correspondientes antes de enviar la issue.*
+> [!TIP]
+> Si el problema es una ficha con serie o temporada incorrecta, o una release que Sonarr rechaza, usa la plantilla **🎯 Release mal identificada o rechazada por Sonarr**.
 
-- [ ] He seguido la guía de configuración en la [Wiki de Kitsunarr](https://github.com/Kaizy48/Kitsunarr/wiki).
-- [ ] He revisado los logs en la **Consola de Eventos** de la interfaz web.
-- [ ] He indicado la versión de KITSUNARR y, si uso Docker, la etiqueta exacta de la imagen.
+## 📋 Lista de verificación
+*Marca las casillas antes de enviar la issue.*
 
-## 📝 Descripción del Problema
-*Describe de forma clara y concisa qué es lo que está fallando.*
+- [ ] He seguido la guía de la [Wiki de Kitsunarr](https://github.com/Kaizy48/KITSUNARR/wiki).
+- [ ] He revisado **Logs y Eventos** y el panel de avisos (triángulo de la cabecera).
+- [ ] Si vengo de la 0.5.0, he hecho una instalación limpia ([cómo actualizar](https://github.com/Kaizy48/KITSUNARR/wiki/ACTUALIZAR-A-0.6.0)).
+
+## 📝 Descripción del problema
 
 **Comportamiento actual:**
-(Ejemplo: La IA devuelve un error 404 al intentar procesar un torrent).
+(Ejemplo: al pulsar «Registrar indexador» aparece un error de conexión con Sonarr).
 
 **Comportamiento esperado:**
-(Ejemplo: La ficha debería conservar su temporada al reprocesarse).
+(Ejemplo: el indexador KITSUNARR debería aparecer en Sonarr).
 
 ## 🔍 Pasos para reproducir
 
@@ -28,26 +30,27 @@ assignees: Kaizy48
 2.
 3.
 
-Indica el punto del flujo donde falla y usa un ejemplo ficticio cuando permita reproducirlo. Si sustituyes el GUID por un marcador, usa el mismo marcador en el relato y en los logs.
+Indica en qué pantalla o paso falla. Si afecta a una ficha, incluye su GUID (`UNF-xxxxx`). Si lo sustituyes por un marcador, usa el mismo en el relato y en los logs.
 
-## 🖥️ Información del Sistema
-- **Versión de KITSUNARR y etiqueta de imagen:**
-- **Tipo de instalación:** (Docker / Ejecución local en Python)
+## 🖥️ Información del sistema
+- **Versión de Kitsunarr y etiqueta de imagen:** (ejemplo: `0.6.0` · `ghcr.io/kaizy48/kitsunarr:latest`)
+- **Tipo de instalación:** (Docker / ejecución local con Python)
 - **Base de datos:** (nueva / fichas importadas / base reutilizada de otra versión)
-- **Versiones de Sonarr y qBittorrent:** (si intervienen)
-- **IA activa y automatizada, proveedor y modelo:** (si interviene)
+- **Versión de Sonarr:**
+- **qBittorrent:** (no lo uso / versión)
+- **IA:** (desactivada / activada · proveedor y modelo · procesamiento automático sí o no)
+- **Navegador y dispositivo:** (solo si el fallo es de la WebUI)
 
-## 📄 Logs de la Consola de Eventos
-Adjunta el fragmento relevante. Puedes usar la exportación censurada de la Consola de Eventos y revisar el resultado antes de compartirlo.
+## 📄 Logs
+Exporta el log desde **Logs y Eventos** (la exportación censura secretos, cabeceras e IPs conocidas) y pega solo el fragmento relevante.
 
 > [!CAUTION]
-> **SEGURIDAD:** Antes de pegar los logs, asegúrate de haber **borrado o censurado** cualquier dato sensible como:
+> **Seguridad:** revisa el texto antes de pegarlo y borra cualquier dato sensible que quede:
 > - Claves API, cookies y URLs autenticadas.
-> - Nombres de usuario o contraseñas de trackers.
-> - IPs privadas.
-> - Datos personales o referencias privadas del indexador.
+> - Usuarios o contraseñas de trackers, Sonarr o qBittorrent.
+> - IPs privadas y datos personales.
 >
-> Comparte el fragmento mínimo reproducible. Mantén los archivos `.torrent`, las bases locales y el contenido protegido fuera de los adjuntos.
+> No adjuntes archivos `.torrent`, bases de datos, la carpeta de secretos ni contenido protegido.
 
 ```text
 (Pega tus logs censurados aquí)

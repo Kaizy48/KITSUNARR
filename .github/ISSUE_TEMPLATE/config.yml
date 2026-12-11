@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 📖 Wiki de Kitsunarr
+    url: https://github.com/Kaizy48/KITSUNARR/wiki
+    about: Instalación, conexión con Sonarr, bibliotecas, IA y actualización a 0.6.0.
+  - name: 🛠️ Documentación técnica
+    url: https://github.com/Kaizy48/KITSUNARR/tree/develop/docs
+    about: Arquitectura, contratos, límites conocidos y pruebas por subsistema.
