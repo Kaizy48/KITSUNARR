@@ -1,7 +1,7 @@
 # Resolución de dependencias de KITSUNARR para Python >=3.12.
 Jinja2==3.1.6
 MarkupSafe==3.0.3
-PyJWT==2.13.0
+PyJWT==2.15.0
 SQLAlchemy==2.0.52
 annotated-doc==0.0.5
 annotated-types==0.8.0
