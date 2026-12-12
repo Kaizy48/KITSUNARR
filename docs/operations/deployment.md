@@ -66,7 +66,8 @@ ejecutar la suite dentro de un contenedor, monta el checkout en solo lectura.
 
 ## Cambio de esquema y rollback
 
-0.6.0 requiere instalación limpia. No reutilizar SQLite antiguo esperando que
+0.6.0 y 0.7.0 requieren instalación limpia (la 0.7.0 añade columnas de partes de
+temporada y marcas de final de Sonarr). No reutilizar SQLite antiguo esperando que
 `create_all()` añada columnas/constraints. Respaldar con la app detenida el conjunto
 de datos y secretos, conservar la imagen anterior y verificar el respaldo.
 Con SQLite activo no basta copiar solo `.db` ignorando WAL/SHM.

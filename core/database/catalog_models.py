@@ -91,6 +91,8 @@ class Episode(SQLModel, table=True):
             "AND (tvdb_episode_id IS NULL OR tvdb_episode_id > 0)",
             name="ck_episode_ids",
         ),
+        CheckConstraint("finale_type IS NULL OR finale_type IN ('midseason', 'season', 'series')",
+                        name="ck_episode_finale_type"),
     )
     id: int | None = Field(default=None, primary_key=True)
     series_id: int
@@ -106,6 +108,8 @@ class Episode(SQLModel, table=True):
     overview: str | None = None
     overview_language: str | None = None
     air_date: date | None = None
+    # Marca finaleType de Sonarr; delimita las partes de una temporada (0.7.0).
+    finale_type: str | None = None
 
 
 class TorrentCandidatePool(SQLModel, table=True):

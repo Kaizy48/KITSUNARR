@@ -106,6 +106,12 @@ class IndexerConfig(SQLModel, table=True):
 class TorrentCache(SQLModel, table=True):
     __table_args__ = (
         CheckConstraint("parsed_season BETWEEN -1 AND 2147483647", name="ck_torrent_parsed_season"),
+        CheckConstraint(
+            "(covered_episode_start IS NULL AND covered_episode_end IS NULL) "
+            "OR (parsed_season >= 0 AND covered_episode_start IS NOT NULL AND covered_episode_end IS NOT NULL "
+            "AND covered_episode_start >= 0 AND covered_episode_end >= covered_episode_start)",
+            name="ck_torrent_covered_episodes",
+        ),
         CheckConstraint("identification_status IN ('pending', 'ready', 'not_found', 'blocked', 'transient_error')", name="ck_torrent_identification_status"),
         CheckConstraint("normalization_status IN ('pending', 'ready', 'not_found', 'blocked', 'transient_error')", name="ck_torrent_normalization_status"),
         CheckConstraint(
@@ -157,6 +163,10 @@ class TorrentCache(SQLModel, table=True):
     freeleech_until: Optional[datetime] = None
     ai_translated_title: Optional[str] = None
     parsed_season: int = Field(default=-1, index=True)
+    # Rango de episodios de parsed_season que cubre la ficha (0.7.0). NULL en ambos =
+    # temporada completa o sin temporada; un rango = parte de temporada o episodio S00.
+    covered_episode_start: Optional[int] = None
+    covered_episode_end: Optional[int] = None
     is_batch: bool = Field(default=False)
     raw_filenames: Optional[str] = None
     rename_mapping: Optional[str] = None

@@ -139,6 +139,7 @@ class SonarrCatalogTests(unittest.IsolatedAsyncioTestCase):
 
     # ------------------------------------------------------------
     # Temporadas por año atraviesan M3 → SQL M1 → export/import M2 sin truncarse.
+    # También viajan la marca finale_type del episodio y el rango cubierto de la ficha.
     # DB nueva efímera; verifica también la temporada de escena y la decisión
     # manual del torrent, sin modificar catálogo/configuración del usuario.
     # ------------------------------------------------------------
@@ -147,6 +148,7 @@ class SonarrCatalogTests(unittest.IsolatedAsyncioTestCase):
         item.seasons.append(SonarrSeason(season_number=2016))
         ep = episode()
         ep.season_number = ep.scene_season_number = 2016
+        ep.finale_type = "midseason"
         self.remote.get_series_by_tvdb_id.return_value = item
         self.remote.get_series.return_value = item
         self.remote.get_episodes.return_value = [ep]
@@ -154,7 +156,8 @@ class SonarrCatalogTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["episodes"][0]["season_number"], 2016)
         with catalog_session(self.engine, write=True) as session:
             session.add(TorrentCache(guid="UNF-year", original_title="Year", enriched_title="Year",
-                                    parsed_season=2016, series_id=row["id"], identity_source="manual"))
+                                    parsed_season=2016, series_id=row["id"], identity_source="manual",
+                                    covered_episode_start=1, covered_episode_end=12))
         raw = export_catalog(self.engine)
         with tempfile.TemporaryDirectory(prefix="kitsunarr-m4-year-") as directory:
             target = create_sqlite_engine(Path(directory) / "new.db", enforce_foreign_keys=True)
@@ -165,7 +168,10 @@ class SonarrCatalogTests(unittest.IsolatedAsyncioTestCase):
                 with Session(target) as session:
                     restored = session.exec(select(Episode)).one()
                     self.assertEqual((restored.season_number, restored.scene_season_number), (2016, 2016))
-                    self.assertEqual(session.get(TorrentCache, "UNF-year").parsed_season, 2016)
+                    self.assertEqual(restored.finale_type, "midseason")
+                    imported = session.get(TorrentCache, "UNF-year")
+                    self.assertEqual((imported.parsed_season, imported.covered_episode_start,
+                                      imported.covered_episode_end), (2016, 1, 12))
                 with target.connect() as connection:
                     self.assertEqual(connection.exec_driver_sql("PRAGMA foreign_key_check").all(), [])
             finally:

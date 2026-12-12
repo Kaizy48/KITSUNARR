@@ -17,7 +17,9 @@ El índice de aliases para hipótesis vive en RAM cinco minutos por conexión.
 Máximo5.000series, cola16 para GET compartido y refresco ante ID ausente cacheado.
 El buscador general queda para consulta manual y guardado explícito.
 El esquema acepta numeración por año de Sonarr; una DB histórica con constraints
-más restrictivos no se actualiza con create_all. La versión 0.6.0 requiere base
+más restrictivos no se actualiza con create_all. Los episodios guardan además la
+marca `finaleType` de Sonarr (`finale_type`), que delimita las partes de cada
+temporada. Las versiones 0.6.0 y 0.7.0 requieren base
 nueva: [esquema e integridad](../database/README.md).
 
 ## Código

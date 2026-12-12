@@ -124,6 +124,8 @@ Código: [core/database/models.py](../../core/database/models.py).
 | `freeleech_until` | `Optional[datetime]` | `None` |
 | `ai_translated_title` | `Optional[str]` | `None` |
 | `parsed_season` | `int` | `-1` |
+| `covered_episode_start` | `Optional[int]` | `None` |
+| `covered_episode_end` | `Optional[int]` | `None` |
 | `is_batch` | `bool` | `False` |
 | `raw_filenames` | `Optional[str]` | `None` |
 | `rename_mapping` | `Optional[str]` | `None` |
@@ -159,6 +161,7 @@ Código: [core/database/models.py](../../core/database/models.py).
 Restricciones de estado/rango adicionales:
 
 - `parsed_season BETWEEN -1 AND 2147483647`
+- `(covered_episode_start IS NULL AND covered_episode_end IS NULL) OR (parsed_season >= 0 AND covered_episode_start IS NOT NULL AND covered_episode_end IS NOT NULL AND covered_episode_start >= 0 AND covered_episode_end >= covered_episode_start)`
 - `identification_status IN ('pending', 'ready', 'not_found', 'blocked', 'transient_error')`
 - `normalization_status IN ('pending', 'ready', 'not_found', 'blocked', 'transient_error')`
 - `identity_source IN ('automatic', 'manual', 'imported') AND normalization_source IN ('automatic', 'manual', 'imported')`
@@ -261,10 +264,12 @@ Código: [core/database/catalog_models.py](../../core/database/catalog_models.py
 | `overview` | `str \| None` | `None` |
 | `overview_language` | `str \| None` | `None` |
 | `air_date` | `date \| None` | `None` |
+| `finale_type` | `str \| None` | `None` |
 
 Restricciones de estado/rango adicionales:
 
 - `season_number BETWEEN 0 AND 2147483647 AND episode_number >= 0`
+- `finale_type IS NULL OR finale_type IN ('midseason', 'season', 'series')`
 - `(absolute_number IS NULL OR absolute_number >= 0) AND (scene_season_number IS NULL OR scene_season_number BETWEEN 0 AND 2147483647) AND (scene_episode_number IS NULL OR scene_episode_number >= 0) AND (scene_absolute_number IS NULL OR scene_absolute_number >= 0)`
 - `(sonarr_episode_id IS NULL OR sonarr_episode_id > 0) AND (tvdb_episode_id IS NULL OR tvdb_episode_id > 0)`
 
@@ -327,6 +332,14 @@ Restricciones de estado/rango adicionales:
 - Campos `*_json` contienen estructuras versionadas/validadas por su servicio,
   no payload libre apto para publicarse sin saneamiento.
 - `parsed_season=-1` es desconocida; S00 necesita cero explícito.
+- `covered_episode_start/end` acotan la cobertura dentro de `parsed_season`: ambos
+  nulos significan temporada completa (o sin temporada); un rango indica una parte de
+  temporada o un episodio concreto de S00. Nunca se publica un pack completo para
+  una cobertura parcial.
+- `Episode.finale_type` copia la marca `finaleType` de Sonarr (`midseason`,
+  `season`, `series`): último episodio de un bloque emitido. Delimita las partes de
+  una temporada; una marca que Sonarr añada en el futuro y esta versión no conozca
+  se guarda como `None`.
 - Los campos compatibles TVDB/IA de TorrentCache no sustituyen `series_id` y sus
   estados acreditados. La proyección efectiva se calcula al leer.
 - Timestamps de raspado, publicación, acreditación, normalización y cliente tienen

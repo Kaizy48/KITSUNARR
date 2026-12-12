@@ -24,11 +24,45 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
 # ------------------------------------------------------------
+# Adapta la COPIA temporal de una captura antigua al esquema actual del código: añade las columnas
+# nullable que el modelo tiene y la copia no (p. ej. capturas tomadas antes de un cambio de
+# esquema). Solo trabaja sobre la copia del replay, nunca sobre una base de la aplicación, que
+# sigue exigiendo instalación limpia. Una columna obligatoria ausente aborta: no se inventa valor.
+# Usa: SQLModel.metadata (modelos registrados). La usa: preparar.
+# ------------------------------------------------------------
+def ajustar_esquema(db_path):
+    from sqlmodel import SQLModel
+    import core.database.models  # noqa: F401  (registra todas las tablas en metadata)
+    with closing(sqlite3.connect(db_path)) as db:
+        existing = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
+        for table in SQLModel.metadata.sorted_tables:
+            if table.name not in existing:
+                continue
+            present = {row[1] for row in db.execute(f'pragma table_info("{table.name}")')}
+            for column in table.columns:
+                if column.name in present:
+                    continue
+                if not column.nullable:
+                    raise SystemExit(f'La captura no tiene la columna obligatoria {table.name}.{column.name}.')
+                db.execute(f'alter table "{table.name}" add column "{column.name}" '
+                           f'{column.type.compile(dialect=db_dialect())}')
+        db.commit()
+
+
+# ------------------------------------------------------------
+# Dialecto SQLite de SQLAlchemy para compilar tipos de columna. Sin I/O. La usa: ajustar_esquema.
+# ------------------------------------------------------------
+def db_dialect():
+    from sqlalchemy.dialects import sqlite
+    return sqlite.dialect()
+
+
+# ------------------------------------------------------------
 # Prepara la copia temporal: esquema de producción (create_all añade tablas que falten en la copia
 # portable), configuración Sonarr cifrada con la clave temporal y reinicio de la identidad automática.
 # Entradas: base origen, directorio temporal, URL/clave Sonarr, GUIDs opcionales. Salida: ruta de la copia.
 # Efectos: solo en el directorio temporal; fija KITSUNARR_DATA_DIR/SECRETS_DIR antes de importar la app.
-# La usa: main.
+# Usa: ajustar_esquema. La usa: main.
 # ------------------------------------------------------------
 def preparar(source, temp, sonarr_url, sonarr_key, guids):
     data = temp / 'data'
@@ -37,6 +71,7 @@ def preparar(source, temp, sonarr_url, sonarr_key, guids):
     with closing(sqlite3.connect(source.as_uri() + '?mode=ro', uri=True)) as origin, \
             closing(sqlite3.connect(data / 'kitsunarr.db')) as target:
         origin.backup(target)
+    ajustar_esquema(data / 'kitsunarr.db')
     os.environ.update(KITSUNARR_DATA_DIR=str(data), KITSUNARR_SECRETS_DIR=str(temp / 'secrets'))
     from core.database.engine import create_db_and_tables
     from core.app.encrypt import encrypt_secret

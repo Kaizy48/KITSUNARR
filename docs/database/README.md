@@ -56,7 +56,8 @@ El catálogo de temporadas/episodios solo admite números no negativos.
 
 ## Esquema y portabilidad
 
-0.6.0 requiere una base nueva. `create_all()` crea tablas ausentes, **no migra**
+0.6.0 y 0.7.0 requieren una base nueva. La 0.7.0 añade `Episode.finale_type` y
+`TorrentCache.covered_episode_start/end` con sus constraints. `create_all()` crea tablas ausentes, **no migra**
 columnas ni constraints. La aplicación no borra, renombra ni reconstruye la base
 anterior. Exportar antes de actualizar permite recuperar fichas mediante el
 [catálogo portable](portability.md); la configuración se introduce de nuevo.

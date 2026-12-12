@@ -215,6 +215,7 @@ class PortableEpisode(Record):
     overview: Text | None = None
     overview_language: str | None = Field(default=None, max_length=35)
     air_date: date | None = None
+    finale_type: Literal["midseason", "season", "series"] | None = None
 
 
 class PortableScreenshot(Record):
@@ -262,6 +263,8 @@ class PortableTorrent(Record):
     tracker_seeders: Counter | None = None
     tracker_leechers: Counter | None = None
     parsed_season: Annotated[int, Field(strict=True, ge=-1, le=2**31 - 1)] = -1
+    covered_episode_start: Counter | None = None
+    covered_episode_end: Counter | None = None
     is_batch: Annotated[bool, Field(strict=True)] = False
     raw_filenames: str | None = Field(default=None, max_length=2000000)
     rename_mapping: str | None = Field(default=None, max_length=2000000)
@@ -274,6 +277,18 @@ class PortableTorrent(Record):
     normalized_title: Title | None = None
     normalization_source: Source = "imported"
     candidate_hypotheses: list[PortableHypothesis] = Field(default_factory=list, max_length=100)
+
+    # ------------------------------------------------------------
+    # Rango cubierto coherente con ck_torrent_covered_episodes de TorrentCache: ambos
+    # extremos nulos, o temporada acreditada (>=0) con inicio <= fin. Evita que un
+    # paquete importado falle a mitad de escritura. Pydantic la ejecuta tras los campos.
+    # ------------------------------------------------------------
+    @model_validator(mode="after")
+    def validate_covered_episodes(self):
+        start, end = self.covered_episode_start, self.covered_episode_end
+        if (start is None) != (end is None) or (start is not None and (self.parsed_season < 0 or end < start)):
+            raise ValueError("Rango de episodios cubierto inválido.")
+        return self
 
     # ------------------------------------------------------------
     # Valida las columnas JSON serializadas preservando su representación.

@@ -13,6 +13,9 @@ ShortText = Annotated[str, Field(min_length=1, max_length=500)]
 Origin = Literal["imported", "sonarr_lookup", "sonarr_library"]
 DecisionSource = Literal["automatic", "manual", "imported"]
 WorkStatus = Literal["pending", "ready", "not_found", "blocked", "transient_error"]
+# Marca `finaleType` de Sonarr: último episodio de un bloque emitido (mitad de temporada,
+# temporada o serie). Delimita las partes/cours de una temporada.
+FinaleType = Literal["midseason", "season", "series"]
 
 
 class MetadataContract(BaseModel):
@@ -104,6 +107,7 @@ class EpisodeData(MetadataContract):
     overview: str | None = Field(default=None, max_length=50000)
     overview_language: str | None = Field(default=None, max_length=35)
     air_date: date | None = None
+    finale_type: FinaleType | None = None
 
 
 class EpisodeBatch(MetadataContract):

@@ -12,12 +12,15 @@ es una lectura consistente; no contacta al tracker ni inicia procesos.
 | --- | --- |
 | `series` | IDs externos, título, aliases y sus ámbitos, sinopsis, fechas, estado y referencias de arte. |
 | `seasons` | Temporadas por ID TVDB/número, descripción y referencias de portada. |
-| `episodes` | Numeración oficial, absoluta y scene; título, sinopsis y fecha disponibles. |
-| `torrents` | GUID, snapshot completo del scraper, archivos/capturas, tamaño, fechas, overrides, identidad/temporada y normalización exportables, hipótesis. |
+| `episodes` | Numeración oficial, absoluta y scene; título, sinopsis, fecha y marca de final (`finale_type`) disponibles. |
+| `torrents` | GUID, snapshot completo del scraper, archivos/capturas, tamaño, fechas, overrides, identidad/temporada (con el rango cubierto `covered_episode_start/end`) y normalización exportables, hipótesis. |
 | `candidates` | Relaciones de candidatos por GUID e ID TVDB. |
 
 Los contratos explícitos de `core/app/catalog_format.py` son la lista definitiva
-de campos. No se serializa libremente el ORM. No viajan configuración, claves,
+de campos. Los campos de 0.7.0 son opcionales dentro del formato 2: un archivo de
+0.6.0 se importa sin ellos, pero un archivo exportado por 0.7.0 que los incluya no
+lo acepta una instalación 0.6.0 (contratos estrictos). El rango cubierto exige
+ambos extremos, temporada acreditada e inicio no mayor que el fin. No se serializa libremente el ORM. No viajan configuración, claves,
 cookies, URL de descarga autenticada, IDs locales Sonarr ni telemetría viva de qB.
 Las imágenes binarias se reconstruyen mediante el resolvedor; no se incluyen.
 

@@ -1,9 +1,12 @@
 import unittest
 
 from sqlalchemy import inspect
-from sqlmodel import SQLModel, create_engine
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import Session, SQLModel, create_engine
 
+from core.database.catalog_models import Episode, Season, Series
 from core.database.models import TorrentCache
+from services.arr.sonarr_contracts import finale_type, parse_episodes
 
 
 class TorrentCacheSchemaTests(unittest.TestCase):
@@ -61,6 +64,65 @@ class TorrentCacheSchemaTests(unittest.TestCase):
         self.assertIsNone(torrent.tracker_leechers)
         self.assertIsNone(torrent.last_scraped_at)
         self.assertEqual(torrent.parsed_season, -1)
+        self.assertIsNone(torrent.covered_episode_start)
+        self.assertIsNone(torrent.covered_episode_end)
+
+    # ------------------------------------------------------------
+    # Restricción ck_torrent_covered_episodes en SQLite efímera: rango nulo o
+    # temporada acreditada con inicio <= fin; un extremo suelto, rango invertido o
+    # rango sin temporada fallan. Depende de create_all/Session; nunca la DB real.
+    # ------------------------------------------------------------
+    def test_covered_episode_range_constraint(self):
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        SQLModel.metadata.create_all(engine)
+        valid = [dict(), dict(parsed_season=1, covered_episode_start=13, covered_episode_end=25),
+                 dict(parsed_season=0, covered_episode_start=4, covered_episode_end=4)]
+        invalid = [dict(parsed_season=1, covered_episode_start=13), dict(parsed_season=1, covered_episode_start=5,
+                   covered_episode_end=4), dict(parsed_season=-1, covered_episode_start=1, covered_episode_end=12)]
+        for index, values in enumerate(valid + invalid):
+            with Session(engine) as session:
+                session.add(TorrentCache(guid=f"UNF-{index}", original_title="T", enriched_title="T", **values))
+                if values in invalid:
+                    with self.assertRaises(IntegrityError):
+                        session.commit()
+                else:
+                    session.commit()
+
+
+class EpisodeFinaleTests(unittest.TestCase):
+    # ------------------------------------------------------------
+    # finale_type normaliza la marca finaleType de Sonarr y parse_episodes la
+    # proyecta; ausente o desconocida queda en None sin abortar la sincronización.
+    # Puro: filas sintéticas, sin red ni SQL.
+    # ------------------------------------------------------------
+    def test_sonarr_finale_type_projection(self):
+        self.assertEqual(finale_type("Midseason"), "midseason")
+        self.assertIsNone(finale_type("start"))
+        self.assertIsNone(finale_type(None))
+        rows = [dict(seriesId=7, id=10 + n, seasonNumber=1, episodeNumber=n, finaleType=value)
+                for n, value in ((12, "midseason"), (25, "season"), (13, None), (14, "otra"))]
+        parsed = {row.episode_number: row.finale_type for row in parse_episodes(rows, 7)}
+        self.assertEqual(parsed, {12: "midseason", 25: "season", 13: None, 14: None})
+
+    # ------------------------------------------------------------
+    # ck_episode_finale_type acepta las tres marcas conocidas o NULL y rechaza otro
+    # texto. SQLite efímera con serie y temporada mínimas; nunca la DB real.
+    # ------------------------------------------------------------
+    def test_episode_finale_type_constraint(self):
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        SQLModel.metadata.create_all(engine)
+        with Session(engine) as session:
+            series = Series(tvdb_id=1, title="Serie", origin="imported")
+            session.add(series)
+            session.flush()
+            session.add(Season(series_id=series.id, season_number=1))
+            session.add(Episode(series_id=series.id, season_number=1, episode_number=12, finale_type="midseason"))
+            session.commit()
+            session.add(Episode(series_id=series.id, season_number=1, episode_number=13, finale_type="otra"))
+            with self.assertRaises(IntegrityError):
+                session.commit()
 
 
 if __name__ == "__main__":
