@@ -121,7 +121,7 @@ consulta sigue siendo la misma.
 
 Antes de puntuar un candidato automático, el título limpio de la ficha debe
 contener las cifras propias del nombre oficial de Sonarr. Las etiquetas técnicas,
-el fansub y los marcadores como `[S02]` quedan fuera de esa comprobación. La misma
+el fansub y los marcadores como `S02` o `[tvdb-N]` quedan fuera de esa comprobación. La misma
 regla se aplica a aliases, recomendaciones y candidatos a especiales, y se
 revalida tras preparar el candidato con Sonarr.
 
@@ -150,7 +150,15 @@ Los empates entre identidades elegibles siguen requiriendo revisión.
 En coincidencias aproximadas, rótulos genéricos compartidos como «The Animation»
 no aportan similitud. Una ficha que añade `- Parte 2` o `- Arco 02 [014-027]`
 puede acreditar la serie por una raíz exacta cuando el título completo no aporta
-una identidad más específica. Esa raíz se usa para la identificación.
+una identidad más específica. Esa raíz se usa para la identificación. También
+`86 Eighty-Six Part 2` (sin separador), rangos con `~` y una raíz con subtítulo
+previo al sufijo (`Dr. Stone: Science Future Part 2` → `Dr. Stone`).
+
+Sin ningún candidato suficiente para el título (no por empate) y sin IA, el nombre
+común de los vídeos del pack puede acreditar una coincidencia exacta con un único
+ID de la biblioteca (`_identity_from_files`, detalle en
+[temporadas y foro](seasons-and-forum.md)): títulos en español con archivos en
+romaji o inglés, como `2.5 Seducción Dimensional`.
 
 Un entero positivo final separado (`1..999`) puede retirarse
 si el prefijo coincide **exactamente** con la serie y no existe otro candidato
@@ -171,7 +179,7 @@ queda margen dentro del plazo HTTP. Después relee las decisiones disponibles
 antes de publicar. Con identidad acreditada usa el nombre principal de Sonarr,
 conservando fansub y técnica. Las fichas pendientes usan el nombre del tracker.
 TVDB se añade al título y como
-atributo; temporada conocida añade `[S0X]` independientemente. No infiere temporada
+atributo; temporada conocida añade `S0X` suelto tras el nombre, independientemente. No infiere temporada
 desde la consulta. `publication.py` comparte formato con WebUI, sin sobrescribir
 snapshot ni campos de normalización/manuales. El título manual sigue editable en
 su campo; la publicación de una identidad confirmada usa el nombre canónico.

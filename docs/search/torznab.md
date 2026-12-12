@@ -57,8 +57,13 @@ evita un ciclo de reintentos por cada consulta idéntica; manuales y ready perma
 
 Los resultados provisionales publican el nombre tracker enriquecido, con fansub y
 técnica. Al confirmarse identidad, el nombre principal de `Series.title` sustituye
-al alias tracker **solo en la presentación**. Se añaden `[tvdb-ID]` y `[S0X]` de
+al alias tracker **solo en la presentación**. Se añaden `S0X` y `[tvdb-ID]` de
 forma independiente según datos acreditados; S00 es especial y -1 omite marcador.
+La temporada va suelta justo después del nombre y antes de `[tvdb-ID]`
+(`Nombre S01 [tvdb-N] [técnica]`). El parser anime de Sonarr 4 prueba antes el
+episodio absoluto de dos o tres cifras que el pack `[S01]` entre corchetes, así
+que nombres o fansubs con cifras (`The 100 Girlfriends`, `365 Days`,
+`Yokosuka-467`) o con `Part 2` se interpretaban como episodio suelto.
 El snapshot original, la normalización y los títulos manuales siguen persistidos
 sin reescritura por publicar. Una traducción IA no sustituye el nombre canónico.
 

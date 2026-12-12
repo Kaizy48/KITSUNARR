@@ -76,7 +76,12 @@ def canonical_name(value):
 # caller aporta identidad acreditada+ID válido, marcadores TVDB/S independientes
 # y técnica del snapshot. Sin identidad conserva nombre tracker, jamás nombre IA.
 # Mantiene bloques raros añadidos por scraper y evita duplicados/marcadores viejos.
+# La temporada sale como `Snn` suelto justo tras el nombre y antes de `[tvdb-N]`:
+# el parser anime de Sonarr prueba antes el número absoluto de 2-3 cifras, así
+# que `Nombre [tvdb-N] [S01]` se leía como episodio 100/365 si el nombre o el
+# fansub llevaba cifras. `Nombre S01 [...]` encaja antes en su regex de pack.
 # No consulta SQL/red ni cambia argumentos, archivo torrent o campos persistidos.
+# Usa: marker_number, technical_blocks, canonical_name. La usan: torznab (título Torznab), ui/torrents y presentation.
 # ------------------------------------------------------------
 def compose_publication_title(original_title, enriched_title, tvdb_id=None, season=None, *, canonical=None):
     source = _GENERATED.sub('', enriched_title or '').strip()
@@ -100,11 +105,11 @@ def compose_publication_title(original_title, enriched_title, tvdb_id=None, seas
             base = f'{label.group(1)} {base}'
     elif label and label.group(1).casefold() not in base.casefold():
         base = f'{label.group(1)} {base}'
-    if identifier:
-        base += f' [tvdb-{identifier}]'
     number = marker_number(season)
     if number is not None:
-        base += f' [S{number:02d}]'
+        base += f' S{number:02d}'
+    if identifier:
+        base += f' [tvdb-{identifier}]'
     return ' '.join([base, *blocks]).strip()
 
 

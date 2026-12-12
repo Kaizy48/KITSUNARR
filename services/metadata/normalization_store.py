@@ -25,7 +25,8 @@ class NormalizationSnapshot:
 # ------------------------------------------------------------
 # Huella efímera de inputs y propiedad/estado de normalización. Incluye revisión
 # general para invalidaciones explícitas; identidad manual no impide normalizar.
-# Incluye archivos/vínculo para descartar temporadas calculadas con inputs viejos;
+# Incluye archivos/vínculo, fecha y metadatos del foro (año de la obra) para
+# descartar temporadas calculadas con inputs viejos;
 # ignora telemetría/frescura sin cambios de contenido. Sin I/O ni texto en logs.
 # ------------------------------------------------------------
 def _fingerprint(row):
@@ -33,7 +34,7 @@ def _fingerprint(row):
               "normalized_title", "parsed_season", "normalization_source",
               "normalization_status", "normalization_updated_at", "normalization_attempt_count",
               "normalization_next_retry_at", "identity_input_revision", "file_entries_json",
-              "series_id", "identification_status")
+              "series_id", "identification_status", "published_at", "tracker_metadata_json")
     payload = {name: getattr(row, name) for name in fields}
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str,
                                      ensure_ascii=True).encode()).digest()

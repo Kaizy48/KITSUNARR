@@ -1,6 +1,7 @@
 """Resolución local de temporada: evidencia del release contrastada con Sonarr."""
 
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from pathlib import PurePosixPath
 import re
 
@@ -14,8 +15,13 @@ _EXTRA = re.compile(r'(?<![a-z0-9])(?:ncop\d{0,2}|nced\d{0,2}|op\d{0,2}|ed\d{0,2
 _CHECKSUM = re.compile(r'\[[a-f0-9]{7,8}\]|\([a-f0-9]{7,8}\)', re.I)
 _SPECIAL = re.compile(r'(?<!\w)(?:ova|oad|specials?|especial(?:es)?|movie|pelicula)(?!\w)|β', re.I)
 _EPISODE = re.compile(r'(?<!\w)S([0-9]{1,4})E([0-9]{1,4})(?![0-9])', re.I)
+# Notación temporada x episodio (`1x01`). Temporada de una o dos cifras y episodio
+# de dos o tres para no confundirla con resoluciones (`1920x1080`) ni codecs.
+_CROSS_EPISODE = re.compile(r'(?<![\w.])([0-9]{1,2})x([0-9]{2,3})(?![0-9a-z])', re.I)
 _TAIL_EPISODE = re.compile(r'(?:\s|_)([0-9]{1,4})(?:v[0-9]+)?$', re.I)
 _FILE_DECORATION = re.compile(r'\[[^\]]*\]|\([^()]*\)')
+# Margen de husos horarios/hora de emisión al comparar fecha de ficha y de episodio.
+_AIR_MARGIN = timedelta(days=1)
 
 
 @dataclass(frozen=True)
@@ -70,8 +76,12 @@ def audio_only_snapshot(raw):
 # extras reconocibles y contenido especial, conservando marcadores de episodio.
 # No abre archivos ni deduce duración; devuelve listas acotadas, nunca ignora
 # vídeos sobrantes como si fueran automáticamente OP/ED. Excluye checksums del
-# análisis semántico; un episodio SxxExx positivo prevalece ante su título Ending.
+# análisis semántico; un episodio SxxExx o NxNN positivo prevalece ante su título
+# Ending y, con temporada positiva, ante palabras como «especial» del título del
+# episodio (barrido: My Hero Academia S03E14 «Hagan ataques especiales»).
+# Ambas notaciones aportan su temporada al conjunto devuelto.
 # Entrada inválida falla; nombres devueltos permanecen intactos.
+# Usa: patrones _EPISODE, _CROSS_EPISODE, _SPECIAL y _EXTRA. La usan: resolve_season, forum_resolution.anchor_video_coverage y apply_forum.
 # ------------------------------------------------------------
 def video_evidence(files):
     if files is None:
@@ -88,17 +98,21 @@ def video_evidence(files):
         name = PurePosixPath(path.replace('\\', '/')).name
         semantic = _CHECKSUM.sub('', name)
         numbered_episode = any(int(m.group(2)) > 0 for m in _EPISODE.finditer(semantic))
+        numbered_episode = numbered_episode or any(int(m.group(2)) > 0 for m in _CROSS_EPISODE.finditer(semantic))
         extra = _EXTRA.search(semantic)
         if extra and extra.group().casefold() in ('opening', 'ending', 'menu', 'trailer', 'preview'):
             numbered_episode = numbered_episode or bool(re.search(r'\s[-_]\s*[0-9]{1,3}(?:v[0-9]+)?\s*[-_]',
                 semantic[:extra.start()], re.I))
+        explicit_regular = any(int(m.group(1)) > 0 and int(m.group(2)) > 0
+            for m in (*_EPISODE.finditer(semantic), *_CROSS_EPISODE.finditer(semantic)))
         if extra and not numbered_episode:
             extras.append(name)
-        elif _SPECIAL.search(semantic):
+        elif _SPECIAL.search(semantic) and not explicit_regular:
             specials.append(name)
         else:
             regular.append(name)
             seasons.update(int(m.group(1)) for m in _EPISODE.finditer(path))
+            seasons.update(int(m.group(1)) for m in _CROSS_EPISODE.finditer(semantic))
             seasons.update(int(m.group(1)) for m in re.finditer(r'(?<!\w)T([0-9]{1,4})(?!\w)', path, re.I))
     return regular, extras, specials, seasons
 
@@ -146,24 +160,44 @@ def alias_seasons(title, aliases, known, episodes):
     return selected
 
 
+_GENERIC_NUMBER = re.compile(r'(?:^|[ _-])([0-9]{1,3})(?:v[0-9]+)?(?=[ _\[.(]|$)', re.I)
+
+
+# ------------------------------------------------------------
+# Número de episodio legible de un nombre de vídeo. SxxExx y NxNN son explícitos;
+# el número genérico se busca primero sin corchetes ni paréntesis (`(EAC3 2.0)` no
+# es episodio 2) y solo si ahí no aparece en el nombre completo (`[01]`).
+# Devuelve int, None si no hay número o False si hay dos explícitos. Puro.
+# La usan: compatible_files y _split_episode_zero.
+# ------------------------------------------------------------
+def episode_number(name):
+    explicit = [*_EPISODE.finditer(name), *_CROSS_EPISODE.finditer(_CHECKSUM.sub('', name))]
+    if len(explicit) > 1:
+        return False
+    if explicit:
+        return int(explicit[0].group(2))
+    stem = _FILE_DECORATION.sub(' ', PurePosixPath(name).stem)
+    generic = list(_GENERIC_NUMBER.finditer(stem)) or list(_GENERIC_NUMBER.finditer(name))
+    return int(generic[-1].group(1)) if generic else None
+
+
 # ------------------------------------------------------------
 # Comprueba numeración de vídeos cuando todos ofrecen episodio legible. No
 # mezcla números relativos/absolutos para fabricar una coincidencia. Duplicados
 # y secuencias ajenas fallan; nombres sin número no ocultan contradicciones de
 # otros archivos ni se convierten en evidencia propia.
+# El número de cada nombre lo extrae episode_number (explícito o genérico).
 # Sin I/O; usa catálogo ya acreditado del mismo ID para contraste únicamente.
+# Usa: episode_number. La usa: _regular_season.
 # ------------------------------------------------------------
 def compatible_files(names, number, episodes):
     numbers = []
     for name in names:
-        explicit = list(_EPISODE.finditer(name))
-        generic = list(re.finditer(r'(?:^|[ _-])([0-9]{1,3})(?:v[0-9]+)?(?=[ _\[.(]|$)', name, re.I))
-        if len(explicit) > 1:
+        found = episode_number(name)
+        if found is False:
             return False
-        if explicit:
-            numbers.append(int(explicit[0].group(2)))
-        elif generic:
-            numbers.append(int(generic[-1].group(1)))
+        if found is not None:
+            numbers.append(found)
     if len(set(numbers)) != len(numbers):
         return False
     rows = [row for row in episodes if row['season_number'] == number]
@@ -204,19 +238,104 @@ def season_from_complete_numbering(names, normal_seasons, episodes):
 
 
 # ------------------------------------------------------------
+# Fecha (date) de un valor de catálogo/snapshot: date, datetime o texto ISO.
+# Devuelve None si falta o es ilegible; nunca inventa una fecha. Puro.
+# La usan: _aired_seasons y _season_of_year.
+# ------------------------------------------------------------
+def _as_date(value):
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        try:
+            return date.fromisoformat(value[:10])
+        except ValueError:
+            return None
+    return None
+
+
+# ------------------------------------------------------------
+# Temporadas normales con algún episodio ya emitido en la fecha de publicación de la
+# ficha (con margen de husos horarios). Devuelve None si falta la fecha de
+# publicación o algún episodio de esas temporadas carece de fecha: sin datos no se
+# descarta ninguna temporada. Puro, sin I/O.
+# Usa: _as_date. La usa: _regular_season.
+# ------------------------------------------------------------
+def _aired_seasons(normal, episodes, published):
+    when = _as_date(published)
+    if when is None:
+        return None
+    aired = set()
+    for season in normal:
+        dates = [_as_date(row.get('air_date')) for row in episodes
+                 if row['season_number'] == season and row['episode_number'] > 0]
+        if not dates or None in dates:
+            return None
+        if min(dates) <= when + _AIR_MARGIN:
+            aired.add(season)
+    return aired
+
+
+# ------------------------------------------------------------
+# Única temporada normal cuyo primer episodio se emitió el año de la obra declarado en el foro
+# (`work_year` del primer post). Dos temporadas estrenadas ese año, fechas ausentes o año inválido
+# devuelven None. Puro, sin I/O.
+# Usa: _as_date. La usa: _regular_season.
+# ------------------------------------------------------------
+def _season_of_year(normal, episodes, work_year):
+    if type(work_year) is not int or not 1900 <= work_year <= 2100:
+        return None
+    matches = set()
+    for season in normal:
+        dates = [_as_date(row.get('air_date')) for row in episodes
+                 if row['season_number'] == season and row['episode_number'] > 0]
+        if not dates or None in dates:
+            return None
+        if min(dates).year == work_year:
+            matches.add(season)
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
+# ------------------------------------------------------------
+# Separa un único vídeo regular numerado 00 (prólogo/episodio 0 de los packs
+# 00–12 / 00–25) para tratarlo como contenido especial del pack. Si hay más de un
+# 00 o ningún otro vídeo, no toca nada. Devuelve (regulares, especiales). Puro.
+# Usa: episode_number. La usa: resolve_season.
+# ------------------------------------------------------------
+def _split_episode_zero(regular, specials):
+    zeros = [name for name in regular if episode_number(name) == 0]
+    if len(zeros) != 1 or len(regular) < 2:
+        return regular, specials
+    return [name for name in regular if name not in zeros], [*specials, *zeros]
+
+
+# ------------------------------------------------------------
 # Resuelve UNA temporada tras identidad usando catálogo local, scopes y snapshot.
 # No hace HTTP ni SQL ni inventa S01 por recuento entre varias temporadas iguales.
-# Contradicciones, rangos, mezclas y packs parciales quedan-1/revisión: el contrato
+# Contradicciones, rangos y packs parciales quedan -1/revisión: el contrato
 # actual no representa cobertura parcial como pack completo. S00 requiere evidencia
 # de contenido especial+catálogo. Manuales/acreditación/transacción son del caller.
 # Cantidad de archivos solo corrobora. Una secuencia completa de números
 # compatible con una única temporada también puede acreditarla.
 # hint es evidencia local del foro verificada por el caller; atraviesa las mismas
 # guardas de contradicción, numeración y cobertura, nunca elude el catálogo.
+# Modelo híbrido (decisión del usuario, 0.7.0): un pack cuyos vídeos regulares
+# cubren exactamente una temporada normal y el resto son especiales marcados
+# (OVA/OAD/especial/β) o un único episodio 00 acredita esa temporada con motivo
+# `temporada_con_especiales`; los especiales no cuentan para la cobertura. Si los
+# regulares no cubren la temporada completa, o el título ya anuncia un especial
+# (OVA/película), sigue siendo contenido mixto.
+# published (fecha de la ficha) permite, sin otra evidencia, la temporada que era
+# la única emitida al publicar si los archivos la cubren completa y compatible.
+# work_year (año de la obra en el foro) permite igual la única temporada estrenada ese año.
+# Usa: video_evidence, _split_episode_zero, _regular_season, normalize_release. La usan: identity_store.normalized_decision y forum_resolution (anchor_video_coverage, apply_forum).
 # ------------------------------------------------------------
-def resolve_season(title, description, *, seasons, episodes, aliases=(), files=None, hint=None):
+def resolve_season(title, description, *, seasons, episodes, aliases=(), files=None, hint=None, published=None,
+                   work_year=None):
     normalized = normalize_release(title, description)
     regular, extras, specials, file_seasons = video_evidence(files)
+    regular, specials = _split_episode_zero(regular, specials)
     counts = {}
     for episode in episodes:
         number = episode['season_number']
@@ -224,41 +343,71 @@ def resolve_season(title, description, *, seasons, episodes, aliases=(), files=N
             counts[number] = counts.get(number, 0) + 1
     known = set(seasons)
     videos = len(regular) + len(specials)
-    if normalized.needs_review or len(file_seasons) > 1 or regular and specials:
+    if normalized.needs_review or len(file_seasons) > 1:
         return SeasonResolution(-1, 'conflicto_o_contenido_mixto', True, videos, len(extras))
     special_release = bool(_SPECIAL.search(title) or re.match(r'^\s*(?:OVA|OAD|pel[ií]cula)\b', description, re.I))
-    if special_release or specials and not regular:
+    mixed = bool(regular and specials)
+    if not mixed and (special_release or specials):
         valid = (0 in known and bool(counts.get(0)) and not file_seasons
                  and normalized.decision.parsed_season in (-1, 0) and hint in (None, 0))
         return SeasonResolution(0 if valid else -1, 'especial_catalogado' if valid else 'especial_sin_equivalencia',
                                 not valid, videos, len(extras))
+    if mixed and special_release:
+        return SeasonResolution(-1, 'conflicto_o_contenido_mixto', True, videos, len(extras))
+    resolved = _regular_season(title, normalized, regular, files, file_seasons, known, counts, episodes, aliases,
+                               hint, published, work_year)
+    if mixed:
+        # Híbrido: solo una temporada normal completa (no parcial) admite especiales añadidos.
+        if resolved.number > 0 and len(regular) == counts.get(resolved.number):
+            return SeasonResolution(resolved.number, 'temporada_con_especiales', False, videos, len(extras))
+        return SeasonResolution(-1, 'conflicto_o_contenido_mixto', True, videos, len(extras))
+    return SeasonResolution(resolved.number, resolved.reason, resolved.review, videos, len(extras))
+
+
+# ------------------------------------------------------------
+# Núcleo de resolve_season sobre los vídeos regulares (especiales ya separados).
+# Devuelve SeasonResolution sin recuento de vídeos/extras; el caller los añade.
+# Mismas guardas: alias, foro, declaración y archivos deben coincidir en una sola
+# temporada oficial; packs parciales o numeración ajena quedan en revisión.
+# Usa: alias_seasons, official_season, compatible_files, season_from_complete_numbering, _aired_seasons, _season_of_year, identity.release_coverage_root. La usa: resolve_season.
+# ------------------------------------------------------------
+def _regular_season(title, normalized, regular, files, file_seasons, known, counts, episodes, aliases, hint, published,
+                    work_year=None):
     evidence = set(alias_seasons(title, aliases, known, episodes))
     if hint is not None:
         if type(hint) is not int or hint not in known:
-            return SeasonResolution(-1, 'foro_sin_equivalencia', True, videos, len(extras))
+            return SeasonResolution(-1, 'foro_sin_equivalencia', True)
         evidence.add(hint)
     declared = normalized.decision.parsed_season
     for number in ({declared} if declared >= 0 else set()) | file_seasons:
         mapped = official_season(number, known, episodes)
         if mapped is None:
-            return SeasonResolution(-1, 'numeracion_sin_equivalencia', True, videos, len(extras))
+            return SeasonResolution(-1, 'numeracion_sin_equivalencia', True)
         evidence.add(mapped)
     if len(evidence) > 1:
-        return SeasonResolution(-1, 'evidencias_incompatibles', True, videos, len(extras))
+        return SeasonResolution(-1, 'evidencias_incompatibles', True)
     if evidence:
         number = next(iter(evidence))
         if number > 0 and not regular and release_coverage_root(title) is not None:
-            return SeasonResolution(-1, 'parte_sin_archivos_verificables', True, videos, len(extras))
+            return SeasonResolution(-1, 'parte_sin_archivos_verificables', True)
         if number > 0 and files is not None and regular and counts.get(number) and len(regular) != counts[number]:
-            return SeasonResolution(-1, 'pack_parcial_o_sobrantes', True, videos, len(extras))
+            return SeasonResolution(-1, 'pack_parcial_o_sobrantes', True)
         if regular and counts.get(number) and not compatible_files(regular, number, episodes):
-            return SeasonResolution(-1, 'archivos_incompatibles', True, videos, len(extras))
-        return SeasonResolution(number, 'evidencia_contrastada', False, videos, len(extras))
+            return SeasonResolution(-1, 'archivos_incompatibles', True)
+        return SeasonResolution(number, 'evidencia_contrastada', False)
     normal = known - {0}
     if normal == {1} and regular and counts.get(1) == len(regular) and compatible_files(regular, 1, episodes):
-        return SeasonResolution(1, 'unica_temporada_y_archivos_compatibles', False, videos, len(extras))
+        return SeasonResolution(1, 'unica_temporada_y_archivos_compatibles', False)
     if len(normal) > 1:
         number = season_from_complete_numbering(regular, normal, episodes)
         if number is not None:
-            return SeasonResolution(number, 'temporada_completa_por_numeracion', False, videos, len(extras))
-    return SeasonResolution(-1, 'sin_evidencia_suficiente', False, videos, len(extras))
+            return SeasonResolution(number, 'temporada_completa_por_numeracion', False)
+        aired = _aired_seasons(normal, episodes, published)
+        if aired is not None and len(aired) == 1:
+            number = next(iter(aired))
+            if regular and counts.get(number) == len(regular) and compatible_files(regular, number, episodes):
+                return SeasonResolution(number, 'unica_temporada_emitida_al_publicar', False)
+        number = _season_of_year(normal, episodes, work_year)
+        if number is not None and regular and counts.get(number) == len(regular) and compatible_files(regular, number, episodes):
+            return SeasonResolution(number, 'temporada_por_ano_de_obra', False)
+    return SeasonResolution(-1, 'sin_evidencia_suficiente', False)

@@ -13,7 +13,8 @@ from core.database.models import SystemConfig, TorrentCache, Series, TorrentCand
 from services.arr.sonarr_contracts import SonarrSeason, SonarrEpisode
 from services.metadata.catalog import SonarrCatalog
 from services.metadata.identity import (IdentityCandidate, IdentityAnswer, progressive_identity,
-                                        identity_messages, title_prefixes)
+                                        identity_messages, title_prefixes, file_identity_title,
+                                        release_coverage_root, title_key)
 from services.metadata.identity_runner import IdentityRunner
 from services.metadata import identity_store as store
 from services.metadata.query_identity import seed_query_identity
@@ -112,6 +113,25 @@ class ProgressiveRulesTests(unittest.TestCase):
         self.assertEqual(payload['title'], TITLE + ' 2')
         self.assertEqual(payload['comparison_titles'], list(title_prefixes(TITLE + ' 2')))
         self.assertEqual([item['tvdb_id'] for item in payload['candidates']], [355966])
+
+
+    # ------------------------------------------------------------
+    # Aproximación que añade o quita palabras exige dos palabras idénticas en
+    # común (barrido 2026-11-28): Ore Monogatari!! y Heike Monogatari no son
+    # Monogatari. Un prefijo de fansub ante un nombre largo y las variantes de
+    # grafía con el mismo número de palabras se siguen identificando. Puro.
+    # ------------------------------------------------------------
+    def test_extra_word_does_not_borrow_short_suffix(self):
+        monogatari = IdentityCandidate(tvdb_id=102261, title='Monogatari',
+                                       aliases=['Bakemonogatari', 'Nisemonogatari', 'Owarimonogatari'])
+        for title in ('Ore Monogatari!!', 'Heike Monogatari'):
+            self.assertIsNone(progressive_identity(title, [monogatari]).tvdb_id, title)
+        bumpkin = IdentityCandidate(tvdb_id=1, title='From Old Country Bumpkin to Master Swordsman',
+                                    aliases=['Katainaka no Ossan Kensei ni Naru'])
+        self.assertEqual(progressive_identity('GSF Katainaka no Ossan Kensei ni Naru', [bumpkin]).tvdb_id, 1)
+        appraiser = IdentityCandidate(tvdb_id=2, title='Even Given the Worthless Appraiser Class',
+                                      aliases=['Fuguu Shoku Kanteishi ga Jitsu wa Saikyou Datta'])
+        self.assertEqual(progressive_identity('Fuguushoku Kanteishi ga Jitsu wa Saikyou Datta', [appraiser]).tvdb_id, 2)
 
 
 class ProgressiveWorkerTests(unittest.IsolatedAsyncioTestCase):
@@ -239,3 +259,84 @@ class ProgressiveWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.remote.list_series.assert_awaited_once()
         with Session(self.engine) as session:
             self.assertTrue(session.get(TorrentCandidatePool, 'UNF-18258').candidates[0]['query_recommended'])
+
+
+class FileTitleAndCoverageTests(unittest.TestCase):
+    # ------------------------------------------------------------
+    # Nombre común de vídeos (barrido 0.7.0): grupo, decoraciones y puntos scene
+    # se retiran; todos los vídeos deben coincidir y llevar marcador de episodio.
+    # Menos de dos vídeos, nombres distintos o material especial dan None. Puro.
+    # ------------------------------------------------------------
+    def test_file_identity_title(self):
+        def paths(*names):
+            return [dict(path=name) for name in names]
+        self.assertEqual(file_identity_title(paths('[G] 2.5 Jigen no Ririsa - 01v2 [AB12CD34].mkv',
+            '[G] 2.5 Jigen no Ririsa - 02 [1080p].mkv', 'Fonts/a.ttf')), '2.5 Jigen no Ririsa')
+        self.assertEqual(title_key(file_identity_title(paths('2.5.Dimensional.Seduction.S01E01.1080p.WEB-DL.mkv',
+            '2.5.Dimensional.Seduction.S01E02.1080p.WEB-DL.mkv'))), '2 5 dimensional seduction')
+        self.assertEqual(file_identity_title(paths('Thundercats 2011 S01E01 Augurios I.mkv',
+            'Thundercats 2011 S01E02 Augurios II.mkv')), 'Thundercats 2011')
+        for observed in (paths('[G] Anime - 01.mkv'), paths('[G] Anime - 01.mkv', '[G] Other - 02.mkv'),
+                         paths('[G] Anime - 01.mkv', '[G] Anime - Movie.mkv'), paths('Anime OVA - 01.mkv', 'Anime OVA - 02.mkv'),
+                         paths('a.ass', 'b.ass'), None, {}):
+            self.assertIsNone(file_identity_title(observed), observed)
+
+    # ------------------------------------------------------------
+    # Sufijos de cobertura sin separador (`86 Eighty-Six Part 2`), con rango `~`
+    # (`Black Clover - Arco 01 [001~013]`) y con subtítulo previo (`Dr. Stone:
+    # Science Future Part 2`) degradan a la raíz exacta sin atribuir temporada.
+    # Un nombre que solo contiene «Part» en medio no es sufijo. Puro.
+    # ------------------------------------------------------------
+    def test_coverage_suffixes(self):
+        self.assertEqual(release_coverage_root('86 Eighty-Six Part 2'), '86 Eighty-Six')
+        self.assertEqual(release_coverage_root('Black Clover - Arco 01 [001~013]'), 'Black Clover')
+        self.assertIsNone(release_coverage_root('JoJo no Kimyou na Bouken Part 5: Ougon no Kaze'))
+        cases = (('86 Eighty-Six Part 2', IdentityCandidate(tvdb_id=1, title='86 EIGHTY-SIX')),
+                 ('Black Clover - Arco 01 [001~013]', IdentityCandidate(tvdb_id=2, title='Black Clover')),
+                 ('Dr. Stone: Science Future Part 2', IdentityCandidate(tvdb_id=3, title='Dr. STONE')))
+        for title, candidate in cases:
+            found = progressive_identity(title, [candidate])
+            self.assertEqual((found.tvdb_id, found.required_season), (candidate.tvdb_id, None), title)
+
+
+class FileTitleWorkerTests(unittest.IsolatedAsyncioTestCase):
+    # ------------------------------------------------------------
+    # Ejecuta el worker real sobre una SQLite temporal con Sonarr simulado y la
+    # biblioteca dada: título en español sin coincidencia y vídeos en romaji.
+    # Devuelve (estado de identidad, TVDB vinculado o None). Sin red real.
+    # ------------------------------------------------------------
+    async def run_case(self, title, library):
+        folder = tempfile.TemporaryDirectory(prefix='file-title-identity-')
+        self.addCleanup(folder.cleanup)
+        engine = create_sqlite_engine(Path(folder.name) / 'test.db')
+        self.addCleanup(engine.dispose)
+        SQLModel.metadata.create_all(engine)
+        files = json.dumps([dict(path=f'[G] 2.5 Jigen no Ririsa - {n:02d} [ABCDEF12].mkv', size=1) for n in (1, 2)])
+        with Session(engine) as session:
+            session.add(SystemConfig(api_key='fake', sonarr_url='http://sonarr.test', sonarr_key='fake'))
+            session.add(TorrentCache(guid='UNF-16690', original_title=title, enriched_title=title, file_entries_json=files))
+            session.commit()
+        remote = AsyncMock()
+        remote.__aenter__.return_value = remote
+        remote.list_series.return_value = library
+        remote.get_series_by_tvdb_id.side_effect = lambda tvdb: next(s for s in library if s.series.tvdb_id == tvdb)
+        remote.get_series.side_effect = lambda local: next(s for s in library if s.series.sonarr_series_id == local)
+        remote.get_episodes.side_effect = lambda local: [SonarrEpisode(sonarr_series_id=local, sonarr_episode_id=local * 10,
+            season_number=1, episode_number=1, title='Pilot')]
+        runner = IdentityRunner(SonarrCatalog(engine, client_factory=lambda *auth: remote))
+        await runner.process()
+        with Session(engine) as session:
+            row = session.get(TorrentCache, 'UNF-16690')
+            return row.identification_status, session.get(Series, row.series_id).tvdb_id if row.series_id else None
+
+    # ------------------------------------------------------------
+    # Solo un alias exacto de un único ID acredita la identidad; empate entre dos
+    # IDs o ficha de película quedan sin vínculo, con los mismos vídeos.
+    # ------------------------------------------------------------
+    async def test_exact_file_title_links_single_series(self):
+        ririsa = remote_series(428168, '2.5 Dimensional Seduction', aliases=['2.5-jigen no Ririsa'], local=7)
+        other = remote_series(1, 'Other Show', local=8)
+        self.assertEqual(await self.run_case('2.5 Seducción Dimensional', [ririsa, other]), ('ready', 428168))
+        twin = remote_series(2, '2.5 Jigen no Ririsa', local=9)
+        self.assertEqual(await self.run_case('2.5 Seducción Dimensional', [ririsa, twin]), ('blocked', None))
+        self.assertEqual(await self.run_case('2.5 Seducción Dimensional Movie', [ririsa]), ('blocked', None))

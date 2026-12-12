@@ -19,9 +19,11 @@ from services.metadata.normalization import clean_release_text
 
 _EDITION_YEAR = re.compile(r'\s+(?:18|19|20)\d{2}$')
 _TYPE_SUFFIX = re.compile(r' (?:the )?(?:animation|animated series|anime|tv series)$')
+# Sufijo de cobertura: «- Parte 2», «: Arco 02 [014-027]» o, sin separador, solo
+# «Part 2»/«Parte 2»/«Cour 2» (barrido: `86 Eighty-Six Part 2`). Rangos con -, ~.
 _COVERAGE_SUFFIX = re.compile(
-    r'(?:\s+[-–—]\s*|:\s+)(?:parte|part|arco|arc|cour)\s+\d{1,3}'
-    r'(?:\s+\d{1,4}\s*[-–—]\s*\d{1,4})?\s*$', re.I)
+    r'(?:(?:\s+[-–—]\s*|:\s+)(?:parte|part|arco|arc|cour)|\s+(?:parte|part|cour))\s+\d{1,3}'
+    r'(?:\s+\d{1,4}\s*[-–—~]\s*\d{1,4})?\s*$', re.I)
 
 
 class IdentityCandidate(MetadataContract):
@@ -305,19 +307,38 @@ def _comparison_candidates(candidates, title, *, year=None):
 
 
 # ------------------------------------------------------------
+# Palabras de una clave normalizada con letras y cifras separadas, para que
+# `steins gate0` y `steins gate 0` cuenten las mismas. Pura, sin I/O.
+# ------------------------------------------------------------
+def _comparison_words(key):
+    return re.findall(r'\d+|[^\W\d_]+', key)
+
+
+# ------------------------------------------------------------
 # Similitud con números y orden conservados. Los rótulos genéricos al final
 # («The Animation») no aportan puntuación a una coincidencia aproximada.
+# Para decidir (umbral 0,8), si la aproximación añade o quita palabras exige
+# al menos dos palabras idénticas en común: `Ore Monogatari!!` o `Heike
+# Monogatari` no son `Monogatari`/`Bakemonogatari` por compartir el sufijo
+# (barrido 2026-11-28), mientras que un prefijo de fansub ante un nombre largo
+# sigue puntuando. El descubrimiento (0,5) conserva esos candidatos para IA.
 # Devuelve máximo >= threshold o cero, sin red/SQL ni temporada implícita.
 # ------------------------------------------------------------
 def _variant_score(key, numbers, names, threshold):
     if key in names:
         return 1.0
     source = _TYPE_SUFFIX.sub('', key)
+    source_words = _comparison_words(source)
     score = 0.0
     for name, name_numbers in names.items():
         if name_numbers != numbers:
             continue
-        matcher = SequenceMatcher(None, source, _TYPE_SUFFIX.sub('', name), autojunk=False)
+        target = _TYPE_SUFFIX.sub('', name)
+        target_words = _comparison_words(target)
+        if (threshold >= .8 and len(source_words) != len(target_words)
+                and len(set(source_words) & set(target_words)) < 2):
+            continue
+        matcher = SequenceMatcher(None, source, target, autojunk=False)
         if matcher.quick_ratio() >= max(score, threshold):
             value = matcher.ratio()
             if value >= threshold:
@@ -428,6 +449,7 @@ def rank_variants(title, candidates, *, minimum=.8, reference_candidates=None, p
 # Separa un sufijo de cobertura inequívoco («- Parte 2», «- Arco 02
 # [014-027]») del título. Devuelve la raíz limpia o None. El texto del
 # tracker se conserva para contrastar temporadas y publicación. No hace I/O.
+# La usan: subtitle_candidates y season_resolution._regular_season.
 # ------------------------------------------------------------
 def release_coverage_root(title):
     name = identity_title(title)
@@ -441,8 +463,10 @@ def release_coverage_root(title):
 # eliminado. Conserva todas las identidades exactas para que un empate no elija;
 # referencias compatibles, incluso rechazadas, vetan degradar una obra distinta.
 # Admite una raíz exacta con sufijo explícito de parte/arco sin atribuirle
-# temporada. Fuera de ese patrón, retirar cifras sigue invalidando el recorte.
+# temporada, también con subtítulo previo al sufijo. Fuera de ese patrón,
+# retirar cifras sigue invalidando el recorte.
 # No acepta un prefijo arbitrario GATE Keepers→GATE ni consulta proveedores.
+# Usa: release_coverage_root. La usa: rank_variants.
 # ------------------------------------------------------------
 def subtitle_candidates(title, candidates, *, reference_candidates=None):
     original = identity_title(title)
@@ -456,8 +480,12 @@ def subtitle_candidates(title, candidates, *, reference_candidates=None):
     coverage = release_coverage_root(original)
     if coverage:
         roots.append((coverage, title_key(coverage)))
-    for match in re.finditer(r':\s+|\s+[-–—]\s+', original):
-        root, removed = original[:match.start()].strip(), original[match.end():]
+    # Tras retirar un sufijo de cobertura explícito, la raíz también puede tener
+    # subtítulo (`Dr. Stone: Science Future Part 2` → `Dr. Stone`); el sufijo no
+    # cuenta como cifra eliminada porque ya se ha reconocido como parte/arco.
+    base = coverage or original
+    for match in re.finditer(r':\s+|\s+[-–—]\s+', base):
+        root, removed = base[:match.start()].strip(), base[match.end():]
         root_key = title_key(root)
         meaningful = set(root_key.split()) - {'the', 'a', 'an', 'el', 'la', 'de', 'no', 'of', 'and'}
         if (len(''.join(meaningful)) < 5 or re.search(r'\d', removed)
@@ -661,3 +689,46 @@ def parse_answer(raw, candidates):
         return IdentityAnswer.model_validate(answer.model_dump())
     except (ValueError, TypeError, RecursionError, ValidationError):
         raise ValueError("Respuesta IA inválida.") from None
+
+
+_FILE_VIDEO = re.compile(r'\.(?:mkv|mp4|avi|webm|m4v|ts|m2ts|ogm|mov|mpg|mpeg|wmv|flv)$', re.I)
+_FILE_EPISODE = re.compile(
+    r'(?i)(?:\s|^)(?:S\d{1,2}E\d{1,4}|\d{1,2}x\d{2,3})(?![0-9a-z])'
+    r'|\s[-–]\s*\d{1,4}(?:v\d)?(?=\s|$)|\s\d{1,4}(?:v\d)?$')
+_FILE_SPECIAL = {'movie', 'film', 'pelicula', 'ova', 'oad', 'special', 'specials', 'especial', 'especiales'}
+
+
+# ------------------------------------------------------------
+# Nombre de obra común a los vídeos de un pack, como evidencia secundaria de
+# identidad cuando el título del tracker no encaja (barrido: títulos en español
+# como `2.5 Seducción Dimensional` con archivos `2.5 Jigen no Ririsa - 01`).
+# Exige 2–5000 vídeos, todos con marcador de episodio legible (SxxEyy, NxNN,
+# « - 01», número final) y el MISMO nombre normalizado antes del marcador; quita
+# grupo inicial, decoraciones y puntos de nombres tipo scene. Sin marcador común,
+# material especial (OVA/película) o nombre vacío devuelve None. Puro, sin I/O.
+# Usa: title_key. La usa: IdentityRunner._identity_from_files.
+# ------------------------------------------------------------
+def file_identity_title(files):
+    if not isinstance(files, (list, tuple)) or len(files) > 5000:
+        return None
+    names = [entry.get('path') for entry in files if isinstance(entry, dict) and isinstance(entry.get('path'), str)]
+    names = [name.replace('\\', '/').rsplit('/', 1)[-1] for name in names if _FILE_VIDEO.search(name)]
+    if len(names) < 2:
+        return None
+    titles, keys = [], set()
+    for name in names:
+        stem = name.rsplit('.', 1)[0]
+        stem = re.sub(r'^(?:\s*(?:\[[^\]]*\]|\([^()]*\)))+', '', stem).strip()
+        if ' ' not in stem:
+            stem = re.sub(r'[._]+', ' ', stem)
+        stem = ' '.join(re.sub(r'\[[^\]]*\]|\([^()]*\)', ' ', stem).split())
+        match = _FILE_EPISODE.search(stem)
+        if match is None:
+            return None
+        title = stem[:match.start()].strip(' -–_')
+        key = title_key(title) if len(title) <= 500 else ''
+        if not key or set(key.split()) & _FILE_SPECIAL:
+            return None
+        titles.append(title)
+        keys.add(key)
+    return titles[0] if len(keys) == 1 else None

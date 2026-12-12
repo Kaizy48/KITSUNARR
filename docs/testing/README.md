@@ -105,3 +105,38 @@ Al terminar se espera a los productores Torznab, el descubrimiento del foro, la 
 - **Identificación de temporada** = GUID únicos con TVDB y temporada publicable / GUID únicos con TVDB. S00 cuenta como temporada identificada. Un denominador vacío se muestra como indeterminado.
 
 `informe.md`, `metricas.json`, `series.csv`, `fichas-por-serie.json` y la SQLite portable `kitsunarr.db` contienen los resultados. Se distinguen los GUID globales de las apariciones en varias consultas, los rechazos del grab y las consultas sin respuesta útil. La base portable solo incluye tablas de catálogo pobladas. `privado/` contiene configuración y secretos de trabajo y debe mantenerse local. Al comparar dos ejecuciones también pueden variar los perfiles, la biblioteca y la disponibilidad del tracker.
+
+### Barrido directo contra el Sonarr real (solo lectura)
+
+Cuando no se puede clonar Sonarr ni abrir otros puertos, `tools/barrido/directo.py` usa un KITSUNARR aislado en `127.0.0.1:4080` (datos en `privado/kits`) y el Sonarr instalado solo con `GET` y `/api/v3/parse`; nunca hace grab ni modifica series:
+
+```sh
+KITSUNARR_BARRIDO_SONARR_KEY=… venv/bin/python tools/barrido/directo.py
+venv/bin/python tools/barrido/directo.py --reanudar data/barrido-directo-NOMBRE
+```
+
+Barrido **completo**, sin límite de tiempo por serie, reanudable y reutilizando la caché del tracker:
+
+```sh
+KITSUNARR_BARRIDO_SONARR_KEY=TU_CLAVE venv/bin/python tools/barrido/directo.py --limite 0 --pausa 20
+```
+
+Si se corta (Ctrl+C una vez = pausa al acabar la serie en curso; dos veces = parada inmediata), se continúa con la carpeta que imprime al empezar:
+
+```sh
+KITSUNARR_BARRIDO_SONARR_KEY=TU_CLAVE venv/bin/python tools/barrido/directo.py --limite 0 --reanudar data/barrido-directo-NOMBRE
+```
+
+Parámetros: `--limite N` segundos por serie (búsqueda + drenaje, 0 = sin límite; por defecto 1200); `--pausa N` segundos entre series (20); `--max-series N` para una muestra; `--sonarr-key` en lugar de la variable; `--bruto reutilizar|grabar|no` y `--bruto-dir` (por defecto `data/tracker-bruto`); `--permitir-codigo` para reanudar tras cambiar el código.
+
+**Caché en bruto del tracker.** `tools/barrido/bruto.py` envuelve dentro del KITSUNARR aislado la puerta única de raspado (`ScrapePacer.get`): listados `browse.php`, fichas `details`, listas AJAX de archivos y foro. Cada respuesta 200 se guarda comprimida en `data/tracker-bruto/cuerpos/` con una línea en `indice.jsonl` (URL saneada sin parámetros con aspecto de credencial, tipo, consulta, página, fecha y tamaño); no guarda cookies ni cabeceras de petición. Con `reutilizar` un acierto no toca la red ni espera el pacing; `grabar` vuelve a consultar y sobrescribe (refresco); `no` la desactiva. Las fichas que KITSUNARR ya tiene en su SQLite de campaña no se vuelven a pedir.
+
+**Consultas cortadas.** Cada serie que agota `--limite` queda como `cortada por tiempo` (lectura) o `cortada por tiempo (drenaje)`; si la corta una pausa del usuario, `interrumpida (pausa)`. Se listan con páginas, filas, fichas raspadas/de caché/publicadas y duración en `cortadas.json`, `cortadas.csv` y al final de `informe.md`. Para repetir una, borrar su `decisiones/<id>.json` y reanudar.
+
+Por serie lanza una consulta Torznab `tvsearch` por TVDB (con S01 si existe), limita la lectura con `--limite` (1200 s), espera el drenaje del worker y pausa `--pausa` segundos. Los títulos publicados pasan por `/api/v3/parse`. La clave puede darse por entorno si la guardada en KITSUNARR está desfasada. Genera el mismo informe y, además, `datos-tracker.jsonl` y `datos-tracker-resumen.json` (`volcado.py`): título, fansub, descripción, foro y relaciones, archivos de vídeo/extras y decisión final por ficha, para estudiar nomenclatura y renombrado.
+
+### Reproducción offline del worker
+
+`tools/barrido/reproducir.py CAMPAÑA/kitsunarr.db salida.json [--db-salida X.db]` reinicia la identidad automática de una copia temporal, borra maestros y evidencias del foro (se recalculan) y ejecuta el `IdentityRunner` real sin IA ni tracker contra la biblioteca Sonarr (solo GET), con `revalidate_derived` antes de cada lote como el worker. Sirve para comparar GUID a GUID el efecto de un cambio sobre los datos ya raspados. Diferencias que no dependen del código: series ausentes en la biblioteca actual y mapeos scene que Sonarr ya no devuelve.
+
+`tools/barrido/comparar.py` trabaja sobre esas salidas (JSON de `reproducir.py` o SQLite de campaña): `diff A B` lista los GUID cuyo TVDB o temporada cambia; `precision P.json P.db` enumera los vínculos cuyo título no coincide exactamente con un nombre o alias de Sonarr para revisarlos a mano (un GET de la biblioteca); `motivos P.json P.log` agrupa las fichas vinculadas sin temporada por el motivo del resolvedor; `metricas P.json [--db P.db]` da fichas, con TVDB y con temporada, y con `--db` excluye del denominador las fichas de solo audio, que Torznab no publica. La reproducción guarda el log completo, rotaciones incluidas, junto a la SQLite de salida.

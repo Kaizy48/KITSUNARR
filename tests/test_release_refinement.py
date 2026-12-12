@@ -219,7 +219,7 @@ class ProgressiveTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(torznab, 'engine', self.engine):
             first = {'guid': 'UNF-1'}
             torznab._upsert_and_enrich_torznab_result(first, 'unionfansub', 'Union Fansub', 'http://app.test', '')
-            self.assertIn('[S02]', first['title']); self.assertNotIn('[tvdb-', first['title'])
+            self.assertIn(' S02 [HEVC]', first['title']); self.assertNotIn('[tvdb-', first['title'])
             with Session(self.engine) as session:
                 series = Series(tvdb_id=295222, title='GATE CANÓNICO', origin='sonarr_library', sonarr_series_id=7,
                                 in_sonarr_library=True, identity_verified_at=datetime(2026, 1, 1))
@@ -228,7 +228,7 @@ class ProgressiveTests(unittest.IsolatedAsyncioTestCase):
                 row.identification_status = 'ready'; session.add(row); session.commit()
             second = {'guid': 'UNF-1'}
             torznab._upsert_and_enrich_torznab_result(second, 'unionfansub', 'Union Fansub', 'http://app.test', '')
-            self.assertEqual(second['title'], '[Union Fansub | XMX] GATE CANÓNICO [tvdb-295222] [S02] [HEVC] [MKV]')
+            self.assertEqual(second['title'], '[Union Fansub | XMX] GATE CANÓNICO S02 [tvdb-295222] [HEVC] [MKV]')
             self.assertEqual(second['tvdb_id'], '295222')
 
 
@@ -242,13 +242,13 @@ class TitleTests(unittest.TestCase):
         source = title + ' [HEVC] [Audio: Japonés] [Subs: Español] [OGM]'
         for tvdb in (None, '295222'):
             for season in (-1, None, 0, 2, 2025):
-                expected = title + (f' [tvdb-{tvdb}]' if tvdb else '')
-                expected += f' [S{season:02d}]' if season is not None and season >= 0 else ''
+                expected = title + (f' S{season:02d}' if season is not None and season >= 0 else '')
+                expected += f' [tvdb-{tvdb}]' if tvdb else ''
                 expected += ' [HEVC] [Audio: Japonés] [Subs: Español] [OGM]'
                 self.assertEqual(torznab._compose_sonarr_title(title, source, tvdb, season), expected)
         unusual = ' [DivX 640x480] [Audio: Japonés] [Subs: Español] [FLV]'
         self.assertEqual(torznab._compose_sonarr_title(title, title + unusual, '1', 2),
-                         title + ' [tvdb-1] [S02]' + unusual)
+                         title + ' S02 [tvdb-1]' + unusual)
 
     # ------------------------------------------------------------
     # TVDB/temporada generados anteriores no reaparecen, prefijo no se confunde
@@ -256,7 +256,7 @@ class TitleTests(unittest.TestCase):
     # ------------------------------------------------------------
     def test_stale_markers_and_fansub(self):
         title = '[Union Fansub | ADV] Gate'
-        self.assertEqual(torznab._compose_sonarr_title(title + ' [tvdb-123] [S99]', title + ' [S99] [MKV]', None, 0), title + ' [S00] [MKV]')
+        self.assertEqual(torznab._compose_sonarr_title(title + ' [tvdb-123] [S99]', title + ' [S99] [MKV]', None, 0), title + ' S00 [MKV]')
         self.assertEqual(torznab._compose_sonarr_title(title, title, 'bad', -1), title)
 
 

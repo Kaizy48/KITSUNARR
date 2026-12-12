@@ -25,6 +25,25 @@ coincidir con `Campione!`. No se recortan prefijos arbitrarios ni números de se
 Marcadores de película/especial/OVA y referencias exactas descartadas impiden degradar
 una obra distinta. Dos IDs con raíz exacta siguen siendo ambiguos.
 
+Los sufijos de cobertura se reconocen con separador (`- Parte 2`, `: Arco 02
+[014-027]`) o, solo para `Part`/`Parte`/`Cour`, sin él (`86 Eighty-Six Part 2`).
+Los rangos admiten `-` y `~` (`Black Clover - Arco 01 [001~013]`). Tras quitar el
+sufijo, la raíz aún puede degradarse por su subtítulo: `Dr. Stone: Science Future
+Part 2` → `Dr. Stone`. El sufijo nunca atribuye temporada.
+
+### Título común de los vídeos
+
+Si el título de la ficha no tiene ningún candidato suficiente (no por empate), el
+runner prueba el nombre común de sus vídeos (`file_identity_title`): se quitan grupo
+inicial, decoraciones y puntos de nombres tipo scene, y se toma lo anterior al
+marcador de episodio (`SxxEyy`, `NxNN`, ` - 01`, número final). Exige al menos dos
+vídeos, todos con marcador y el mismo nombre normalizado, sin película/OVA/especial
+en el nombre ni en la ficha. Solo acredita una coincidencia **exacta** con nombre o
+alias de un único ID de la biblioteca, con cifras compatibles y confirmación Sonarr
+como el camino principal. Caso del barrido: `2.5 Seducción Dimensional` con vídeos
+`2.5 Jigen no Ririsa - 01` o `2.5.Dimensional.Seduction.S01E01`. La lista de
+archivos forma parte de la huella del snapshot de identidad.
+
 Descubrimiento incluye esa hipótesis aunque existan alternativas débiles; elección
 solo utiliza el fallback sin una elección normal suficiente. La coincidencia debe
 confirmarse en biblioteca Sonarr y con episodios como cualquier otro candidato.
@@ -58,10 +77,37 @@ OP/ED/NCOP/NCED/trailers reconocibles se separan. Los bloques de checksum
 hexadecimales de7–8caracteres se excluyen del análisis
 semántico y los tokens usan límites alfanuméricos. Un episodio SxxExx positivo o
 un título de episodio numerado «12 - Ending» no se elimina por esa palabra.
+Con temporada positiva, ese marcador SxxExx/NxNN también prevalece ante palabras
+como «especial» en el título del episodio (`S03E14 – Hagan ataques especiales`).
 Los nombres originales se conservan sin cambios. No se aplica tolerancia ciega de
-dos/cuatro vídeos: pueden ser OVA o capítulos alternativos. Mezclas S00/S01, rangos,
-contradicciones, duplicados numerados, archivos sobrantes y packs parciales quedan
+dos/cuatro vídeos: pueden ser OVA o capítulos alternativos. Rangos, contradicciones,
+duplicados numerados, archivos sobrantes y packs parciales quedan
 `parsed_season=-1`, `normalization_status=blocked` cuando requieren revisión.
+
+**Modelo híbrido de especiales (0.7.0).** Un pack cuyos vídeos regulares cubren
+exactamente una temporada normal (misma cantidad y numeración compatible) y cuyo
+resto son especiales marcados (OVA/OAD/especial/película/β) acredita esa temporada
+con motivo `temporada_con_especiales`; los especiales no cuentan para la cobertura.
+Un único vídeo `00` en un pack `00–12`/`00–25` se trata igual: no implica S00 ni
+otra serie (High School DxD Hero sigue siendo la temporada 4). Si los regulares no
+cubren la temporada, hay dos `00` o el título de la ficha ya anuncia un especial,
+sigue siendo `conflicto_o_contenido_mixto`. Publicar qué episodios S00 incluye el
+pack queda para la fase de renombrado.
+
+**Fecha de publicación.** Sin alias, declaración, foro ni numeración concluyente,
+si al publicarse la ficha solo había emitida una temporada normal (fecha de la ficha
+frente a `air_date` de Sonarr, margen de un día) y los vídeos la cubren completa y
+compatible, se acredita con `unica_temporada_emitida_al_publicar` (barrido: 100
+Girlfriends 2023 antes de S2 2025). Sin fecha de ficha o de algún episodio no se
+descarta ninguna temporada.
+
+**Año de la obra.** Con la misma ausencia de evidencia, si el año de producción del
+primer post del foro (`work_year`) coincide con el estreno de una sola temporada
+normal de Sonarr y los vídeos la cubren completa y compatible, se acredita con
+`temporada_por_ano_de_obra` (Date A Live 2013 → S1; Visitor Arc 2020 → S2; Kimetsu
+no Yaiba Aldea de los Herreros 2023 → S4). Dos temporadas estrenadas ese año o
+cobertura parcial se abstienen. La huella de normalización incluye fecha de
+publicación y metadatos del foro para recalcular si cambian.
 Ausencia de evidencia suficiente conserva-1 y termina sin sondeo repetitivo.
 S00 requiere contenido especial respaldado por catálogo o marcador explícito.
 

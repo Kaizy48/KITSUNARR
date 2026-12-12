@@ -12,5 +12,5 @@ python-multipart==0.0.32
 cryptography==50.0.0
 passlib==1.7.4
 argon2-cffi==25.1.0
-PyJWT==2.13.0
+PyJWT==2.15.0
 bencodepy==0.9.5

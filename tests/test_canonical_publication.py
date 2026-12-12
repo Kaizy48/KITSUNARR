@@ -47,7 +47,7 @@ class CanonicalFormatTests(unittest.TestCase):
         self.assertTrue(matches_search(pack, context))
         item = ET.fromstring(torznab.generate_torznab_xml([pack], '')).find('./channel/item')
         sent = item.findtext('title')
-        self.assertIn('[S01]', sent)
+        self.assertIn(name + ' S01 [tvdb-337017]', sent)
         self.assertIn('[Audio: Japanese, AAC]', sent)
         self.assertIn('[Subs: SUBESPCAST]', sent)
         self.assertIn('Blu-ray', sent)
@@ -94,13 +94,30 @@ class CanonicalFormatTests(unittest.TestCase):
             for season in (-1, None, 0, 2, 2025):
                 with self.subTest(identifier=identifier, season=season):
                     expected = PREFIX + (CANONICAL if identifier else 'Go-Toubun no Hanayome 2')
+                    expected += f' S{season:02d}' if season is not None and season >= 0 else ''
                     expected += ' [tvdb-355966]' if identifier else ''
-                    expected += f' [S{season:02d}]' if season is not None and season >= 0 else ''
                     self.assertEqual(compose_publication_title(original, source, identifier, season,
                         canonical=CANONICAL), expected + technical)
         for identifier in (False, 0, -1, 'invalid', 1.5):
             self.assertNotIn(CANONICAL, compose_publication_title(original, source, identifier, canonical=CANONICAL))
         self.assertEqual(original, PREFIX + 'Go-Toubun no Hanayome 2')
+
+    # ------------------------------------------------------------
+    # La temporada va suelta tras el nombre y antes de [tvdb-N]. Con [Snn] al
+    # final, Sonarr 4.0.20 leía 100/365/467 o «Part 2» como episodio absoluto
+    # (barrido 2026-11-28). Nombres y fansubs con cifras conservan su texto. Puro.
+    # ------------------------------------------------------------
+    def test_season_marker_follows_name_for_sonarr_anime_parser(self):
+        cases = (('The 100 Girlfriends Who Really, Really, Really, Really, REALLY Love You', 432050, 1),
+                 ('365 Days to the Wedding', 433584, 1), ('86 EIGHTY-SIX', 378609, 2))
+        for name, identifier, season in cases:
+            with self.subTest(name=name):
+                title = compose_publication_title('[Union Fansub | Yokosuka-467] ' + name,
+                    '[Union Fansub | Yokosuka-467] ' + name + ' [H.264, 1080p (Web)] [MKV]', identifier, season,
+                    canonical=name)
+                self.assertEqual(title, f'[Union Fansub | Yokosuka-467] {name} S{season:02d} '
+                                 f'[tvdb-{identifier}] [H.264, 1080p (Web)] [MKV]')
+                self.assertNotIn('[S0', title)
 
     # ------------------------------------------------------------
     # Corchetes legítimos, Unicode y delimitadores HTML/XML del nombre oficial
@@ -111,7 +128,7 @@ class CanonicalFormatTests(unittest.TestCase):
         canonical = '[Oshi no Ko] & Café ]]><script>alert(1)</script>'
         title = compose_publication_title(PREFIX + 'Alias [tvdb-999] [S99]',
             PREFIX + 'Alias [tvdb-999] [S99] [MKV]', 123, 0, canonical=canonical)
-        self.assertEqual(title, PREFIX + canonical + ' [tvdb-123] [S00] [MKV]')
+        self.assertEqual(title, PREFIX + canonical + ' S00 [tvdb-123] [MKV]')
         self.assertEqual(canonical_display_title(canonical, 0), canonical + ' S00')
         xml = torznab.generate_torznab_xml([dict(guid='x', title=title, size_bytes=4096)], '')
         self.assertEqual(ET.fromstring(xml).findtext('./channel/item/title'), title)
@@ -173,7 +190,7 @@ class CanonicalDTOTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(entered.wait(), 3)
                 during, = torznab._refresh_torznab_results([{'guid': 'a'}])
                 self.assertEqual((during['tvdb_id'], during['parsed_season']), ('101', 1))
-                self.assertIn('[S01]', torznab.generate_torznab_xml([during], 'Anime'))
+                self.assertIn(' S01 [tvdb-101]', torznab.generate_torznab_xml([during], 'Anime'))
             finally:
                 release.set()
                 await task
@@ -376,7 +393,7 @@ class CanonicalDTOTests(unittest.IsolatedAsyncioTestCase):
             second = await torznab.torznab_endpoint(SimpleNamespace(
                 query_params={'q': 'Anime', 'limit': '1', 'offset': '1'}, base_url='http://test/', app=app))
             self.assertEqual(len(calls), 1)
-            self.assertIn('Nuevo nombre principal [tvdb-355966]', ET.fromstring(second.body).findtext('./channel/item/title'))
+            self.assertIn('Nuevo nombre principal S02 [tvdb-355966]', ET.fromstring(second.body).findtext('./channel/item/title'))
             release.set()
             await task
 

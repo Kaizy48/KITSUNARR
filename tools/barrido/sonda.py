@@ -9,6 +9,10 @@ from urllib.parse import parse_qs
 
 from core.app.logger import logger
 from main import app
+import bruto
+
+# Caché en bruto del tracker (si directo.py la activa por entorno): lee y rellena data/tracker-bruto.
+bruto.instalar()
 
 OUTPUT = Path(os.environ['KITSUNARR_BARRIDO_DIR'])
 ATTEMPT = contextvars.ContextVar('intento_barrido', default=None)

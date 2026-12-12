@@ -35,19 +35,23 @@ class IdentitySnapshot:
     manual: bool = False
     ai_configuration: bytes = field(repr=False, default=b"")
     fansub: str | None = None
+    files_json: str | None = field(repr=False, default=None)
 
 
 # ------------------------------------------------------------
 # Huella RAM de entradas y decisión actual, no de telemetría/frescura de raspado.
 # Detecta ediciones incluso si un writer legacy aún no incrementó la revisión.
+# Incluye la lista de archivos: el título común de los vídeos es evidencia de identidad.
 # No persiste/loguea textos; evita sobrescribir manuales o resultados concurrentes.
+# La usa: prepare_identity (y _current para detectar cambios).
 # ------------------------------------------------------------
 def input_fingerprint(row):
     fields = ("original_title", "tracker_title", "enriched_title", "description",
               "description_override", "fansub_name", "normalized_title", "parsed_season",
               "normalization_source", "normalization_updated_at", "series_id",
               "identity_source", "identity_updated_at", "identity_input_revision",
-              "identification_status", "identification_attempt_count", "identification_next_retry_at")
+              "identification_status", "identification_attempt_count", "identification_next_retry_at",
+              "file_entries_json")
     payload = {name: getattr(row, name) for name in fields}
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str, ensure_ascii=True).encode()).digest()
 
@@ -57,6 +61,8 @@ def input_fingerprint(row):
 # error seguro de configuración Sonarr; sesión cerrada al retornar. No claim ni
 # transiciones: el runner decidirá elegibilidad, terminales y trabajo automático.
 # Captura configuración IA para descartar respuestas tras cambios de proveedor/prompt.
+# Copia el JSON de archivos (sin abrirlos) para la evidencia de título de vídeos.
+# Usa: input_fingerprint. La usa: IdentityRunner._one.
 # ------------------------------------------------------------
 def prepare_identity(engine, guid):
     with catalog_session(engine) as session:
@@ -67,7 +73,8 @@ def prepare_identity(engine, guid):
                                 connection_token(credentials(session)),
                                 row.original_title or row.tracker_title or "",
                                 row.description_override if row.description_override is not None else (row.description or ""),
-                                row.identity_source == "manual", config_token(session.get(AIConfig, 1)), row.fansub_name)
+                                row.identity_source == "manual", config_token(session.get(AIConfig, 1)), row.fansub_name,
+                                row.file_entries_json)
 
 
 # ------------------------------------------------------------
@@ -164,7 +171,10 @@ def commit_identity(engine, snapshot, candidate_ids=(), selected_id=None, *, evi
 # archivos del torrent opcional; snapshots JSON limitados, sin red. No interpreta
 # maestros importados como autoridad. Diagnóstico por GUID sin títulos/rutas/secretos.
 # Temporada derivada del foro se reutiliza solo mientras su procedencia siga
-# vigente y pasa otra vez por el mismo contraste de cobertura.
+# vigente y pasa otra vez por el mismo contraste de cobertura. La fecha de
+# publicación de la ficha acota qué temporadas ya se habían emitido, y el año
+# de la obra del foro puede señalar la única temporada estrenada ese año.
+# Usa: season_resolution.resolve_season, _work_year, _forum_hint. La usan: commit_identity, commit_manual_link, preview_decision y normalization_store.
 # ------------------------------------------------------------
 def normalized_decision(session, title, description, selected_id, translated=None, *, torrent=None, staged=None):
     normalized = normalize_release(title, description)
@@ -190,7 +200,8 @@ def normalized_decision(session, title, description, selected_id, translated=Non
             files = strict_loads(torrent.file_entries_json.encode('utf-8'))
         resolved = resolve_season(title, description, seasons=seasons,
             episodes=[row.model_dump() for row in episodes], aliases=[row.model_dump() for row in aliases], files=files,
-            hint=_forum_hint(session, torrent))
+            hint=_forum_hint(session, torrent), published=torrent.published_at if torrent is not None else None,
+            work_year=_work_year(torrent))
         number, review = resolved.number, resolved.review
         logger.info('Resolución de temporada | guid=%s | tvdb=%s | temporada=%s | motivo=%s | videos=%s | extras=%s | revision=%s',
             torrent.guid if torrent is not None else 'preview', series.tvdb_id, number, resolved.reason,
@@ -199,6 +210,23 @@ def normalized_decision(session, title, description, selected_id, translated=Non
         number, review = -1, True
     text = release_title(title, canonical=series.title if series else None, translated=translated, season=number)
     return NormalizationDecision(normalized_title=text, parsed_season=number, source="automatic"), review
+
+
+# ------------------------------------------------------------
+# Año de la obra observado en el primer post del foro (tracker_metadata_json.forum.work_year), o None
+# si falta, es inválido o el JSON no se puede leer. Sin I/O; límite de tamaño como los archivos.
+# Usa: json.loads sobre tracker_metadata_json. La usa: normalized_decision.
+# ------------------------------------------------------------
+def _work_year(torrent):
+    raw = getattr(torrent, 'tracker_metadata_json', None) if torrent is not None else None
+    if not isinstance(raw, str) or len(raw) > 1024 * 1024:
+        return None
+    try:
+        forum = json.loads(raw).get('forum') or {}
+    except (ValueError, AttributeError):
+        return None
+    year = forum.get('work_year') if isinstance(forum, dict) else None
+    return year if type(year) is int else None
 
 
 # ------------------------------------------------------------

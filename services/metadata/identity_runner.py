@@ -187,6 +187,8 @@ class IdentityRunner:
     # Sin elección determinista, un subtítulo bajo un padre exacto puede
     # contrastarse contra S00 de Sonarr. Solo una coincidencia de padre acredita;
     # no añade temporadas ni mezcla SteinsGate0 con SteinsGate.
+    # Si el título no encaja con nadie (no por empate), el nombre común de los
+    # vídeos puede acreditar identidad con coincidencia EXACTA (_identity_from_files).
     # ------------------------------------------------------------
     async def _resolve(self, snapshot, config, *, preview=False):
         logger.info('Identificación iniciada | guid=%s | vista_previa=%s', snapshot.guid, preview, extra={'category': 'METADATA'})
@@ -252,6 +254,10 @@ class IdentityRunner:
                         logger.info('Especial confirmado por episodio S00 de Sonarr | guid=%s | tvdb=%s',
                             snapshot.guid, selected, extra={'category': 'METADATA'})
                         return found, selected, translated, confirmed
+                    if attempt == 0 and comparison.steps and comparison.steps[-1].reason == 'sin_eleccion_global':
+                        by_files = await self._identity_from_files(snapshot, title, found, excluded_ids)
+                        if by_files is not None:
+                            return found, by_files[0], translated, by_files[1]
             if selected is None:
                 logger.warning('Identificación terminada: sin elección suficiente; repetir la misma evidencia no ayuda | guid=%s | intento=%s/%s',
                     snapshot.guid, attempt + 1, maximum, extra={'category': 'METADATA'})
@@ -284,6 +290,51 @@ class IdentityRunner:
         logger.warning('Identificación terminada: candidatos agotados | guid=%s | selecciones=%s | restantes=%s',
             snapshot.guid, maximum, len(found.candidates), extra={'category': 'METADATA'})
         return found, None, translated, None
+
+    # ------------------------------------------------------------
+    # Evidencia secundaria sin IA: nombre común de los vídeos (file_identity_title)
+    # contra la biblioteca Sonarr. Exige coincidencia exacta con nombre/alias de UN
+    # solo ID no rechazado, cifras compatibles con el título de la ficha y del
+    # archivo, sin marcador de película/OVA en la ficha ni conflicto base/secuela.
+    # Confirma con prepare_series como el camino principal. Devuelve (tvdb, staged)
+    # o None; no persiste nada. Barrido: títulos en español con archivos en romaji.
+    # Usa: identity.file_identity_title, rank_variants, catalog.discover_candidates y
+    # catalog.prepare_series. La usa: _resolve (rama sin IA tras `sin_eleccion_global`).
+    # ------------------------------------------------------------
+    async def _identity_from_files(self, snapshot, title, found, excluded_ids):
+        from services.metadata.identity import file_identity_title, title_key, rank_variants
+        raw = getattr(snapshot, 'files_json', None)
+        if not raw or len(raw) > 2 * 1024 * 1024:
+            return None
+        from core.app.catalog_format import strict_loads, CatalogFormatError
+        try:
+            files = strict_loads(raw.encode('utf-8'))
+        except (CatalogFormatError, UnicodeError):
+            return None
+        file_title = file_identity_title(files)
+        if file_title is None or title_key(file_title) == title_key(title):
+            return None
+        if set(title_key(title).split()) & {'movie', 'film', 'pelicula', 'ova', 'oad', 'special', 'especial'}:
+            return None
+        discovered = await self.catalog.discover_candidates(file_title, guid=snapshot.guid, excluded_ids=excluded_ids)
+        if discovered.connection != found.connection:
+            raise CatalogError('changed')
+        ranked, _ = await database_call(rank_variants, file_title, discovered.candidates, progressive=False)
+        exact = [row for row in ranked if row.score >= 1 and row.coverage >= 1]
+        if len(exact) != 1:
+            logger.info('Título de archivos sin coincidencia exacta única | guid=%s | titulo=%s | exactas=%s',
+                snapshot.guid, file_title, len(exact), extra={'category': 'METADATA'})
+            return None
+        candidate = exact[0].candidate
+        if (not compatible_series_title(title, candidate) or numbered_identity_conflict(title, candidate)
+                or numbered_identity_conflict(file_title, candidate)):
+            return None
+        confirmed = await self.catalog.prepare_series(candidate.tvdb_id, expected_connection=found.connection)
+        if confirmed is None or not compatible_series_title(title, candidate_from_sonarr(confirmed.item)):
+            return None
+        logger.info('Identidad por título de archivos | guid=%s | titulo=%s | tvdb=%s',
+            snapshot.guid, file_title, candidate.tvdb_id, extra={'category': 'METADATA'})
+        return candidate.tvdb_id, confirmed
 
     # ------------------------------------------------------------
     # Laboratorio usa mismo staging/prompt/proyección y slot; no modifica torrent,
