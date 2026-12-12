@@ -310,6 +310,17 @@ precuela invalida inmediatamente esa procedencia derivada al presentar la ficha.
 
 `test_beta_polish.py` cubre estos casos y preserva los vetos de partes/mixtos.
 
+## Audio externo con temporada informativa (0.7.0)
+
+Una ficha `audio_only` resuelve su temporada con las mismas reglas que el vídeo, leyendo
+sus pistas como si fueran episodios: se quita el sufijo de idioma (`.es-419`, `.lat`), se
+conserva una pista por número de episodio aunque haya varios idiomas y se descartan los
+auxiliares. El motivo lleva el prefijo `audio_` y el recuento de vídeos es 0.
+
+Esa temporada es **solo informativa**: Torznab sigue sin publicar audio externo. La WebUI
+muestra la insignia «Audio externo» en las tarjetas de serie y de caché y en la ficha, cuya
+temporada se marca «informativa» y cuyo título Torznab se rotula «no se publica».
+
 ## Especiales S00 con episodio (0.7.0)
 
 Sonarr lee un `S00` suelto como **todos** los especiales de la serie, así que un

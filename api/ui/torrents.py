@@ -20,6 +20,7 @@ from core.app.indexers.manager import indexer_manager
 from core.app.indexers.snapshots import merge_tracker_metadata_json
 from services.metadata.changes import inputs as identity_inputs, invalidate_inputs
 from services.metadata.presentation import torrent_projection, series_projection
+from services.metadata.season_resolution import audio_only_snapshot
 from services.metadata.publication import compose_publication_title, sonarr_parser_title
 from services.metadata.identity_store import manual_identity, prepare_identity, input_fingerprint
 from services.metadata.catalog_store import store_staged_series
@@ -326,6 +327,7 @@ class CacheEditForm(BaseModel):
 # Session asociada; proyecta campos sin doble escritura ni red.
 # Añade título publicable compartido con Torznab y nombres canónicos calculados,
 # conservando original/enriched/normalizado manual. Legacy no acredita canónico.
+# audio_only marca el audio externo (insignia en la WebUI, nunca publicado).
 # ------------------------------------------------------------
 def _enrich_torrent_for_ui(t: TorrentCache) -> dict:
     item = _model_dump(t)
@@ -333,6 +335,7 @@ def _enrich_torrent_for_ui(t: TorrentCache) -> dict:
     item.update(torrent_projection(t, object_session(t)))
     item.setdefault('canonical_title', None)
     item.setdefault('display_title', None)
+    item.setdefault('audio_only', audio_only_snapshot(t.file_entries_json))
     if 'publication_title' not in item:
         item['publication_title'] = compose_publication_title(t.original_title,
             t.enriched_title, season=item.get('parsed_season'), episodes=item.get('covered_episodes'))

@@ -415,6 +415,16 @@ function generateWorkerIconsHtml(t) {
 }
 
 /*
+ * Insignia «Audio externo» para tarjetas de ficha: el torrent solo trae pistas de audio, se
+ * conserva y se muestra pero nunca se publica en Sonarr. Recibe la ficha proyectada y devuelve
+ * HTML estático (sin texto remoto) o cadena vacía. La usan: series.js y cache.js.
+ */
+function audioExternalBadgeHtml(t) {
+    if (!t || t.audio_only !== true) return '';
+    return '<div class="absolute top-2 left-2 bg-teal-600 text-white text-[9px] font-bold px-2 py-0.5 rounded shadow-lg z-30 uppercase tracking-wider" title="Solo pistas de audio: no se publica en Sonarr">Audio externo</div>';
+}
+
+/*
  * Genera la marca visual del fansub o tracker sobre el póster del torrent.
  */
 function generateFansubWatermarkHtml(t) {

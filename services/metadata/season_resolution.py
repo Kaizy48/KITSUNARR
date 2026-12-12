@@ -41,6 +41,7 @@ class SeasonResolution:
 # Ausencia, lista corrupta, archivos comprimidos/desconocidos o cualquier vídeo
 # conservan elegibilidad: no prueban audio-only. Puro, máximo5000rutas; no abre
 # archivos ni elimina identidad/temporada descriptiva de la biblioteca.
+# La usan: audio_only_snapshot y resolve_season.
 # ------------------------------------------------------------
 def audio_only(files):
     if not isinstance(files, (list, tuple)) or not 0 < len(files) <= 5000:
@@ -171,7 +172,7 @@ _GENERIC_NUMBER = re.compile(r'(?:^|[ _-])([0-9]{1,3})(?:v[0-9]+)?(?=[ _\[.(]|$)
 # el número genérico se busca primero sin corchetes ni paréntesis (`(EAC3 2.0)` no
 # es episodio 2) y solo si ahí no aparece en el nombre completo (`[01]`).
 # Devuelve int, None si no hay número o False si hay dos explícitos. Puro.
-# La usan: compatible_files y _split_episode_zero.
+# La usan: compatible_files, _split_episode_zero, _season_part y _audio_as_videos.
 # ------------------------------------------------------------
 def episode_number(name):
     explicit = [*_EPISODE.finditer(name), *_CROSS_EPISODE.finditer(_CHECKSUM.sub('', name))]
@@ -452,6 +453,34 @@ def _safe_key(value):
         return ''
 
 
+# Sufijos de idioma de una pista antes de la extensión (`.es-419`, `.es-ES`, `.lat`): se quitan para
+# que el número de episodio no se confunda con el código regional.
+_AUDIO_LANGUAGE = re.compile(r'(?:\.[a-z]{2,3}(?:-[a-z0-9]{2,4})?)+(?=\.mkv$)', re.I)
+
+
+# ------------------------------------------------------------
+# Audio externo visto como vídeos para resolver su temporada con las mismas reglas: cada pista
+# de audio pasa a extensión de vídeo sin sufijo de idioma y, si varias pistas comparten número de episodio (idiomas
+# distintos del mismo capítulo), se conserva una por número. Los auxiliares se descartan. La
+# temporada resultante es descriptiva: Torznab nunca publica audio externo. Puro.
+# Usa: episode_number, _AUDIO, _AUDIO_LANGUAGE. La usa: resolve_season.
+# ------------------------------------------------------------
+def _audio_as_videos(files):
+    proxied, seen = [], set()
+    for entry in files:
+        path = entry.get('path') if isinstance(entry, dict) else None
+        if not isinstance(path, str) or not _AUDIO.search(path):
+            continue
+        video = _AUDIO_LANGUAGE.sub('', _AUDIO.sub('.mkv', path))
+        number = episode_number(PurePosixPath(video.replace('\\', '/')).name)
+        key = number if type(number) is int else video
+        if key in seen:
+            continue
+        seen.add(key)
+        proxied.append(dict(entry, path=video))
+    return proxied
+
+
 # ------------------------------------------------------------
 # Separa un único vídeo regular numerado 00 (prólogo/episodio 0 de los packs
 # 00–12 / 00–25) para tratarlo como contenido especial del pack. Si hay más de un
@@ -489,10 +518,19 @@ def _split_episode_zero(regular, specials):
 # start/end; la publicación la presenta como SxxEaa-Ebb, nunca como pack completo.
 # Un especial de un solo vídeo con coincidencia segura en el catálogo S00 lleva su episodio
 # (`especial_con_episodio`, rango start=end); sin ella queda S00 sin episodio, que no se publica.
-# Usa: video_evidence, _split_episode_zero, _regular_season, special_episode, normalize_release. La usan: identity_store.normalized_decision y forum_resolution (anchor_video_coverage, apply_forum).
+# El audio externo se resuelve igual sobre sus pistas (_audio_as_videos), con motivo `audio_*`;
+# esa temporada solo sirve para mostrarlo en la WebUI (Torznab no publica audio).
+# Usa: audio_only, _audio_as_videos, video_evidence, _split_episode_zero, _regular_season, special_episode,
+# normalize_release. La usan: identity_store.normalized_decision y forum_resolution (anchor_video_coverage, apply_forum).
 # ------------------------------------------------------------
 def resolve_season(title, description, *, seasons, episodes, aliases=(), files=None, hint=None, published=None,
                    work_year=None, names=()):
+    if files is not None and audio_only(files):
+        found = resolve_season(title, description, seasons=seasons, episodes=episodes, aliases=aliases,
+                               files=_audio_as_videos(files), hint=hint, published=published,
+                               work_year=work_year, names=names)
+        return SeasonResolution(found.number, 'audio_' + found.reason, found.review, 0, found.extras,
+                                found.start, found.end)
     normalized = normalize_release(title, description)
     regular, extras, specials, file_seasons = video_evidence(files)
     regular, specials = _split_episode_zero(regular, specials)

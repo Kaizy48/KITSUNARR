@@ -104,14 +104,18 @@ class SeasonRulesTests(unittest.TestCase):
 
     # ------------------------------------------------------------
     # Única S01 con13vídeos permite Campione; S00 no impide episodios normales,
-    # pero ausencia de vídeos o cantidad incompatible no inventa la temporada.
+    # pero ausencia de vídeos o cantidad incompatible no inventa la temporada. El
+    # audio externo hereda temporada descriptiva con motivo audio_*.
     # ------------------------------------------------------------
     def test_single_season_and_media_count(self):
         for known in ([1], [0, 1]):
             result = resolve_season('Campione!', '', seasons=known, episodes=episodes({1: 13, 0: 2}), files=files(13))
             self.assertEqual(result.number, 1)
-        for observed in (None, [], files(12), files(13, extension='mka')):
+        for observed in (None, [], files(12)):
             self.assertEqual(resolve_season('Campione!', '', seasons=[1], episodes=episodes({1: 13}), files=observed).number, -1)
+        # Audio externo (0.7.0): hereda la temporada solo para mostrarla; Torznab no lo publica.
+        audio = resolve_season('Campione!', '', seasons=[1], episodes=episodes({1: 13}), files=files(13, extension='mka'))
+        self.assertEqual((audio.number, audio.videos, audio.reason), (1, 0, 'audio_unica_temporada_y_archivos_compatibles'))
 
     # ------------------------------------------------------------
     # Dos temporadas de12no se distinguen por cantidad; ordinal/archivo/alias
@@ -323,6 +327,20 @@ class SeasonRulesTests(unittest.TestCase):
             self.assertEqual((found.number, found.start, found.reason), (0, None, 'especial_catalogado'))
         pack = resolve_season('Anime: Memories in the Rain', '', files=files(2, prefix='Anime OVA '), **catalog)
         self.assertEqual((pack.number, pack.start), (0, None))
+
+    # ------------------------------------------------------------
+    # Audio externo: sus pistas se resuelven como vídeos (una por episodio aunque haya
+    # varios idiomas) para mostrar la temporada; el motivo lleva prefijo audio_ y el
+    # recuento de vídeos es 0. Torznab no publica audio (contrato aparte).
+    # ------------------------------------------------------------
+    def test_external_audio_inherits_season_for_display(self):
+        catalog = dict(seasons=[1, 2], episodes=episodes({1: 12, 2: 12}))
+        tracks = [dict(path=f'Anime S2 - {n:02d} [{lang}].mka') for n in range(1, 13) for lang in ('lat', 'cas')]
+        found = resolve_season('Anime 2nd Season [Audio latino]', '', files=tracks + [dict(path='leeme.txt')], **catalog)
+        self.assertEqual((found.number, found.videos, found.reason[:6]), (2, 0, 'audio_'))
+        self.assertTrue(resolve_season('Anime [Audio]', '', files=tracks[:3], **catalog).number < 0)
+        regional = [dict(path=f'[G] Anime - {n:02d} [ABCD1234].{lang}.m4a') for n in range(1, 13) for lang in ('es-419', 'es-ES')]
+        self.assertEqual(resolve_season('Anime 2nd Season [Audios]', '', files=regional, **catalog).number, 2)
 
     # ------------------------------------------------------------
     # Especiales requieren catálogo; S00admite subconjunto de especiales sin

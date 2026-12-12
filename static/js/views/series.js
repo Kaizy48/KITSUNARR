@@ -318,6 +318,8 @@ function createShelfElement(titleHtml, torrentsList, iconClass, colorClass) {
         if (t.is_batch && !isFreeleech) {
             trackerBadge = `<div class="absolute top-2 left-2 bg-blue-600 text-white text-[9px] font-bold px-2 py-0.5 rounded shadow-lg z-30 uppercase tracking-wider">LOTE</div>`;
         }
+        // El audio externo prevalece: es lo primero que debe saberse de esa ficha.
+        if (t.audio_only === true) trackerBadge = audioExternalBadgeHtml(t);
 
         card.innerHTML = `
             ${trackerBadge}

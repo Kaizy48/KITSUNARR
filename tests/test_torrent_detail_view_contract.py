@@ -1,3 +1,7 @@
+import json
+import re
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -179,6 +183,40 @@ class TorrentDetailViewContractTests(unittest.TestCase):
         self.assertIn("rgba(45, 27, 78", css)
         self.assertIn("@media (max-width: 640px)", css)
         self.assertIn("@media (prefers-reduced-motion: reduce)", css)
+
+    # ------------------------------------------------------------
+    # Audio externo y rango cubierto en la ficha: la plantilla trae la insignia, el renderer la
+    # alterna por audio_only y las tarjetas de serie/caché usan audioExternalBadgeHtml.
+    # Solo lectura del repositorio.
+    # ------------------------------------------------------------
+    def test_external_audio_badge_and_season_range_contract(self):
+        template = (ROOT / "templates/views/tracker_torrent.html").read_text(encoding="utf-8")
+        source = (ROOT / "static/js/views/tracker_torrent.js").read_text(encoding="utf-8")
+        self.assertIn('id="detail_audio_badge"', template)
+        self.assertIn('id="detail_enriched_label"', template)
+        self.assertIn("no se publica: audio externo", source)
+        self.assertIn("torrent.audio_only !== true", source)
+        self.assertIn("formatDetailSeason(torrent.parsed_season, torrent.covered_episodes", source)
+        for view in ("series.js", "cache.js"):
+            with self.subTest(view=view):
+                self.assertIn("audioExternalBadgeHtml(t)", (ROOT / "static/js/views" / view).read_text(encoding="utf-8"))
+
+    # ------------------------------------------------------------
+    # Ejecuta formatDetailSeason con Node (si está disponible): S01, parte SxxEaa-Ebb, S00
+    # con y sin episodio, rango roto ignorado y sufijo informativo del audio externo.
+    # ------------------------------------------------------------
+    @unittest.skipUnless(shutil.which("node"), "Node necesario para el contrato JavaScript.")
+    def test_detail_season_label_runs_in_node(self):
+        utils = (ROOT / "static/js/core/utils.js").read_text(encoding="utf-8")
+        view = (ROOT / "static/js/views/tracker_torrent.js").read_text(encoding="utf-8")
+        pick = lambda text, name: re.search(r"function " + name + r"\(.*?\n}\n", text, re.S).group(0)
+        script = pick(utils, "normalizeSeasonNumber") + pick(view, "formatDetailSeason") + """
+console.log(JSON.stringify([formatDetailSeason(1), formatDetailSeason(2, [13, 24]), formatDetailSeason(0),
+  formatDetailSeason(0, [4, 4]), formatDetailSeason(1, [9, 2]), formatDetailSeason(-1),
+  formatDetailSeason(2, null, true)]));"""
+        out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True, timeout=30).stdout
+        self.assertEqual(json.loads(out), ["S01", "S02E13-E24", "S00 · Especial sin episodio", "S00E04 · Especial",
+                                           "S01", "Desconocida", "S02 · informativa"])
 
 
 if __name__ == "__main__":

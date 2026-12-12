@@ -4,6 +4,7 @@ import json
 from sqlmodel import select
 from core.database.models import Series, Season, TorrentCache
 from services.metadata.publication import compose_publication_title, canonical_display_title
+from services.metadata.season_resolution import audio_only_snapshot
 
 
 # ------------------------------------------------------------
@@ -15,7 +16,9 @@ from services.metadata.publication import compose_publication_title, canonical_d
 # Canonical/display/publication se calculan desde el maestro vigente, no IA ni
 # hipótesis; conserva snapshot/manuales persistidos. No cachea textos entre lecturas.
 # covered_episodes expone el rango de una parte de temporada (o None si es completa).
-# Usa: compose_publication_title, canonical_display_title, forum_resolution.valid_evidence.
+# audio_only marca el audio externo (solo pistas de audio): se muestra, nunca se publica.
+# Usa: compose_publication_title, canonical_display_title, forum_resolution.valid_evidence,
+# season_resolution.audio_only_snapshot.
 # La usan: torznab (resultados y refresco), ui/torrents y la vista de catálogo.
 # ------------------------------------------------------------
 def torrent_projection(row, session=None):
@@ -47,6 +50,7 @@ def torrent_projection(row, session=None):
             "ai_status": "Manual" if row.normalization_source == "manual" else "Listo" if title_ready else "Pendiente",
             "parsed_season": season,
             "covered_episodes": list(covered) if covered else None,
+            "audio_only": audio_only_snapshot(row.file_entries_json),
             "season_source": season_source,
             "canonical_title": canonical,
             "display_title": canonical_display_title(canonical, season, covered),
