@@ -309,3 +309,24 @@ normalizan solo con ámbito de temporada equivalente. Cambiar o borrar el hilo d
 precuela invalida inmediatamente esa procedencia derivada al presentar la ficha.
 
 `test_beta_polish.py` cubre estos casos y preserva los vetos de partes/mixtos.
+
+## Especiales S00 con episodio (0.7.0)
+
+Sonarr lee un `S00` suelto como **todos** los especiales de la serie, así que un
+especial solo se publica si se acredita su episodio concreto (`especial_con_episodio`,
+rango `covered_episode_start = end`). El worker determinista lo hace únicamente con
+coincidencias seguras de un especial de un solo vídeo:
+
+- El archivo trae `S00Exx` y ese episodio existe en el catálogo S00.
+- La parte distintiva del título de un único episodio S00 de Sonarr aparece, con
+  límites de palabra, en el título de la ficha o en el nombre del vídeo. De ese título
+  se quitan el nombre de la serie o un alias y las palabras genéricas iniciales
+  (película, OVA, especial, artículos), y lo que queda debe tener al menos dos palabras
+  y ocho caracteres. Si coinciden varios, vale el más específico (el que contiene a los
+  demás).
+
+Si las dos vías discrepan, si hay varios candidatos o el pack tiene varios vídeos, la
+ficha queda en S00 **sin episodio**. Se conserva en caché y en la WebUI (estantería de
+especiales) pero Torznab no la publica; la IA o una edición manual pueden completar el
+episodio más adelante. Numeraciones propias del fansub («OVA 2») no se traducen al
+número de Sonarr porque no son equivalentes.

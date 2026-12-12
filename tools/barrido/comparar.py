@@ -6,7 +6,7 @@ Subcomandos:
   motivos P.json P.log     fichas vinculadas sin temporada agrupadas por motivo del resolvedor
   metricas P.json [--db D] fichas, con TVDB y con temporada; con --db separa las fichas de solo audio
                            (descriptivas, no publicables en Torznab), las excluye del denominador y
-                           divide la temporada en completa y parte de temporada (rango cubierto)
+                           divide la temporada en completa, parte de temporada y S00 con/sin episodio
 
 `precision` consulta la biblioteca de Sonarr solo con GET (--sonarr-url, --sonarr-key o
 KITSUNARR_BARRIDO_SONARR_KEY). Nada escribe en Sonarr ni en el tracker.
@@ -42,7 +42,8 @@ def cargar(path):
 # ------------------------------------------------------------
 # Métricas del objetivo: fichas, con TVDB, con temporada (≥0) y porcentajes. Con `audio` (conjunto
 # de GUID de solo audio) esas fichas salen del cálculo y se cuentan aparte; con `parts` (GUID con
-# rango cubierto) la temporada se divide en completa y parte de temporada. Pura. La usa: main.
+# rango cubierto) la temporada se divide en completa, parte de temporada y especial S00 con o sin
+# episodio (sin episodio no se publica). Pura. La usa: main.
 # ------------------------------------------------------------
 def metricas(data, audio=frozenset(), parts=None):
     rows = {g: r for g, r in data.items() if g not in audio}
@@ -54,8 +55,11 @@ def metricas(data, audio=frozenset(), parts=None):
     if audio:
         result['solo_audio_excluidas'] = len(set(audio) & set(data))
     if parts is not None:
-        partial = sum(1 for g, r in linked.items() if r['temporada'] >= 0 and g in parts)
-        result.update(temporada_completa=seasons - partial, parte_de_temporada=partial)
+        partial = sum(1 for g, r in linked.items() if r['temporada'] > 0 and g in parts)
+        special = sum(1 for g, r in linked.items() if r['temporada'] == 0 and g in parts)
+        loose = sum(1 for g, r in linked.items() if r['temporada'] == 0 and g not in parts)
+        result.update(temporada_completa=seasons - partial - special - loose, parte_de_temporada=partial,
+                      especial_con_episodio=special, especial_sin_episodio=loose)
     return result
 
 

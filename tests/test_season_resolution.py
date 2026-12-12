@@ -298,6 +298,33 @@ class SeasonRulesTests(unittest.TestCase):
         self.assertEqual(resolve_season('Anime 2nd Season', '', files=second, **plain).number, -1)
 
     # ------------------------------------------------------------
+    # Especial de un vídeo con episodio S00 concreto: por el título distintivo del episodio
+    # (sin nombre de serie ni «Movie/OVA») en el título o el archivo, o por S00Exx explícito
+    # que exista. Títulos genéricos, varias coincidencias sin una más específica, vías que
+    # discrepan o packs de varios vídeos quedan como S00 sin episodio (no publicable).
+    # ------------------------------------------------------------
+    def test_special_episode_matches_catalog(self):
+        rows = episodes({1: 12})
+        for number, label in enumerate(('Memories in the Rain', 'Anime the Movie: The Lost Tower',
+                                        'The Lost Tower - Theater Manners', 'Movie', 'Hero Notebook'), 1):
+            rows.append(dict(season_number=0, episode_number=number, scene_season_number=0, title=label))
+        catalog = dict(seasons=[0, 1], episodes=rows, names=['Anime'])
+        found = resolve_season('Anime: Memories in the Rain', '', files=files(1, prefix='Anime OVA '), **catalog)
+        self.assertEqual((found.number, found.start, found.end, found.reason), (0, 1, 1, 'especial_con_episodio'))
+        movie = resolve_season('Anime Movie 4 - The Lost Tower', '', files=[dict(path='[G] Anime Movie.mkv')], **catalog)
+        self.assertEqual((movie.number, movie.start), (0, 2))
+        both = resolve_season('Anime Movie', '', files=[dict(path='The Lost Tower - Theater Manners.mkv')], **catalog)
+        self.assertEqual(both.start, 3)
+        self.assertEqual(resolve_season('Anime OVA', '', files=[dict(path='Anime - S00E05.mkv')], **catalog).start, 5)
+        for title, path in (('Anime Movie', 'Anime Movie.mkv'), ('Anime OVA 2', 'Anime OVA 2.mkv'),
+                            ('Anime OVA: Memories in the Rain', 'Anime S00E05.mkv'),
+                            ('Anime OVA', 'Anime S00E09.mkv')):
+            found = resolve_season(title, '', files=[dict(path=path)], **catalog)
+            self.assertEqual((found.number, found.start, found.reason), (0, None, 'especial_catalogado'))
+        pack = resolve_season('Anime: Memories in the Rain', '', files=files(2, prefix='Anime OVA '), **catalog)
+        self.assertEqual((pack.number, pack.start), (0, None))
+
+    # ------------------------------------------------------------
     # Especiales requieren catálogo; S00admite subconjunto de especiales sin
     # fingir temporadas normales. Un archivo con dos temporadas queda bloqueado.
     # ------------------------------------------------------------

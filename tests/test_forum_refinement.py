@@ -58,7 +58,8 @@ class FileAndPublicationTests(unittest.TestCase):
 
     # ------------------------------------------------------------
     # Filtro/XML comparten decisión: rechazado no reviveS02; automáticoS01
-    # corrige títuloS02; legacy conserva rango y manual conservaS00.
+    # corrige títuloS02; legacy conserva rango y manual conservaS00. El XML omite S00 sin
+    # episodio acreditado y publica S00 con su episodio.
     # ------------------------------------------------------------
     def test_effective_season_matrix_and_xml(self):
         from api.torznab.torznab import generate_torznab_xml
@@ -72,7 +73,13 @@ class FileAndPublicationTests(unittest.TestCase):
             self.assertEqual(matches_search(item, SearchContext(season=1)), expected is None or expected == (1, 1))
             attrs = ET.fromstring(generate_torznab_xml([item], '')).findall('.//{http://torznab.com/schemas/2015/feed}attr')
             published = [int(node.get('value')) for node in attrs if node.get('name') == 'season']
-            self.assertEqual(published, [expected[0]] if expected else [])
+            # Un especial S00 sin episodio acreditado no se publica: Sonarr lo leería como todos.
+            self.assertEqual(published, [expected[0]] if expected and expected[0] != 0 else [])
+        special = dict(guid='UNF-2', original_title='Anime OVA', title='Anime', size_bytes=4096, parsed_season=0,
+                       normalization_status='ready', season_evaluated=True, covered_episodes=[4, 4])
+        attrs = ET.fromstring(generate_torznab_xml([special], '')).findall('.//{http://torznab.com/schemas/2015/feed}attr')
+        self.assertEqual([(n.get('name'), n.get('value')) for n in attrs if n.get('name') in ('season', 'episode')],
+                         [('season', '0'), ('episode', '4')])
 
     # ------------------------------------------------------------
     # Vacío autenticado alternativo no requiere tabla. Login/markup desconocido

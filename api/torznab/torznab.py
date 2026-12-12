@@ -79,6 +79,20 @@ def _published_episodes(item) -> list[int]:
 
 
 # ------------------------------------------------------------
+# Especial S00 sin episodio acreditado: `S00` suelto lo mapea Sonarr a TODOS los especiales,
+# así que la ficha se omite del XML (queda en caché y en la WebUI para revisión o IA). Solo vale
+# el episodio acreditado por el resolvedor (rango start=end) o un rango manual.
+# Usa: search.covered_episode_range. La usa: generate_torznab_xml.
+# ------------------------------------------------------------
+def _special_without_episode(item) -> bool:
+    try:
+        season = int(item.get('parsed_season'))
+    except (TypeError, ValueError):
+        return False
+    return season == 0 and covered_episode_range(item) is None
+
+
+# ------------------------------------------------------------
 # Detecta bloques técnicos relevantes del título para conservar
 # calidad, codec, formato, audio y subtítulos en la respuesta final. El prefijo
 # tracker/fansub nunca es técnico aunque su nombre contenga AAC/DV/etc.
@@ -176,7 +190,8 @@ def _xml_cdata(value) -> str:
 # helpers de fechas/metadata/XML y tolera opcionales corruptos.
 # La temporada efectiva prevalece frente al texto original; solo snapshots sin
 # evaluación permiten fallback a rangos. Una revisión negativa no revive texto.
-# Audio-only reconocido no es un release de vídeo: se omite sin borrar la ficha.
+# Audio-only reconocido no es un release de vídeo: se omite sin borrar la ficha. Un especial
+# S00 sin episodio concreto tampoco se publica (Sonarr lo tomaría como todos los especiales).
 # No exige TVDB para publicar temporada; episodios explícitos vienen del snapshot.
 # El título y los marcadores de subtítulos se calculan con sonarr_parser_title,
 # compartido con la ficha, sin alterar el snapshot de la WebUI.
@@ -187,6 +202,8 @@ def generate_torznab_xml(torrents: list, query: str, *, offset=None, total=None)
                 if offset is not None and total is not None else "")
     for t in torrents:
         if t.get('video_eligible') is False or audio_only_snapshot(t.get('file_entries_json')):
+            continue
+        if _special_without_episode(t):
             continue
         try:
             size_bytes = int(t.get("size_bytes"))
