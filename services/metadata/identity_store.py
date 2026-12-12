@@ -174,11 +174,13 @@ def commit_identity(engine, snapshot, candidate_ids=(), selected_id=None, *, evi
 # vigente y pasa otra vez por el mismo contraste de cobertura. La fecha de
 # publicación de la ficha acota qué temporadas ya se habían emitido, y el año
 # de la obra del foro puede señalar la única temporada estrenada ese año.
+# Una parte de temporada viaja como rango covered_episode_start/end en la decisión.
 # Usa: season_resolution.resolve_season, _work_year, _forum_hint. La usan: commit_identity, commit_manual_link, preview_decision y normalization_store.
 # ------------------------------------------------------------
 def normalized_decision(session, title, description, selected_id, translated=None, *, torrent=None, staged=None):
     normalized = normalize_release(title, description)
     number, review = normalized.decision.parsed_season, normalized.needs_review
+    start = end = None
     series = staged.item.series if staged else session.get(Series, selected_id) if selected_id is not None else None
     if series is not None and series.origin != 'imported' and series.identity_verified_at is not None:
         from services.metadata.season_resolution import resolve_season
@@ -201,15 +203,18 @@ def normalized_decision(session, title, description, selected_id, translated=Non
         resolved = resolve_season(title, description, seasons=seasons,
             episodes=[row.model_dump() for row in episodes], aliases=[row.model_dump() for row in aliases], files=files,
             hint=_forum_hint(session, torrent), published=torrent.published_at if torrent is not None else None,
-            work_year=_work_year(torrent))
+            work_year=_work_year(torrent), names=[series.title, *(series.aliases or ())])
         number, review = resolved.number, resolved.review
-        logger.info('Resolución de temporada | guid=%s | tvdb=%s | temporada=%s | motivo=%s | videos=%s | extras=%s | revision=%s',
+        start, end = (resolved.start, resolved.end) if number >= 0 else (None, None)
+        logger.info('Resolución de temporada | guid=%s | tvdb=%s | temporada=%s | motivo=%s | videos=%s | extras=%s | revision=%s | episodios=%s',
             torrent.guid if torrent is not None else 'preview', series.tvdb_id, number, resolved.reason,
-            resolved.videos, resolved.extras, 'necesaria' if review else 'no', extra={'category': 'METADATA'})
+            resolved.videos, resolved.extras, 'necesaria' if review else 'no',
+            f'{start}-{end}' if start is not None else 'completa', extra={'category': 'METADATA'})
     elif number >= 0 and series is not None and session.get(Season, (selected_id, number)) is None:
         number, review = -1, True
     text = release_title(title, canonical=series.title if series else None, translated=translated, season=number)
-    return NormalizationDecision(normalized_title=text, parsed_season=number, source="automatic"), review
+    return NormalizationDecision(normalized_title=text, parsed_season=number, source="automatic",
+                                 covered_episode_start=start, covered_episode_end=end), review
 
 
 # ------------------------------------------------------------

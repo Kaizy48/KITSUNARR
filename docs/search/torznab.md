@@ -64,6 +64,9 @@ La temporada va suelta justo después del nombre y antes de `[tvdb-ID]`
 episodio absoluto de dos o tres cifras que el pack `[S01]` entre corchetes, así
 que nombres o fansubs con cifras (`The 100 Girlfriends`, `365 Days`,
 `Yokosuka-467`) o con `Part 2` se interpretaban como episodio suelto.
+Una parte de temporada sale como rango `Nombre S01E13-E25 [tvdb-N]` y sus atributos
+`episode` son los del rango acreditado; el filtro de búsqueda compara el episodio
+pedido con ese rango ([partes de temporada](../Sonarr/seasons-and-forum.md#partes-de-temporada)).
 El snapshot original, la normalización y los títulos manuales siguen persistidos
 sin reescritura por publicar. Una traducción IA no sustituye el nombre canónico.
 

@@ -7,6 +7,7 @@ from sqlmodel import Session, SQLModel, create_engine
 from core.database.catalog_models import Episode, Season, Series
 from core.database.models import TorrentCache
 from services.arr.sonarr_contracts import finale_type, parse_episodes
+from services.metadata.contracts import NormalizationDecision
 
 
 class TorrentCacheSchemaTests(unittest.TestCase):
@@ -88,6 +89,21 @@ class TorrentCacheSchemaTests(unittest.TestCase):
                         session.commit()
                 else:
                     session.commit()
+
+
+    # ------------------------------------------------------------
+    # NormalizationDecision aplica la misma regla que la constraint antes de SQL:
+    # rango completo con temporada acreditada; extremo suelto, invertido o sin
+    # temporada se rechazan. Puro, sin DB.
+    # ------------------------------------------------------------
+    def test_normalization_decision_validates_range(self):
+        ok = NormalizationDecision(normalized_title='T', parsed_season=1, source='automatic',
+                                   covered_episode_start=13, covered_episode_end=25)
+        self.assertEqual((ok.covered_episode_start, ok.covered_episode_end), (13, 25))
+        for start, end, season in ((13, None, 1), (5, 4, 1), (1, 12, -1)):
+            with self.assertRaises(ValueError):
+                NormalizationDecision(normalized_title='T', parsed_season=season, source='automatic',
+                                      covered_episode_start=start, covered_episode_end=end)
 
 
 class EpisodeFinaleTests(unittest.TestCase):

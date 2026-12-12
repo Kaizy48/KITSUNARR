@@ -241,6 +241,63 @@ class SeasonRulesTests(unittest.TestCase):
         self.assertEqual(resolve_season('Classroom', '', files=observed, work_year=2017, **catalog).number, -1)
 
     # ------------------------------------------------------------
+    # Partes de temporada: un pack que coincide exactamente con un bloque de emisión
+    # (marcas finaleType) acredita temporada + rango, con temporada declarada o, sin
+    # ella, si el título es el nombre exacto de la serie. «Part N» numerado desde 1 se
+    # traduce al bloque N. Sin marcas intermedias, con subtítulo propio, con números
+    # que forman otra temporada completa o con bloques ambiguos se abstiene.
+    # ------------------------------------------------------------
+    def test_season_parts_follow_finale_blocks(self):
+        rows = episodes({1: 12, 2: 24})
+        for row in rows:
+            if (row['season_number'], row['episode_number']) in ((1, 12), (2, 12), (2, 24)):
+                row['finale_type'] = 'season' if row['episode_number'] != 12 or row['season_number'] == 1 else 'midseason'
+        catalog = dict(seasons=[1, 2], episodes=rows)
+        second = [dict(path=f'[G] Anime S2 - {n:02d}.mkv') for n in range(13, 25)]
+        found = resolve_season('Anime Season 2', '', files=second, **catalog)
+        self.assertEqual((found.number, found.start, found.end, found.reason), (2, 13, 24, 'parte_de_temporada'))
+        restarted = files(12, prefix='[G] Anime S2 Part 2 - ')
+        found = resolve_season('Anime Season 2 Part 2', '', files=restarted, **catalog)
+        self.assertEqual((found.number, found.start, found.end), (2, 13, 24))
+        found = resolve_season('Anime Season 2 Part 1', '', files=files(12, prefix='[G] Anime - '), **catalog)
+        self.assertEqual((found.number, found.start, found.end), (2, 1, 12))
+        self.assertEqual(resolve_season('Anime Season 2 Part 3', '', files=restarted, **catalog).number, -1)
+        undeclared = resolve_season('Anime', '', files=second, names=['Anime'], **catalog)
+        self.assertEqual((undeclared.number, undeclared.start, undeclared.reason), (2, 13, 'parte_por_bloque_unico'))
+        self.assertEqual(resolve_season('Anime: Director Cut', '', files=second, names=['Anime'], **catalog).number, -1)
+        self.assertEqual(resolve_season('Anime', '', files=second, **catalog).number, -1)
+        # 1..12 es S1 completa: no se interpreta como primera parte de S2.
+        self.assertEqual(resolve_season('Anime', '', files=files(12), names=['Anime'], **catalog).start, None)
+        plain = dict(seasons=[1, 2], episodes=episodes({1: 12, 2: 24}))
+        self.assertEqual(resolve_season('Anime Season 2', '', files=second, **plain).number, -1)
+        self.assertEqual(resolve_season('Anime Season 2', '', files=second[:-1], **catalog).number, -1)
+
+    # ------------------------------------------------------------
+    # Temporada 2 del fansub cuando Sonarr emite los dos cours bajo S01: se acredita como
+    # el bloque 2 de S01 si los vídeos coinciden con él (absoluta 13..24 o reiniciada
+    # 1..12), también con «Part 2» coherente. Sin marcas, con otro número de vídeos o con
+    # una parte distinta sigue sin equivalencia.
+    # ------------------------------------------------------------
+    def test_fansub_season_maps_to_sonarr_cour(self):
+        rows = episodes({1: 24})
+        for row in rows:
+            if row['episode_number'] in (12, 24):
+                row['finale_type'] = 'midseason' if row['episode_number'] == 12 else 'series'
+        catalog = dict(seasons=[1], episodes=rows)
+        second = [dict(path=f'[G] Anime - {n:02d}.mkv') for n in range(13, 25)]
+        for observed in (second, files(12, prefix='[G] Anime - ')):
+            found = resolve_season('Anime 2nd Season', '', files=observed, **catalog)
+            self.assertEqual((found.number, found.start, found.end, found.reason),
+                             (1, 13, 24, 'temporada_del_fansub_como_parte'))
+        self.assertEqual(resolve_season('Anime 2nd Season', '', files=second[:-1], **catalog).reason,
+                         'numeracion_sin_equivalencia')
+        self.assertEqual(resolve_season('Anime 3rd Season', '', files=second, **catalog).number, -1)
+        self.assertEqual(resolve_season('Anime 2nd Season Part 3', '', files=second, **catalog).number, -1)
+        self.assertEqual(resolve_season('Anime Part 2', 'Segunda temporada.', files=second, **catalog).start, 13)
+        plain = dict(seasons=[1], episodes=episodes({1: 24}))
+        self.assertEqual(resolve_season('Anime 2nd Season', '', files=second, **plain).number, -1)
+
+    # ------------------------------------------------------------
     # Especiales requieren catálogo; S00admite subconjunto de especiales sin
     # fingir temporadas normales. Un archivo con dos temporadas queda bloqueado.
     # ------------------------------------------------------------

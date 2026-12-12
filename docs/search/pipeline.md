@@ -71,6 +71,7 @@ de paginación guardan GUIDs hasta 120 s, no nombres/DTOs obsoletos.
 | Sin identidad | `[Union Fansub | Fansub] Alias del tracker [HEVC] [Audio: Japonés] [Subs: Español] [MKV]` |
 | TVDB confirmado | `[Union Fansub | Fansub] Nombre principal Sonarr [tvdb-355966] [HEVC] [Audio: Japonés] [Subs: Español] [MKV]` |
 | TVDB y temporada conocida | `[Union Fansub | Fansub] Nombre principal Sonarr S02 [tvdb-355966] [HEVC] [Audio: Japonés] [Subs: Español] [MKV]` |
+| Parte de temporada | `[Union Fansub | Fansub] Nombre principal Sonarr S02E13-E24 [tvdb-355966] [HEVC] [Audio: Japonés] [Subs: Español] [MKV]` |
 
 Temporada e identidad son independientes: una temporada conocida puede publicarse
 sin TVDB; -1 no añade marcador, 0 produce S00. No se deduce temporada de la consulta

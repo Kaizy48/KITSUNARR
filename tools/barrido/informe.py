@@ -6,6 +6,7 @@ from collections import Counter
 from datetime import datetime, timezone
 
 from entorno import CATALOG_TABLES, copiar_tablas, guardar
+from reproducir import ajustar_esquema
 
 
 # Evalúa la decisión real de Sonarr para la S01 solicitada, independientemente del TVDB declarado en el XML.
@@ -63,12 +64,16 @@ def proyecciones(db):
 
 # Consolida solo decisiones terminadas, mantiene exclusiones/pendientes y genera una SQLite portable.
 # El caller serializa escrituras con el lock de la campaña. Los ficheros se reemplazan atómicamente.
+# Usa: copiar_tablas, proyecciones, reproducir.ajustar_esquema. La usan: directo.ejecutar y ejecutar.py.
 def generar(out):
     inventory = json.loads((out/'inventario.json').read_text())
     stage = out/'privado'/'copia-en-proceso.db'
     stage.unlink(missing_ok=True)
     copiar_tablas(out/'privado'/'kits'/'kitsunarr.db', stage, CATALOG_TABLES)
     stage.replace(out/'kitsunarr.db')
+    # Una campaña raspada con código anterior a un cambio de esquema se informa con el código actual:
+    # la copia portable (no la captura privada) recibe las columnas nullable nuevas.
+    ajustar_esquema(out/'kitsunarr.db')
     catalog = proyecciones(out/'kitsunarr.db')
     # El foro también raspa fichas. El catálogo empezó vacío; cada fila es un GUID
     # obtenido en esta ejecución. Un detalle obtenido que después falló al guardarse

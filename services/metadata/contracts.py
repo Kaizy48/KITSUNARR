@@ -154,6 +154,21 @@ class NormalizationDecision(MetadataContract):
     normalized_title: ShortText | None
     parsed_season: Annotated[int, Field(strict=True, ge=-1, le=2**31 - 1)]
     source: DecisionSource
+    # Parte de temporada: rango de episodios cubierto dentro de parsed_season (0.7.0).
+    covered_episode_start: EpisodeNumber | None = None
+    covered_episode_end: EpisodeNumber | None = None
+
+    # ------------------------------------------------------------
+    # Mismo criterio que ck_torrent_covered_episodes: ambos extremos o ninguno, con
+    # temporada acreditada e inicio <= fin. Evita llegar a SQL con un rango roto.
+    # La usa: core.database.catalog.apply_normalization_decision (vía validación).
+    # ------------------------------------------------------------
+    @model_validator(mode="after")
+    def validate_covered_episodes(self):
+        start, end = self.covered_episode_start, self.covered_episode_end
+        if (start is None) != (end is None) or (start is not None and (self.parsed_season < 0 or end < start)):
+            raise ValueError("Rango de episodios cubierto inválido.")
+        return self
 
 
 class CandidateData(MetadataContract):

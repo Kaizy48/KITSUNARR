@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta
 from pathlib import PurePosixPath
 import re
 
-from services.metadata.identity import title_key, identity_title, release_coverage_root
+from services.metadata.identity import title_key, identity_title, release_coverage_root, release_part_number
 from services.metadata.normalization import normalize_release
 
 _VIDEO = re.compile(r'\.(?:mkv|mp4|avi|webm|m4v|ts|m2ts|ogm|mov|mpg|mpeg|wmv|flv|3gp)$', re.I)
@@ -31,6 +31,9 @@ class SeasonResolution:
     review: bool = False
     videos: int = 0
     extras: int = 0
+    # Rango de episodios de `number` cubierto por una parte de temporada; None = completa.
+    start: int | None = None
+    end: int | None = None
 
 
 # ------------------------------------------------------------
@@ -298,6 +301,80 @@ def _season_of_year(normal, episodes, work_year):
 
 
 # ------------------------------------------------------------
+# Bloques de emisión de una temporada normal según las marcas finaleType de Sonarr:
+# cada episodio marcado (mitad de temporada, temporada o serie) cierra un bloque.
+# Devuelve listas de filas ordenadas por episodio; sin marcas intermedias queda un
+# único bloque (la temporada entera). Puro, sin I/O.
+# La usan: _season_part y _declared_cour.
+# ------------------------------------------------------------
+def season_blocks(number, episodes):
+    rows = sorted((row for row in episodes if row['season_number'] == number and row['episode_number'] > 0),
+                  key=lambda row: row['episode_number'])
+    blocks, current = [], []
+    for row in rows:
+        current.append(row)
+        if row.get('finale_type'):
+            blocks.append(current)
+            current = []
+    if current:
+        blocks.append(current)
+    return blocks
+
+
+# ------------------------------------------------------------
+# Parte de temporada cubierta por los vídeos: devuelve (primer, último) episodio de
+# la temporada `number` o None. Exige al menos dos vídeos con número legible, sin
+# duplicados, y que el conjunto coincida EXACTAMENTE con un bloque de emisión
+# (season_blocks), por numeración relativa o absoluta. Si el título declara la parte
+# N, solo vale el bloque N, y una numeración 1..k que reinicia en esa parte se
+# traduce a su bloque. Sin marcas de mitad de temporada no hay partes: un pack
+# parcial sin bloques que lo respalden sigue sin temporada. Puro, sin I/O.
+# Usa: episode_number, season_blocks. La usan: _regular_season y _declared_cour.
+# ------------------------------------------------------------
+def _season_part(regular, number, episodes, part=None):
+    numbers = [episode_number(name) for name in regular]
+    if len(numbers) < 2 or any(type(value) is not int for value in numbers) or len(set(numbers)) != len(numbers):
+        return None
+    numbers = set(numbers)
+    blocks = season_blocks(number, episodes)
+    if len(blocks) < 2:
+        return None
+    matches = []
+    for index, block in enumerate(blocks, 1):
+        relative = {row['episode_number'] for row in block}
+        absolute = {row.get('absolute_number') for row in block}
+        restarted = set(range(1, len(block) + 1)) if part == index else None
+        if numbers in (relative, absolute, restarted):
+            matches.append((index, block))
+    if part is not None:
+        matches = [item for item in matches if item[0] == part]
+    if len(matches) != 1:
+        return None
+    block = matches[0][1]
+    return block[0]['episode_number'], block[-1]['episode_number']
+
+
+# ------------------------------------------------------------
+# Temporada N del fansub que Sonarr emite como el bloque N de una sola temporada (dos
+# cours bajo S01): sin temporada oficial N, busca las temporadas normales con al menos
+# N bloques cuyo bloque N coincide EXACTAMENTE con los vídeos (relativa, absoluta o
+# reiniciada 1..k). Exige N ≥ 2 y un único candidato; devuelve (temporada, primer,
+# último) o None. El caller solo la consulta si el título no declara otra parte. Puro.
+# Usa: season_blocks, _season_part. La usa: _regular_season.
+# ------------------------------------------------------------
+def _declared_cour(regular, number, known, episodes):
+    if type(number) is not int or number < 2:
+        return None
+    found = []
+    for season in sorted(known - {0}):
+        if len(season_blocks(season, episodes)) >= number:
+            covered = _season_part(regular, season, episodes, number)
+            if covered is not None:
+                found.append((season, *covered))
+    return found[0] if len(found) == 1 else None
+
+
+# ------------------------------------------------------------
 # Separa un único vídeo regular numerado 00 (prólogo/episodio 0 de los packs
 # 00–12 / 00–25) para tratarlo como contenido especial del pack. Si hay más de un
 # 00 o ningún otro vídeo, no toca nada. Devuelve (regulares, especiales). Puro.
@@ -329,10 +406,13 @@ def _split_episode_zero(regular, specials):
 # published (fecha de la ficha) permite, sin otra evidencia, la temporada que era
 # la única emitida al publicar si los archivos la cubren completa y compatible.
 # work_year (año de la obra en el foro) permite igual la única temporada estrenada ese año.
+# names (nombre y alias de la serie) habilita la parte sin temporada declarada.
+# Una parte de temporada (bloque entre marcas finaleType) devuelve número y rango
+# start/end; la publicación la presenta como SxxEaa-Ebb, nunca como pack completo.
 # Usa: video_evidence, _split_episode_zero, _regular_season, normalize_release. La usan: identity_store.normalized_decision y forum_resolution (anchor_video_coverage, apply_forum).
 # ------------------------------------------------------------
 def resolve_season(title, description, *, seasons, episodes, aliases=(), files=None, hint=None, published=None,
-                   work_year=None):
+                   work_year=None, names=()):
     normalized = normalize_release(title, description)
     regular, extras, specials, file_seasons = video_evidence(files)
     regular, specials = _split_episode_zero(regular, specials)
@@ -355,13 +435,14 @@ def resolve_season(title, description, *, seasons, episodes, aliases=(), files=N
     if mixed and special_release:
         return SeasonResolution(-1, 'conflicto_o_contenido_mixto', True, videos, len(extras))
     resolved = _regular_season(title, normalized, regular, files, file_seasons, known, counts, episodes, aliases,
-                               hint, published, work_year)
+                               hint, published, work_year, names)
     if mixed:
         # Híbrido: solo una temporada normal completa (no parcial) admite especiales añadidos.
         if resolved.number > 0 and len(regular) == counts.get(resolved.number):
             return SeasonResolution(resolved.number, 'temporada_con_especiales', False, videos, len(extras))
         return SeasonResolution(-1, 'conflicto_o_contenido_mixto', True, videos, len(extras))
-    return SeasonResolution(resolved.number, resolved.reason, resolved.review, videos, len(extras))
+    return SeasonResolution(resolved.number, resolved.reason, resolved.review, videos, len(extras),
+                            resolved.start, resolved.end)
 
 
 # ------------------------------------------------------------
@@ -369,28 +450,43 @@ def resolve_season(title, description, *, seasons, episodes, aliases=(), files=N
 # Devuelve SeasonResolution sin recuento de vídeos/extras; el caller los añade.
 # Mismas guardas: alias, foro, declaración y archivos deben coincidir en una sola
 # temporada oficial; packs parciales o numeración ajena quedan en revisión.
-# Usa: alias_seasons, official_season, compatible_files, season_from_complete_numbering, _aired_seasons, _season_of_year, identity.release_coverage_root. La usa: resolve_season.
+# Un pack parcial que coincide con un bloque de emisión de Sonarr se acredita como parte
+# de temporada con su rango (start/end), con o sin temporada declarada. Una temporada N del
+# fansub que Sonarr no tiene se acepta si equivale al bloque N de una temporada (_declared_cour).
+# Usa: alias_seasons, official_season, compatible_files, season_from_complete_numbering, _aired_seasons,
+# _season_of_year, _season_part, _declared_cour, _part_without_declaration, identity.release_coverage_root y
+# identity.release_part_number. La usa: resolve_season.
 # ------------------------------------------------------------
 def _regular_season(title, normalized, regular, files, file_seasons, known, counts, episodes, aliases, hint, published,
-                    work_year=None):
+                    work_year=None, names=()):
     evidence = set(alias_seasons(title, aliases, known, episodes))
     if hint is not None:
         if type(hint) is not int or hint not in known:
             return SeasonResolution(-1, 'foro_sin_equivalencia', True)
         evidence.add(hint)
     declared = normalized.decision.parsed_season
+    cour = None
     for number in ({declared} if declared >= 0 else set()) | file_seasons:
         mapped = official_season(number, known, episodes)
         if mapped is None:
-            return SeasonResolution(-1, 'numeracion_sin_equivalencia', True)
+            cour = (_declared_cour(regular, number, known, episodes)
+                    if release_part_number(title) in (None, number) else None)
+            if cour is None:
+                return SeasonResolution(-1, 'numeracion_sin_equivalencia', True)
+            mapped = cour[0]
         evidence.add(mapped)
     if len(evidence) > 1:
         return SeasonResolution(-1, 'evidencias_incompatibles', True)
+    if cour is not None:
+        return SeasonResolution(cour[0], 'temporada_del_fansub_como_parte', False, start=cour[1], end=cour[2])
     if evidence:
         number = next(iter(evidence))
         if number > 0 and not regular and release_coverage_root(title) is not None:
             return SeasonResolution(-1, 'parte_sin_archivos_verificables', True)
         if number > 0 and files is not None and regular and counts.get(number) and len(regular) != counts[number]:
+            covered = _season_part(regular, number, episodes, release_part_number(title))
+            if covered is not None:
+                return SeasonResolution(number, 'parte_de_temporada', False, start=covered[0], end=covered[1])
             return SeasonResolution(-1, 'pack_parcial_o_sobrantes', True)
         if regular and counts.get(number) and not compatible_files(regular, number, episodes):
             return SeasonResolution(-1, 'archivos_incompatibles', True)
@@ -410,4 +506,37 @@ def _regular_season(title, normalized, regular, files, file_seasons, known, coun
         number = _season_of_year(normal, episodes, work_year)
         if number is not None and regular and counts.get(number) == len(regular) and compatible_files(regular, number, episodes):
             return SeasonResolution(number, 'temporada_por_ano_de_obra', False)
+    part = _part_without_declaration(title, regular, normal, episodes, names)
+    if part is not None:
+        return SeasonResolution(part[0], 'parte_por_bloque_unico', False, start=part[1], end=part[2])
     return SeasonResolution(-1, 'sin_evidencia_suficiente', False)
+
+
+# ------------------------------------------------------------
+# Sin temporada declarada ni otra evidencia: la única temporada normal en la que los
+# vídeos forman exactamente un bloque de emisión (_season_part). Se abstiene si hay
+# varias candidatas o si los números coinciden con una temporada COMPLETA de otra
+# temporada (eso es una temporada entera, no una parte). Exige además que el título,
+# sin sufijo de parte, sea exactamente el nombre de la serie o uno de sus alias
+# (`names`): un subtítulo propio (montaje del director, película, spin-off) no es un
+# bloque de emisión de la serie. Sin nombres se abstiene. Devuelve (temporada,
+# inicio, fin) o None. Puro, sin I/O.
+# Usa: _season_part, episode_number, release_part_number, release_coverage_root,
+# identity_title, title_key. La usa: _regular_season.
+# ------------------------------------------------------------
+def _part_without_declaration(title, regular, normal, episodes, names):
+    root = title_key(release_coverage_root(title) or identity_title(title))
+    if not root or root not in {title_key(name) for name in names if isinstance(name, str)}:
+        return None
+    numbers = {episode_number(name) for name in regular}
+    for season in normal:
+        full = {row['episode_number'] for row in episodes if row['season_number'] == season and row['episode_number'] > 0}
+        if full and numbers == full:
+            return None
+    part = release_part_number(title)
+    found = [(season, covered) for season in sorted(normal)
+             if (covered := _season_part(regular, season, episodes, part)) is not None]
+    if len(found) != 1:
+        return None
+    season, covered = found[0]
+    return season, covered[0], covered[1]

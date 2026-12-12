@@ -458,6 +458,18 @@ def release_coverage_root(title):
 
 
 # ------------------------------------------------------------
+# Número de parte/cour declarado en el sufijo de cobertura del título («Part 2»,
+# «Temporada 3 - Parte 2», «Cour 2»). Los arcos no cuentan: no equivalen a bloques
+# de emisión. Devuelve int > 0 o None. Puro, sin I/O.
+# Usa: identity_title, _COVERAGE_SUFFIX. La usa: season_resolution._regular_season.
+# ------------------------------------------------------------
+def release_part_number(title):
+    suffix = _COVERAGE_SUFFIX.search(identity_title(title))
+    found = re.match(r'[\s\-–—:]*(?:parte|part|cour)\s+(\d{1,3})', suffix.group(), re.I) if suffix else None
+    return int(found.group(1)) if found and int(found.group(1)) > 0 else None
+
+
+# ------------------------------------------------------------
 # Último recurso puro para raíz distintiva antes de ':' o guion espaciado.
 # Exige nombre/alias exacto, >=5 letras útiles y ningún número/material especial
 # eliminado. Conserva todas las identidades exactas para que un empate no elija;

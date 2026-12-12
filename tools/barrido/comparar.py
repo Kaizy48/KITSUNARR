@@ -5,7 +5,8 @@ Subcomandos:
   precision P.json P.db    vínculos sin raíz exacta con el nombre/alias de Sonarr (para revisión manual)
   motivos P.json P.log     fichas vinculadas sin temporada agrupadas por motivo del resolvedor
   metricas P.json [--db D] fichas, con TVDB y con temporada; con --db separa las fichas de solo audio
-                           (descriptivas, no publicables en Torznab) y las excluye del denominador
+                           (descriptivas, no publicables en Torznab), las excluye del denominador y
+                           divide la temporada en completa y parte de temporada (rango cubierto)
 
 `precision` consulta la biblioteca de Sonarr solo con GET (--sonarr-url, --sonarr-key o
 KITSUNARR_BARRIDO_SONARR_KEY). Nada escribe en Sonarr ni en el tracker.
@@ -40,19 +41,34 @@ def cargar(path):
 
 # ------------------------------------------------------------
 # Métricas del objetivo: fichas, con TVDB, con temporada (≥0) y porcentajes. Con `audio` (conjunto
-# de GUID de solo audio) esas fichas salen del cálculo y se cuentan aparte. Pura.
-# La usa: main.
+# de GUID de solo audio) esas fichas salen del cálculo y se cuentan aparte; con `parts` (GUID con
+# rango cubierto) la temporada se divide en completa y parte de temporada. Pura. La usa: main.
 # ------------------------------------------------------------
-def metricas(data, audio=frozenset()):
-    rows = [r for g, r in data.items() if g not in audio]
-    linked = [r for r in rows if r['tvdb']]
-    seasons = sum(r['temporada'] >= 0 for r in linked)
+def metricas(data, audio=frozenset(), parts=None):
+    rows = {g: r for g, r in data.items() if g not in audio}
+    linked = {g: r for g, r in rows.items() if r['tvdb']}
+    seasons = sum(r['temporada'] >= 0 for r in linked.values())
     result = dict(fichas=len(rows), tvdb=len(linked), temporada=seasons,
                   pct_tvdb=round(100 * len(linked) / len(rows), 2) if rows else None,
                   pct_temporada=round(100 * seasons / len(linked), 2) if linked else None)
     if audio:
         result['solo_audio_excluidas'] = len(set(audio) & set(data))
+    if parts is not None:
+        partial = sum(1 for g, r in linked.items() if r['temporada'] >= 0 and g in parts)
+        result.update(temporada_completa=seasons - partial, parte_de_temporada=partial)
     return result
+
+
+# ------------------------------------------------------------
+# GUID con rango cubierto (parte de temporada o episodio concreto) en la SQLite de salida, en solo
+# lectura. Una captura sin la columna (anterior a 0.7.0) devuelve conjunto vacío. La usa: main.
+# ------------------------------------------------------------
+def partes(db_path):
+    db = sqlite3.connect(Path(db_path).resolve().as_uri() + '?mode=ro', uri=True)
+    try:
+        return {guid for (guid,) in db.execute('select guid from torrentcache where covered_episode_start is not null')}
+    except sqlite3.OperationalError:
+        return set()
 
 
 # ------------------------------------------------------------
@@ -132,7 +148,7 @@ def motivos(data, log_path):
 
 # ------------------------------------------------------------
 # CLI de los cuatro subcomandos; imprime texto plano para pegar en informes.
-# Usa: cargar, diff, metricas, motivos, precision, solo_audio.
+# Usa: cargar, diff, metricas, motivos, partes, precision, solo_audio.
 # ------------------------------------------------------------
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -167,7 +183,8 @@ def main():
                 print('  ', *row, sep=' | ')
     else:
         audio = solo_audio(args.db) if args.db else frozenset()
-        print(json.dumps(metricas(cargar(args.proyeccion), audio), ensure_ascii=False))
+        parts = partes(args.db) if args.db else None
+        print(json.dumps(metricas(cargar(args.proyeccion), audio, parts), ensure_ascii=False))
 
 
 if __name__ == '__main__':

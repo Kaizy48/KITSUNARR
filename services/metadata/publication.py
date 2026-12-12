@@ -81,9 +81,15 @@ def canonical_name(value):
 # que `Nombre [tvdb-N] [S01]` se leía como episodio 100/365 si el nombre o el
 # fansub llevaba cifras. `Nombre S01 [...]` encaja antes en su regex de pack.
 # No consulta SQL/red ni cambia argumentos, archivo torrent o campos persistidos.
-# Usa: marker_number, technical_blocks, canonical_name. La usan: torznab (título Torznab), ui/torrents y presentation.
+# Una parte de temporada (episodes=(inicio, fin)) sale como rango multiepisodio
+# `S01E13-E25` (con la E repetida: `S01E13-25` Sonarr lo lee como E13 + absoluto 25)
+# o `S00E04` si es un solo episodio; nunca como pack `S01`, que Sonarr tomaría como
+# temporada completa.
+# Usa: marker_number, technical_blocks, canonical_name, season_marker. La usan: torznab (título
+# Torznab), ui/torrents y presentation.
 # ------------------------------------------------------------
-def compose_publication_title(original_title, enriched_title, tvdb_id=None, season=None, *, canonical=None):
+def compose_publication_title(original_title, enriched_title, tvdb_id=None, season=None, *, canonical=None,
+                              episodes=None):
     source = _GENERATED.sub('', enriched_title or '').strip()
     base = _GENERATED.sub('', original_title or source).strip()
     identifier = marker_number(tvdb_id)
@@ -105,12 +111,29 @@ def compose_publication_title(original_title, enriched_title, tvdb_id=None, seas
             base = f'{label.group(1)} {base}'
     elif label and label.group(1).casefold() not in base.casefold():
         base = f'{label.group(1)} {base}'
-    number = marker_number(season)
-    if number is not None:
-        base += f' S{number:02d}'
+    marker = season_marker(season, episodes)
+    if marker:
+        base += f' {marker}'
     if identifier:
         base += f' [tvdb-{identifier}]'
     return ' '.join([base, *blocks]).strip()
+
+
+# ------------------------------------------------------------
+# Marcador de temporada publicable: `S01` para temporada completa, `S01E13-E25` para
+# una parte (rango con la E repetida) o `S00E04` para un episodio. Un rango inválido
+# o incompleto se ignora y queda la temporada sola: nunca se inventa cobertura.
+# Devuelve '' si no hay temporada válida. Puro.
+# Usa: marker_number. La usan: compose_publication_title y canonical_display_title.
+# ------------------------------------------------------------
+def season_marker(season, episodes=None):
+    number = marker_number(season)
+    if number is None:
+        return ''
+    start, end = (episodes if isinstance(episodes, (tuple, list)) and len(episodes) == 2 else (None, None))
+    if type(start) is int and type(end) is int and 0 <= start <= end:
+        return f'S{number:02d}E{start:02d}' + (f'-E{end:02d}' if end != start else '')
+    return f'S{number:02d}'
 
 
 # ------------------------------------------------------------
@@ -226,11 +249,12 @@ def sonarr_parser_title(title, *, tracker_metadata=None, tags=None, has_tags_ove
 # Nombre visible WebUI: canónico acreditado y temporada vigente, sin fansub ni
 # bloques técnicos. Mantiene corchetes del nombre oficial; desconocida omite S.
 # None si no hay nombre canónico, para conservar fallback tracker/manual legacy.
-# Puro, depende de canonical_name/marker_number y no asigna identidad/temporada.
+# Puro, depende de canonical_name/season_marker y no asigna identidad/temporada.
+# Una parte de temporada muestra su rango (`S01E13-E25`). La usa: presentation.
 # ------------------------------------------------------------
-def canonical_display_title(canonical, season):
+def canonical_display_title(canonical, season, episodes=None):
     name = canonical_name(canonical)
     if not name:
         return None
-    number = marker_number(season)
-    return name + (f' S{number:02d}' if number is not None else '')
+    marker = season_marker(season, episodes)
+    return name + (f' {marker}' if marker else '')

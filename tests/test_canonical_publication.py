@@ -120,6 +120,28 @@ class CanonicalFormatTests(unittest.TestCase):
                 self.assertNotIn('[S0', title)
 
     # ------------------------------------------------------------
+    # Parte de temporada: rango multiepisodio con la E repetida (`S01E13-E25`), un
+    # episodio suelto `S00E04`; un rango roto se ignora y queda la temporada. El XML
+    # anuncia los episodios del rango y la búsqueda compara el episodio pedido con él.
+    # ------------------------------------------------------------
+    def test_season_part_publication_and_search(self):
+        title = compose_publication_title(PREFIX + 'Alias', PREFIX + 'Alias [MKV]', 405920, 1,
+                                          canonical='SPY x FAMILY', episodes=(13, 25))
+        self.assertEqual(title, PREFIX + 'SPY x FAMILY S01E13-E25 [tvdb-405920] [MKV]')
+        self.assertEqual(canonical_display_title('SPY x FAMILY', 0, (4, 4)), 'SPY x FAMILY S00E04')
+        for broken in ((25, 13), (13,), ('13', 25), None):
+            self.assertEqual(canonical_display_title('Serie', 1, broken), 'Serie S01')
+        row = dict(guid='x', size_bytes=4096, original_title=PREFIX + 'Alias Part 2', title=title,
+                   parsed_season=1, covered_episodes=[13, 25], tvdb_id='405920', confirmed_tvdb_id=405920,
+                   normalization_status='ready', season_evaluated=True)
+        item = ET.fromstring(torznab.generate_torznab_xml([row], '')).find('./channel/item')
+        values = [(node.get('name'), node.get('value')) for node in item.findall('tz:attr', NS)]
+        self.assertEqual([value for key, value in values if key == 'episode'], [str(i) for i in range(13, 26)])
+        self.assertTrue(matches_search(row, SearchContext(tvdb_id=405920, season=1, episode=13)))
+        self.assertFalse(matches_search(row, SearchContext(tvdb_id=405920, season=1, episode=1)))
+        self.assertTrue(matches_search(row, SearchContext(tvdb_id=405920, season=1)))
+
+    # ------------------------------------------------------------
     # Corchetes legítimos, Unicode y delimitadores HTML/XML del nombre oficial
     # no se eliminan ni ejecutan; marcadores obsoletos se sustituyen una sola vez.
     # Sin snapshot utilizable, canónico acreditado sigue siendo publicable.

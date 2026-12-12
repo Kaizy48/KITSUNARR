@@ -123,6 +123,37 @@ cubren todos sus episodios. Si los mismos números también encajan en parte
 de otra temporada, se deja pendiente. Los rótulos de arco o parte acreditan
 la serie por su raíz exacta y la cobertura se comprueba por separado.
 
+### Partes de temporada
+
+Sonarr marca en cada episodio el final de un bloque emitido (`finaleType`:
+`midseason`, `season` o `series`), que se guarda como `Episode.finale_type`. Cada
+marca cierra un bloque, así que una temporada de dos cours tiene dos bloques. Un pack
+parcial se acredita como **parte de temporada** solo si sus vídeos forman
+exactamente uno de esos bloques, por numeración relativa o absoluta:
+
+- Con temporada declarada (título, archivos, alias o foro), el motivo es
+  `parte_de_temporada`. Si el título dice «Part/Parte/Cour N», solo vale el bloque N,
+  y una numeración que reinicia en 1 dentro de la parte se traduce a ese bloque.
+- Sin temporada declarada, `parte_por_bloque_unico` exige que el título, sin el
+  sufijo de parte, sea el nombre exacto de la serie o uno de sus alias, y que el
+  bloque sea el único posible. Un subtítulo propio (montaje, película, spin-off) o
+  unos números que forman otra temporada completa se abstienen.
+- Una temporada sin marcas intermedias no tiene partes: un pack parcial sigue
+  pendiente (`pack_parcial_o_sobrantes`).
+- Si el fansub declara una temporada N que Sonarr no tiene (dos cours emitidos bajo
+  S01), `temporada_del_fansub_como_parte` la acepta como el bloque N de una única
+  temporada cuando los vídeos coinciden exactamente con ese bloque (numeración
+  relativa, absoluta o reiniciada). Exige N ≥ 2, un único candidato y, si el título
+  declara también una parte, que sea la misma N.
+
+La ficha guarda la temporada y el rango cubierto (`covered_episode_start/end`).
+Torznab la publica como rango multiepisodio `Nombre S01E13-E25 [tvdb-N]`, con la E
+repetida (`S01E13-25` lo lee Sonarr como episodio 13 y absoluto 25), anuncia esos
+episodios en los atributos y la búsqueda compara el episodio pedido con el rango.
+Nunca se publica una parte como pack `S01`, que Sonarr tomaría como temporada
+completa. Dos partes complementarias no se solapan, así que Sonarr puede aceptar las
+dos. Cambiar la temporada a mano descarta el rango automático.
+
 Decisiones manuales, hash, bytes originales, snapshot y datos qBittorrent se conservan.
 Los logs por GUID incluyen temporada calculada, motivo, vídeos, extras y revisión;
 el evento de estado persistido del runner acredita el resultado del commit.

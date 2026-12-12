@@ -363,6 +363,8 @@ def release_numbers(title):
 # identidad ni temporada a la ficha. Absoluto no se compara con episodio normal
 # salvo correspondencia local Sonarr de la MISMA serie. Sin SQL/red/mutaciones.
 # Usa la misma temporada efectiva que XML, sin resucitar evidencia rechazada.
+# Una parte de temporada compara el episodio pedido con su rango acreditado.
+# Usa: release_numbers, effective_season_range, covered_episode_range. La usa: torznab.
 # ------------------------------------------------------------
 def matches_search(item, context):
     known_id = item.get("confirmed_tvdb_id")
@@ -370,6 +372,9 @@ def matches_search(item, context):
         return False
     _, episodes = release_numbers(item.get("original_title") or item.get("title") or "")
     seasons = effective_season_range(item)
+    covered = covered_episode_range(item)
+    if covered is not None and seasons and seasons[0] == seasons[1]:
+        episodes = (covered,)
     if context.season is not None and seasons and not seasons[0] <= context.season <= seasons[1]:
         return False
     if context.episode is not None and episodes and not any(a <= context.episode <= b for a, b in episodes):
@@ -379,6 +384,22 @@ def matches_search(item, context):
                    for season, episode in context.episode_targets)
     # Fecha daily desconocida: no comparar con fecha de publicación del torrent.
     return True
+
+
+# ------------------------------------------------------------
+# Rango de episodios acreditado de una parte de temporada (covered_episodes del
+# resultado proyectado) como (inicio, fin), solo si acompaña a una temporada vigente
+# positiva y es coherente; None en cualquier otro caso. Puro.
+# Usa: effective_season_range. La usan: matches_search y torznab._published_episodes.
+# ------------------------------------------------------------
+def covered_episode_range(item):
+    covered = item.get('covered_episodes')
+    parsed = item.get('parsed_season')
+    if (not isinstance(covered, (list, tuple)) or len(covered) != 2 or type(parsed) is not int or parsed < 0
+            or item.get('normalization_status') == 'blocked'):
+        return None
+    start, end = covered
+    return (start, end) if type(start) is int and type(end) is int and 0 <= start <= end else None
 
 
 # ------------------------------------------------------------

@@ -27,7 +27,7 @@ from services.metadata.season_resolution import audio_only_snapshot
 from services.metadata.search_jobs import SearchJobs, SearchBusy, search_key, page_key
 from services.metadata.search import (
     SearchError, SEARCH_SECONDS, parse_search, resolve_search,
-    matches_search, search_context_indexer, release_numbers, effective_season_range,
+    matches_search, search_context_indexer, release_numbers, effective_season_range, covered_episode_range,
 )
 
 router = APIRouter(prefix="/api", tags=["Torznab"])
@@ -63,6 +63,19 @@ def _extract_episodes(title: str) -> list[int]:
     if sum(end - start + 1 for start, end in ranges) > 64:
         return []
     return sorted({value for start, end in ranges for value in range(start, end + 1)})
+
+
+# ------------------------------------------------------------
+# Episodios anunciados en los atributos Torznab de un resultado: el rango acreditado
+# de una parte de temporada (covered_episodes) si existe y es razonable (<=64);
+# si no, los que _extract_episodes lee del título original. Puro.
+# Usa: _extract_episodes, search.covered_episode_range. La usa: generate_torznab_xml.
+# ------------------------------------------------------------
+def _published_episodes(item) -> list[int]:
+    covered = covered_episode_range(item)
+    if covered is not None:
+        return list(range(covered[0], covered[1] + 1)) if covered[1] - covered[0] < 64 else []
+    return _extract_episodes(item.get('original_title') or item.get('title', ''))
 
 
 # ------------------------------------------------------------
@@ -218,7 +231,7 @@ def generate_torznab_xml(torrents: list, query: str, *, offset=None, total=None)
         for s in seasons:
             extra_attrs += f'\n            <torznab:attr name="season" value="{_xml_attr(s)}" />'
 
-        for ep in _extract_episodes(t.get('original_title') or t.get('title', '')):
+        for ep in _published_episodes(t):
             extra_attrs += f'\n            <torznab:attr name="episode" value="{_xml_attr(ep)}" />'
 
         tags = t.get('tags')
@@ -338,6 +351,7 @@ def _upsert_and_enrich_torznab_result(
         result["freeleech_until"] = db_t.freeleech_until
         result["tracker_freeleech"] = db_t.tracker_freeleech
         result["parsed_season"] = projected.get("parsed_season", db_t.parsed_season)
+        result["covered_episodes"] = projected.get("covered_episodes")
         result["info_hash"] = db_t.info_hash
         result["tags"] = db_t.tags_override if db_t.tags_override is not None else db_t.tags
         result["has_tags_override"] = db_t.tags_override is not None
@@ -387,6 +401,7 @@ def _refresh_torznab_results(results):
             result['tvdb_id'] = identifier
             result['confirmed_tvdb_id'] = _safe_int(identifier) if projected.get('metadata_source') == 'sonarr' else None
             result['parsed_season'] = projected.get('parsed_season', row.parsed_season)
+            result['covered_episodes'] = projected.get('covered_episodes')
             result['normalization_source'] = row.normalization_source
             result['normalization_status'] = row.normalization_status
             result['season_evaluated'] = bool(row.normalization_updated_at or row.normalization_source == 'manual')

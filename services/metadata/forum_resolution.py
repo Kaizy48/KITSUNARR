@@ -258,6 +258,7 @@ def apply_forum(engine, guid, *, anchor_guid=None):
             if row.normalization_source != 'manual':
                 row.normalization_status = 'pending'
                 row.parsed_season = -1
+                row.covered_episode_start = row.covered_episode_end = None
             session.add(row)
             session.flush()
         if row.normalization_source == 'manual':
@@ -314,7 +315,8 @@ def apply_forum(engine, guid, *, anchor_guid=None):
             return False
         apply_normalization_decision(session, guid, NormalizationDecision(
             normalized_title=release_title(title, canonical=catalog[0].title, season=result.number),
-            parsed_season=result.number, source='automatic'))
+            parsed_season=result.number, source='automatic',
+            covered_episode_start=result.start, covered_episode_end=result.end))
         session.refresh(row)
         record = session.get(TorrentForumEvidence, guid) or TorrentForumEvidence(torrent_guid=guid,
             anchor_guid=anchor.guid, series_id=catalog[0].id, source_token='', target_token='', catalog_token='', reason=reason)
@@ -370,6 +372,7 @@ def revalidate_derived(engine):
                     row.normalization_status = 'pending'
                     row.normalization_next_retry_at = None
                     row.parsed_season = -1
+                    row.covered_episode_start = row.covered_episode_end = None
                 row.identity_input_revision += 1
                 session.add(row)
                 session.delete(evidence)

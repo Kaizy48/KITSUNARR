@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 # nullable que el modelo tiene y la copia no (p. ej. capturas tomadas antes de un cambio de
 # esquema). Solo trabaja sobre la copia del replay, nunca sobre una base de la aplicación, que
 # sigue exigiendo instalación limpia. Una columna obligatoria ausente aborta: no se inventa valor.
-# Usa: SQLModel.metadata (modelos registrados). La usa: preparar.
+# Usa: SQLModel.metadata (modelos registrados). La usan: preparar e informe.generar.
 # ------------------------------------------------------------
 def ajustar_esquema(db_path):
     from sqlmodel import SQLModel

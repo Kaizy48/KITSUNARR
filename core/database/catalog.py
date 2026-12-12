@@ -90,7 +90,8 @@ def apply_identity_decision(session: Session, torrent_guid: str, decision: Ident
 
 
 # ------------------------------------------------------------
-# Aplica título/temporada normalizados y devuelve si escribió. Recibe una
+# Aplica título/temporada normalizados (con el rango cubierto de una parte de
+# temporada) y devuelve si escribió. Recibe una
 # Session, GUID y DTO; conserva una elección manual ante escrituras automáticas.
 # No toca snapshot, título Torznab legacy, identidad, arte ni telemetría. No
 # confirma ni hace red; validación/SQL se propagan al caller para rollback.
@@ -104,6 +105,8 @@ def apply_normalization_decision(session: Session, torrent_guid: str, decision: 
     result = session.execute(statement.values(
         normalized_title=decision.normalized_title,
         parsed_season=decision.parsed_season,
+        covered_episode_start=decision.covered_episode_start,
+        covered_episode_end=decision.covered_episode_end,
         normalization_source=decision.source,
         normalization_status="ready" if decision.normalized_title is not None else "pending",
         normalization_updated_at=datetime.now(timezone.utc).replace(tzinfo=None),

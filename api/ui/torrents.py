@@ -335,7 +335,7 @@ def _enrich_torrent_for_ui(t: TorrentCache) -> dict:
     item.setdefault('display_title', None)
     if 'publication_title' not in item:
         item['publication_title'] = compose_publication_title(t.original_title,
-            t.enriched_title, season=item.get('parsed_season'))
+            t.enriched_title, season=item.get('parsed_season'), episodes=item.get('covered_episodes'))
     item["tracker_description"] = t.description
     item["tracker_tags"] = t.tags
     item["has_description_override"] = t.description_override is not None
@@ -583,6 +583,9 @@ def _save_cache_edit(db_engine, guid, data, *, snapshot=None, staged=None, inval
             apply_normalization_decision(session, guid, NormalizationDecision(
                 normalized_title=(clean_release_text(data.ai_translated_title) if data.ai_translated_title is not None else None) if "ai_translated_title" in provided else t.normalized_title,
                 parsed_season=data.parsed_season if "parsed_season" in provided else t.parsed_season,
+                # Cambiar la temporada a mano descarta el rango automático de una parte.
+                covered_episode_start=None if "parsed_season" in provided else t.covered_episode_start,
+                covered_episode_end=None if "parsed_season" in provided else t.covered_episode_end,
                 source="manual"))
             session.refresh(t)
         if "tvdb_id" in provided:
