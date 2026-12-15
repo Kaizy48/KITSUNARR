@@ -387,23 +387,44 @@ class EndpointSupervisorTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIsNotNone(session.get(TorrentCache, 'UNF-2'))
 
     # ------------------------------------------------------------
-    # Dos episodios del mismo pack comparten productor, sin perder filtros de
-    # cada respuesta. Página posterior usa ventana inicial aunque llegue otra
-    # ficha durante el raspado; offset0 permite refrescar el conjunto observado.
+    # Peticiones de episodio: la primera lanza una única búsqueda de la
+    # serie en segundo plano; las siguientes esperan un margen corto, responden
+    # desde la caché como parciales y no vuelven al tracker, tampoco al terminar.
     # ------------------------------------------------------------
-    async def test_episode_requests_share_work_and_offsets_freeze_guids(self):
-        first = await self.request(t='tvsearch', season='1', ep='1', limit='1')
+    async def test_episode_requests_share_one_series_search(self):
+        self.enterContext(patch.dict(torznab._series_refresh, clear=True))
+        self.enterContext(patch.object(torznab, 'EPISODE_HOLD_SECONDS', .05))
+        first = await self.request(t='tvsearch', tvdbid='101', season='1', ep='3')
         self.assertEqual(first.status_code, 200)
-        other = await self.request(t='tvsearch', season='1', ep='2', limit='1')
+        await self.committed.wait()
+        second = await self.request(t='tvsearch', tvdbid='101', season='1', ep='4')
+        self.assertEqual((second.status_code, self.calls), (200, 1))
+        self.assertEqual(second.headers['x-kitsunarr-partial'], 'true')
+        task = next(iter(torznab._series_refresh.values()))[1]
+        self.release.set()
+        await task
+        # Terminada y reciente: más episodios no vuelven al tracker.
+        third = await self.request(t='tvsearch', tvdbid='101', season='1', ep='5')
+        self.assertEqual((third.headers['x-kitsunarr-partial'], self.calls), ('false', 1))
+
+    # ------------------------------------------------------------
+    # Dos peticiones de la misma temporada comparten productor. Página posterior
+    # usa ventana inicial aunque llegue otra ficha durante el raspado; offset0
+    # refresca el conjunto observado.
+    # ------------------------------------------------------------
+    async def test_season_requests_share_work_and_offsets_freeze_guids(self):
+        first = await self.request(t='tvsearch', season='1', limit='1')
+        self.assertEqual(first.status_code, 200)
+        other = await self.request(t='tvsearch', season='1', limit='1')
         self.assertEqual(other.status_code, 200)
         self.assertEqual(self.calls, 1)
         task = next(iter(self.jobs._jobs.values())).task
         self.release.set()
         await task
-        page = await self.request(t='tvsearch', season='1', ep='1', limit='1', offset='1')
+        page = await self.request(t='tvsearch', season='1', limit='1', offset='1')
         self.assertEqual(self.calls, 1)
         self.assertEqual(len(ET.fromstring(page.body).findall('./channel/item')), 0)
-        fresh = await self.request(t='tvsearch', season='1', ep='1')
+        fresh = await self.request(t='tvsearch', season='1')
         self.assertEqual(len(ET.fromstring(fresh.body).findall('./channel/item')), 2)
 
     # ------------------------------------------------------------

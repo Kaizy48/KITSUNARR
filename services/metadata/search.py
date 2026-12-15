@@ -257,6 +257,34 @@ def search_names(query, title, aliases):
     return tuple(names)
 
 
+# Marca de episodio al final de un texto de búsqueda: SxxEyy[-Ezz], «S3 10» o un
+# número suelto (absoluto de anime). El texto anterior queda en el grupo base.
+_EPISODE_TEXT = re.compile(r'^(?P<base>.*?\S)\s+(?:(?P<marked>S\d{1,2}E\d{1,4}(?:-?E?\d{1,4})?|S\d{1,2}\s+E?\d{1,4})'
+                           r'|(?P<number>E?\d{1,4}))$', re.I)
+
+
+# ------------------------------------------------------------
+# Decide si una petición Torznab pide episodios sueltos. El tracker solo publica
+# temporadas completas, partes y especiales, así que estas consultas no se envían
+# a él. Devuelve (es_episodio, base) donde base es el título sin la marca final
+# (o None):
+# - parámetros ep, número absoluto o fecha daily → episodio sin base;
+# - texto con SxxEyy o «Sx N» al final → episodio con base;
+# - texto con un número suelto al final → solo candidato (False, base): el caller
+#   lo confirma si la base es una serie de la biblioteca y el texto completo no.
+# La búsqueda literal de la WebUI nunca es episodio. Pura. La usa torznab_endpoint.
+# ------------------------------------------------------------
+def episode_request(context):
+    if context.interactive:
+        return False, None
+    if context.episode is not None or context.absolute_episode is not None or context.air_date is not None:
+        return True, None
+    match = _EPISODE_TEXT.match(' '.join((context.text or '').split()))
+    if not match:
+        return False, None
+    return bool(match['marked']), match['base']
+
+
 # ------------------------------------------------------------
 # True si el nombre contiene alguna letra latina. Un nombre solo en japonés,
 # chino o cirílico no coincide con las fichas como frase y, como consulta

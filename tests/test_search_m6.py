@@ -4,6 +4,7 @@ import asyncio
 import tempfile
 import unittest
 import httpx
+from dataclasses import replace
 from datetime import date, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -202,7 +203,7 @@ class SearchIntegrationTests(unittest.IsolatedAsyncioTestCase):
     # ------------------------------------------------------------
     async def test_endpoint_pagination_bytes_and_provisional_identity(self):
         rows = [{'guid': f'UNF-{i}', 'title': 'Anime S02E03', 'size_bytes': 4096, 'scraped_from_tracker': True} for i in range(3)]
-        response, remote = await self.request({'t': 'tvsearch', 'tvdbid': '101', 'q': '15', 'offset': '1', 'limit': '1'}, rows)
+        response, remote = await self.request({'t': 'tvsearch', 'tvdbid': '101', 'season': '2', 'offset': '1', 'limit': '1'}, rows)
         self.assertEqual(response.status_code, 200)
         remote.assert_awaited_once_with('Anime Canonical', '')
         root = ET.fromstring(response.body)
@@ -210,6 +211,41 @@ class SearchIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(root.findall('./channel/item')), 1)
         self.assertEqual(root.find('./channel/tz:response', ns).attrib, {'offset': '1', 'total': '3'})
         self.assertIsNone(root.find('./channel/item/tz:attr[@name="tvdbid"]', ns))
+
+    # ------------------------------------------------------------
+    # Episodios sueltos (ep, absoluto o «Título S3 10») se responden desde la caché:
+    # el tracker solo tiene temporadas, partes y especiales y no se le consulta.
+    # ------------------------------------------------------------
+    async def test_episode_requests_do_not_reach_tracker(self):
+        rows = [{'guid': 'UNF-1', 'title': 'Anime S02E03', 'size_bytes': 4096, 'scraped_from_tracker': True}]
+        for params in ({'t': 'tvsearch', 'tvdbid': '101', 'season': '2', 'ep': '3'},
+                       {'t': 'tvsearch', 'tvdbid': '101', 'q': '15'},
+                       {'t': 'search', 'q': 'Anime S2 3'},
+                       {'t': 'search', 'q': 'Anime S02E03'}):
+            response, remote = await self.request(params, rows)
+            self.assertEqual(response.status_code, 200, params)
+            remote.assert_not_awaited()
+
+    # ------------------------------------------------------------
+    # 0.6.1: «Nombre 02» cuya base resuelve la misma serie es un episodio; si el
+    # texto completo es un nombre/alias de la serie («Título 100») o la base
+    # resuelve otra serie, sigue siendo un título.
+    # ------------------------------------------------------------
+    async def test_trailing_number_of_same_series_is_episode(self):
+        full = SimpleNamespace(obvious_id=7, candidates=[SimpleNamespace(tvdb_id=7, title='Hero Academy',
+                                                                         aliases=['Psycho Title 100'])])
+        base_id = [7]
+
+        # Resolución local simulada de la base: devuelve la serie indicada por base_id.
+        async def resolve(context, *args):
+            return SimpleNamespace(query_candidates=SimpleNamespace(obvious_id=base_id[0]))
+        with patch.object(torznab, 'resolve_search', side_effect=resolve):
+            for text, expected in (('Hero Academy 02', (True, 7)), ('Psycho Title 100', (False, None))):
+                context = replace(parse_search({'t': 'search', 'q': text}), query_candidates=full)
+                self.assertEqual(await torznab._episode_scope(context, None), expected, text)
+            base_id[0] = 8
+            context = replace(parse_search({'t': 'search', 'q': 'Hero Academy 02'}), query_candidates=full)
+            self.assertEqual(await torznab._episode_scope(context, None), (False, None))
 
     # ------------------------------------------------------------
     # Fallo total no se presenta como feed vacío válido; categorías ajenas no
