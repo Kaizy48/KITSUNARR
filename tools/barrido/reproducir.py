@@ -27,7 +27,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 # Adapta la COPIA temporal de una captura antigua al esquema actual del código: añade las columnas
 # nullable que el modelo tiene y la copia no (p. ej. capturas tomadas antes de un cambio de
 # esquema). Solo trabaja sobre la copia del replay, nunca sobre una base de la aplicación, que
-# sigue exigiendo instalación limpia. Una columna obligatoria ausente aborta: no se inventa valor.
+# sigue exigiendo instalación limpia. Una columna obligatoria ausente aborta salvo que el modelo
+# declare un valor por defecto escalar: no se inventa valor.
 # Usa: SQLModel.metadata (modelos registrados). La usan: preparar e informe.generar.
 # ------------------------------------------------------------
 def ajustar_esquema(db_path):
@@ -42,10 +43,14 @@ def ajustar_esquema(db_path):
             for column in table.columns:
                 if column.name in present:
                     continue
-                if not column.nullable:
+                default = getattr(column.default, 'arg', None)
+                scalar = isinstance(default, (int, float, str)) and not isinstance(default, bool)
+                if not column.nullable and not scalar:
                     raise SystemExit(f'La captura no tiene la columna obligatoria {table.name}.{column.name}.')
+                # Una columna obligatoria con valor por defecto escalar declarado se añade con ese valor.
+                suffix = f' not null default {default!r}' if not column.nullable else ''
                 db.execute(f'alter table "{table.name}" add column "{column.name}" '
-                           f'{column.type.compile(dialect=db_dialect())}')
+                           f'{column.type.compile(dialect=db_dialect())}{suffix}')
         db.commit()
 
 
