@@ -23,6 +23,12 @@ from core.app.indexers.base import IndexerSearchError, IndexerResultError, Searc
 from core.database.models import TorrentCache
 from core.app.logger import logger
 from core.app.indexers.base import BaseIndexer
+from core.app.indexers.availability import (
+    TrackerQueryRejected,
+    TrackerUnavailable,
+    availability,
+    has_site_chrome,
+)
 from core.app.indexers.snapshots import (
     InvalidTrackerSnapshot,
     TrackerFileEntry,
@@ -1052,7 +1058,7 @@ class UnionFansubIndexer(BaseIndexer):
             headers["Cookie"] = cookie_string
             headers["Host"] = "torrent.unionfansub.com"
             try:
-                response = await paced_get(client,
+                response = await self._tracker_get(client,
                     filelist_url,
                     headers=headers,
                     timeout=30.0,
@@ -1151,6 +1157,10 @@ class UnionFansubIndexer(BaseIndexer):
     # devuelve False ante redirects, login servido con 200 o errores de
     # red y depende de _is_authenticated_tracker_page para la estructura.
     # paced_get comparte el ritmo de raspado incluso durante pruebas de conexión.
+    # Actualiza `availability`: error de red, 5xx o página sin el marco del sitio
+    # (y sin formulario de login) marcan el tracker como caído; una página válida
+    # lo marca disponible. Una cookie caducada no cuenta como caída. La usan
+    # test_indexer, toggle_indexer, save_indexer y check_trackers.
     # ------------------------------------------------------------
     async def test_connection(self, cookie_string: str) -> bool:
         url = "https://torrent.unionfansub.com/browse.php"
@@ -1161,9 +1171,91 @@ class UnionFansubIndexer(BaseIndexer):
         try:
             async with httpx.AsyncClient(follow_redirects=False) as client:
                 resp = await paced_get(client, url, headers=headers, timeout=10.0)
-                return resp.status_code == 200 and self._is_authenticated_tracker_page(resp.text)
+        except httpx.TransportError as error:
+            availability.mark_down(self.identifier, type(error).__name__)
+            return False
         except (httpx.HTTPError, ValueError):
             return False
+        if resp.status_code >= 500:
+            availability.mark_down(self.identifier, f'http_{resp.status_code}')
+            return False
+        if resp.status_code == 200 and not has_site_chrome(resp.text):
+            if not self._looks_like_login_page(BeautifulSoup(resp.text or '', 'lxml')):
+                availability.mark_down(self.identifier, 'pagina_de_error')
+            return False
+        if resp.status_code != 200:
+            return False
+        availability.mark_up(self.identifier)
+        return self._is_authenticated_tracker_page(resp.text)
+
+    # ------------------------------------------------------------
+    # Sonda mínima: GET al explorador sin consulta con las mismas cabeceras.
+    # Devuelve True si responde 200 con el explorador autenticado. Solo se usa
+    # tras un fallo, nunca en el camino normal. Depende de paced_get y
+    # _is_authenticated_tracker_page. La usan _tracker_get y _raise_invalid_page.
+    # ------------------------------------------------------------
+    async def _probe_tracker(self, client, headers):
+        try:
+            probe = await paced_get(client, 'https://torrent.unionfansub.com/browse.php',
+                headers=dict(headers or {}), timeout=10.0, follow_redirects=False)
+        except httpx.HTTPError:
+            return False
+        return probe.status_code == 200 and self._is_authenticated_tracker_page(probe.text)
+
+    # ------------------------------------------------------------
+    # GET a torrent.unionfansub.com con el ritmo compartido y control de
+    # disponibilidad. Si el tracker está marcado como caído y su espera no ha
+    # vencido, lanza TrackerUnavailable sin tocar la red. Ante error de
+    # transporte o 5xx lanza una sonda: si el explorador responde, el fallo es
+    # de esta petición y se conserva el comportamiento de siempre (se relanza el
+    # error httpx o se devuelve la respuesta para su raise_for_status); si
+    # tampoco responde, marca caída y lanza TrackerUnavailable. Una página 200
+    # propia del sitio marca disponible. El contenido no se valida aquí: cada
+    # caller usa su validador y, si lo rechaza, llama a _raise_invalid_page.
+    # Las redirecciones (302 a login) se devuelven tal cual. Depende de
+    # paced_get, _probe_tracker, has_site_chrome y availability. La usan
+    # _search_internal, _obtain_search_result, rehydrate_torrent y el filelist
+    # de _complete_optional_snapshot_resources.
+    # ------------------------------------------------------------
+    async def _tracker_get(self, client, url, **kwargs):
+        if availability.blocked(self.identifier):
+            raise TrackerUnavailable('El tracker no está disponible; se reintentará más tarde.')
+        try:
+            response = await paced_get(client, url, **kwargs)
+        except httpx.TransportError as error:
+            if await self._probe_tracker(client, kwargs.get('headers')):
+                raise
+            availability.mark_down(self.identifier, type(error).__name__)
+            raise TrackerUnavailable('El tracker no respondió.') from None
+        if response.status_code >= 500:
+            if await self._probe_tracker(client, kwargs.get('headers')):
+                return response
+            availability.mark_down(self.identifier, f'http_{response.status_code}')
+            raise TrackerUnavailable('El tracker devolvió un error de servidor.')
+        if response.status_code == 200 and has_site_chrome(response.text):
+            availability.mark_up(self.identifier)
+        return response
+
+    # ------------------------------------------------------------
+    # Decide qué significa una página que el validador del caller rechazó. Si es
+    # el login o una página propia del sitio con otra estructura, lanza
+    # InvalidTrackerSnapshot(message) como hasta ahora. Si no es una página del
+    # sitio (error PHP, Redis, proxy…), la contrasta con _probe_tracker: con la
+    # sonda válida el tracker funciona y la culpa es de esta petición (lanza
+    # `rejected`: TrackerQueryRejected en listados, InvalidTrackerSnapshot en
+    # fichas); si la sonda también falla, marca caída y lanza TrackerUnavailable.
+    # Depende de _probe_tracker, has_site_chrome, _looks_like_login_page y
+    # availability. La usan _search_internal, _obtain_search_result y
+    # rehydrate_torrent.
+    # ------------------------------------------------------------
+    async def _raise_invalid_page(self, client, headers, text, message, *, rejected=InvalidTrackerSnapshot):
+        if has_site_chrome(text) or self._looks_like_login_page(BeautifulSoup(text or '', 'lxml')):
+            raise InvalidTrackerSnapshot(message)
+        if await self._probe_tracker(client, headers):
+            availability.mark_up(self.identifier)
+            raise rejected('El tracker no pudo procesar esta petición.')
+        availability.mark_down(self.identifier, 'pagina_de_error')
+        raise TrackerUnavailable('El tracker devolvió una página de error.')
 
     # ------------------------------------------------------------
     # Extrae del HTML autenticado y devuelve dicts de descubrimiento con GUID,
@@ -1349,12 +1441,15 @@ class UnionFansubIndexer(BaseIndexer):
             else:
                 logger.info('Raspado iniciado | guid=%s', guid, extra={'category': 'INDEXER'})
                 details_url = item.get('details_url') or f'https://torrent.unionfansub.com/details.php?id={source_guid}&hit=1'
-                response = await paced_get(client, details_url, headers=headers,
+                response = await self._tracker_get(client, details_url, headers=headers,
                     timeout=30.0, follow_redirects=False)
                 if response.status_code == 302:
                     raise InvalidTrackerSnapshot('El tracker redirigió a autenticación al abrir details.php.')
                 response.raise_for_status()
-                snapshot = self._parse_ficha_snapshot(response.text, expected_source_guid=source_guid)
+                try:
+                    snapshot = self._parse_ficha_snapshot(response.text, expected_source_guid=source_guid)
+                except InvalidTrackerSnapshot as error:
+                    await self._raise_invalid_page(client, headers, response.text, str(error))
                 if snapshot.size_bytes is None:
                     raise InvalidTrackerSnapshot('La ficha nueva no tiene un tamaño verificable y no se publicará.')
                 snapshot = await self._complete_optional_snapshot_resources(snapshot, cookie_string, client)
@@ -1436,15 +1531,15 @@ class UnionFansubIndexer(BaseIndexer):
                         f"[INDEXER] [{self.name}] Solicitando página de resultados: "
                         f"pagina={page}, consulta={'sí' if has_search_query else 'no'}."
                     )
-                    resp = await paced_get(client, url, headers=headers)
+                    resp = await self._tracker_get(client, url, headers=headers)
                     if resp.status_code == 302:
                         raise Exception("El tracker rechazo la cookie (Redireccion 302).")
                     resp.raise_for_status()
 
                     if not self._is_authenticated_tracker_page(resp.text):
-                        raise InvalidTrackerSnapshot(
-                            "El explorador no contiene la estructura autenticada esperada."
-                        )
+                        await self._raise_invalid_page(client, headers, resp.text,
+                            "El explorador no contiene la estructura autenticada esperada.",
+                            rejected=TrackerQueryRejected)
 
                     if "No se ha encontrado nada" in resp.text:
                         if page == 0:
@@ -1509,6 +1604,15 @@ class UnionFansubIndexer(BaseIndexer):
             return results
 
         except IndexerResultError:
+            if strict_errors:
+                raise
+            return []
+        except (TrackerUnavailable, TrackerQueryRejected) as error:
+            logger.warning('Búsqueda en el tracker interrumpida | consulta=%s | motivo=%s | fichas=%s',
+                query, type(error).__name__, len(results), extra={'category': 'INDEXER'})
+            if strict_errors and results:
+                results.partial = True
+                return results
             if strict_errors:
                 raise
             return []
@@ -1587,7 +1691,7 @@ class UnionFansubIndexer(BaseIndexer):
         active_client = client or httpx.AsyncClient(follow_redirects=False, timeout=30.0)
 
         try:
-            details_resp = await paced_get(active_client,
+            details_resp = await self._tracker_get(active_client,
                 details_url,
                 headers=headers,
                 timeout=30.0,
@@ -1597,10 +1701,13 @@ class UnionFansubIndexer(BaseIndexer):
                 raise InvalidTrackerSnapshot("El tracker redirigió a autenticación durante rehydrate.")
             details_resp.raise_for_status()
 
-            snapshot = self._parse_ficha_snapshot(
-                details_resp.text,
-                expected_source_guid=str(source_guid),
-            )
+            try:
+                snapshot = self._parse_ficha_snapshot(
+                    details_resp.text,
+                    expected_source_guid=str(source_guid),
+                )
+            except InvalidTrackerSnapshot as error:
+                await self._raise_invalid_page(active_client, headers, details_resp.text, str(error))
             if snapshot.size_bytes is None:
                 logger.warning(
                     f"[INDEXER] [{self.name}] Rehydrate rechazado sin tamaño "

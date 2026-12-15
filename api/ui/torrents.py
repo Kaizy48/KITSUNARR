@@ -17,6 +17,7 @@ from core.app.logger import logger
 from core.app.background import wake_worker
 from core.app.encrypt import decrypt_secret
 from core.app.indexers.manager import indexer_manager
+from core.app.indexers.availability import TrackerUnavailable
 from core.app.indexers.snapshots import merge_tracker_metadata_json
 from services.metadata.changes import inputs as identity_inputs, invalidate_inputs
 from services.metadata.presentation import torrent_projection, series_projection
@@ -1445,6 +1446,8 @@ async def _record_rehydrate_progress(job_id: str, counters: dict, processed: int
 # cancelación, aísla fallos por ficha y convierte fallo global o cancelación de
 # shutdown en terminal failed/cancelled. Depende del indexer y helpers de
 # lifecycle/merge; siempre cierra el cliente y libera la referencia de su Task.
+# TrackerUnavailable detiene el job entero (terminal failed con motivo propio)
+# en vez de marcar cada ficha restante como fallida.
 # ------------------------------------------------------------
 async def _run_rehydrate_job(job_id: str, wanted_guids: list[str]) -> None:
     current_task = asyncio.current_task()
@@ -1562,6 +1565,8 @@ async def _run_rehydrate_job(job_id: str, wanted_guids: list[str]) -> None:
                                         f"♻️ [CACHE] [REHYDRATE] HIT | ID={guid} | "
                                         f"cambios={'sí' if changed else 'no'} | parcial={'sí' if is_partial else 'no'}"
                                     )
+                        except TrackerUnavailable:
+                            raise
                         except Exception as exc:
                             counters["failed"] += 1
                             logger.error(f"❌ [CACHE] [REHYDRATE] Error en ficha {guid}: {exc}")
@@ -1593,6 +1598,13 @@ async def _run_rehydrate_job(job_id: str, wanted_guids: list[str]) -> None:
             extra={"category": "REHYDRATE"},
         )
         raise
+    except TrackerUnavailable:
+        await _finish_rehydrate_job(job_id, "failed", {
+            "error": "El tracker no responde; rehidratación detenida.",
+            "message": "Tracker no disponible",
+        })
+        logger.warning('Rehidratación detenida: tracker no disponible | job_id=%s', job_id,
+            extra={'category': 'REHYDRATE'})
     except Exception as exc:
         await _finish_rehydrate_job(job_id, "failed", {
             "error": "Error interno durante la rehidratación.",

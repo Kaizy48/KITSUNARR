@@ -10,6 +10,7 @@ from sqlmodel import select
 from core.app.catalog_io import catalog_session
 from core.database.models import Series, Episode
 from core.app.indexers.base import SearchResults, IndexerSearchError, IndexerResultError
+from core.app.indexers.availability import TrackerUnavailable
 from services.metadata.catalog import CatalogError, SonarrCatalog, database_call
 from services.arr.sonarr_client import SonarrError
 from services.metadata.normalization import normalize_release
@@ -269,6 +270,9 @@ def search_names(query, title, aliases):
 # on_result async confirma cada ficha durante el raspado; solo entonces se añade
 # a resultados/seen. La misma ficha no se entrega dos veces por alias. Adapters
 # sin capacidad progresiva se adaptan al terminar. Cortes preservan lo confirmado.
+# TrackerUnavailable detiene los aliases restantes (no se insiste contra un
+# tracker caído): con fichas ya confirmadas devuelve parcial, sin ellas propaga.
+# TrackerQueryRejected (consulta concreta) solo salta al siguiente alias.
 # ------------------------------------------------------------
 async def search_context_indexer(indexer, context, cookie, deadline, *, on_result=None):
     names = ((context.tracker_query,) if context.interactive else
@@ -303,7 +307,7 @@ async def search_context_indexer(indexer, context, cookie, deadline, *, on_resul
         try:
             rows = await search_indexer(indexer, name, cookie, deadline,
                 on_result=deliver, skip_guids=seen, **filter_options)
-        except (TimeoutError, IndexerResultError):
+        except (TimeoutError, IndexerResultError, TrackerUnavailable):
             if not results:
                 raise
             results.partial = True

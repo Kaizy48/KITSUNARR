@@ -16,6 +16,7 @@ from core.app.logger import logger
 from core.app.background import wake_worker, is_worker_paused, _configured
 from core.app.encrypt import decrypt_secret
 from core.app.indexers.manager import indexer_manager
+from core.app.indexers.availability import TrackerUnavailable, availability
 from core.app.catalog_io import catalog_session
 from services.metadata.ingestion import upsert_search_snapshot
 from services.metadata.catalog import database_call
@@ -451,6 +452,27 @@ def _include_forum_results(results, tvdb_id, active_indexers):
     return list(merged.values())
 
 # ------------------------------------------------------------
+# Respuesta de reserva con el tracker caído: añade las fichas ya identificadas
+# (ready) de la serie pedida por TVDB en los trackers activos. Solo búsquedas
+# por ID; texto libre y RSS no tienen una serie inequívoca. Sin red ni
+# escrituras; la relectura posterior (_refresh_torznab_results) y
+# matches_search aplican temporada, episodio y tamaño como en una búsqueda
+# normal. La usa torznab_endpoint cuando availability marca el tracker caído.
+# ------------------------------------------------------------
+def _include_cached_results(results, tvdb_id, active_indexers):
+    if tvdb_id is None:
+        return results
+    from core.database.models import Series
+    merged = {item['guid']: item for item in results}
+    with catalog_session(engine) as session:
+        for row in session.exec(select(TorrentCache).join(Series, Series.id == TorrentCache.series_id).where(
+                Series.tvdb_id == tvdb_id, TorrentCache.identification_status == 'ready',
+                TorrentCache.indexer.in_(active_indexers))):
+            if torrent_projection(row, session).get('tvdb_id') == str(tvdb_id):
+                merged.setdefault(row.guid, {'guid': row.guid})
+    return list(merged.values())
+
+# ------------------------------------------------------------
 # Produce fichas sin conservar Request/Response. Recibe contexto/configuración
 # copiados y plazo operativo; emite GUID tras commit, avisa al worker y conserva
 # parciales. Retiene solo GUIDs, sin cortar fichas por cantidad. Cancelación
@@ -550,6 +572,11 @@ async def _collect_torznab_search(context, active_indexers, base_url, system_api
             if persist:
                 wake_worker("búsqueda Sonarr cancelada tras posible persistencia")
             raise
+        except TrackerUnavailable:
+            failures += 1
+            partial = True
+            logger.warning('Tracker no disponible; se responderá con la caché | indexador=%s',
+                idx_conf['name'], extra={'category': 'TORZNAB'})
         except Exception as exc:
             failures += 1
             partial = True
@@ -596,7 +623,9 @@ async def _run_torznab_search(context, active_indexers, base_url, emit, deadline
 # espera identificación solo con margen: máximo10s, reserva5s dentro del plazo
 # normal. RSS queda excluido y mantiene validación rápida; relectura final vigente.
 # RSS sin texto/ID espera primer resultado publicable+1s de gracia, máximo25s, no
-# toda la primera página. Conserva productor/pacing/raspado y no inventa ítems.
+# toda la primera página. Con el tracker caído (availability) una búsqueda por
+# ID añade las fichas en caché de la serie y responde como parcial; sin caché
+# sigue devolviendo el error 503 para que Sonarr sepa que la búsqueda falló. Conserva productor/pacing/raspado y no inventa ítems.
 # Ese feed ahora es efímero: no escribe fichas ni candidatos, ni avisa workers;
 # conserva enlaces habituales y opciones Sonarr. Consultas resueltas por ID
 # sí son búsquedas deseadas aunque no traigan q. Sin relectura SQL del feed.
@@ -714,6 +743,12 @@ async def torznab_endpoint(request: Request):
     except SearchBusy as error:
         return Response(content=f'<error code="900" description="{_xml_attr(str(error))}"/>',
                         media_type="application/xml", status_code=503)
+    down = [item['identifier'] for item in active_indexers if availability.is_down(item['identifier'])]
+    if down and not recent_feed:
+        all_results = await database_call(_include_cached_results, all_results, context.tvdb_id, down)
+        partial = True
+        logger.info('Respuesta desde caché con el tracker caído | fichas=%s', len(all_results),
+            extra={'category': 'TORZNAB'})
     if failed and not all_results:
         return Response(content='<error code="900" description="Los indexadores no pudieron completar la búsqueda."/>',
                         media_type="application/xml", status_code=503)

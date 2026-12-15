@@ -411,6 +411,20 @@ class ForumPersistenceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(include([], 100, ['unionfansub']), [])
 
     # ------------------------------------------------------------
+    # Con el tracker caído, la reserva de caché devuelve las fichas listas de la
+    # serie pedida por TVDB en trackers activos; sin ID no añade nada.
+    # ------------------------------------------------------------
+    async def test_torznab_cached_results_when_tracker_down(self):
+        from api.torznab import torznab
+        self.assertTrue(apply_forum(self.engine, 'UNF-2'))
+        with patch.object(torznab, 'engine', self.engine):
+            include = torznab._include_cached_results
+            self.assertEqual({row['guid'] for row in include([], 100, ['unionfansub'])}, {'UNF-1', 'UNF-2'})
+            self.assertEqual(include([], None, ['unionfansub']), [])
+            self.assertEqual(include([], 100, ['other']), [])
+            self.assertEqual(len(include([{'guid': 'UNF-1'}], 100, ['unionfansub'])), 2)
+
+    # ------------------------------------------------------------
     # Renormalizar conserva hint válido; actualizar solo contadores/frescura no
     # invalida procedencia, mientras un cambio real de archivos sí lo hace.
     # ------------------------------------------------------------

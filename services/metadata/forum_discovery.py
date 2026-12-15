@@ -8,6 +8,7 @@ from sqlmodel import select
 
 from core.app.catalog_io import catalog_session
 from core.app.encrypt import decrypt_secret
+from core.app.indexers.availability import TrackerUnavailable
 from core.app.indexers.deduplication import ficha_guard
 from core.app.indexers.unionfansub import UnionFansubIndexer
 from core.app.logger import logger
@@ -146,7 +147,8 @@ class ForumDiscovery:
     # Consume grupos secuencialmente. Fallo/403/plazo conserva altas confirmadas;
     # no reintenta en bucle ni registra cuerpos/URLs/credenciales. Pausa descarta
     # semilla hasta nueva señal. Espera commits de borrado antes de raspar. El
-    # cierre cancela y drena SQL/clientes, liberando el estado activo.
+    # cierre cancela y drena SQL/clientes, liberando el estado activo. Un tracker
+    # caído (TrackerUnavailable) se trata como exploración incompleta.
     # ------------------------------------------------------------
     async def run(self):
         while True:
@@ -159,7 +161,7 @@ class ForumDiscovery:
                         await self.explore(guid)
             except asyncio.CancelledError:
                 raise
-            except (httpx.HTTPError, ValueError, TimeoutError):
+            except (httpx.HTTPError, ValueError, TimeoutError, TrackerUnavailable):
                 logger.warning('Exploración de fansubs incompleta; altas confirmadas conservadas | guid=%s',
                     guid, extra={'category': 'INDEXER'})
             except Exception as error:

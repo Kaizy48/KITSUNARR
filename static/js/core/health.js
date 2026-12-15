@@ -91,7 +91,7 @@
             p.className = 'notification-check';
             p.dataset.severity = item?.success ? 'ok' : !item || ['disabled', 'not_configured'].includes(item.code) ? 'idle' : 'warning';
             const labels = {indexer: 'Indexador', sonarr: 'Sonarr', qbittorrent: 'qBittorrent', ai: 'IA'};
-            const codes = {disabled: 'Desactivada', not_configured: 'Sin configurar', busy: 'Ocupado; pendiente de prueba', changed: 'Configuración modificada', auth: 'Acceso rechazado', rate_limited: 'Límite de peticiones', protocol: 'Respuesta incompatible', timeout: 'Tiempo de espera agotado', configuration: 'Configuración incompleta', sonarr_url_missing: 'Falta la URL', sonarr_key_missing: 'Falta la API key', model: 'Modelo no disponible', sonarr_endpoint: 'Revisa la URL', tracker_failed: 'Prueba del indexador fallida'};
+            const codes = {disabled: 'Desactivada', not_configured: 'Sin configurar', busy: 'Ocupado; pendiente de prueba', changed: 'Configuración modificada', auth: 'Acceso rechazado', rate_limited: 'Límite de peticiones', protocol: 'Respuesta incompatible', timeout: 'Tiempo de espera agotado', configuration: 'Configuración incompleta', sonarr_url_missing: 'Falta la URL', sonarr_key_missing: 'Falta la API key', model: 'Modelo no disponible', sonarr_endpoint: 'Revisa la URL', tracker_failed: 'Prueba del indexador fallida', tracker_unavailable: 'El tracker no responde (caída o mantenimiento)'};
             const version = name === 'sonarr' && /^\d+(?:\.\d+){1,3}$/.test(item?.version || '') ? ` ${item.version}` : '';
             const title = document.createElement('strong'); title.textContent = labels[name];
             const detail = document.createElement('p');

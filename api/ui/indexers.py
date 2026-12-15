@@ -8,6 +8,7 @@ from core.database.models import IndexerConfig
 from core.app.logger import logger
 from core.app.encrypt import encrypt_secret, decrypt_secret
 from core.app.indexers.manager import indexer_manager
+from core.app.indexers.availability import availability
 
 router = APIRouter(prefix="/api/ui/indexer", tags=["UI Indexers"])
 
@@ -139,7 +140,8 @@ async def toggle_indexer(identifier: str):
 # ------------------------------------------------------------
 # Recibe identifier y devuelve success/status tras test_connection del tracker
 # configurado. Si falla y hay login, intenta una renovación, cifra cookie y
-# confirma estado. No borra fichas; conserva la Session durante HTTP y la cierra
+# confirma estado. Con el tracker caído (availability) no renueva la sesión y
+# devuelve el motivo `tracker_unavailable` para la WebUI. No borra fichas; conserva la Session durante HTTP y la cierra
 # al salir. Ausencia de fila/adaptador devuelve false y errores inesperados se
 # propagan.
 # ------------------------------------------------------------
@@ -161,7 +163,8 @@ async def test_indexer(identifier: str):
         cookie = decrypt_secret(idx.cookie_string) if idx.cookie_string else ""
         is_ok = await instance.test_connection(cookie)
 
-        if not is_ok and idx.auth_type == "login" and idx.username and idx.password:
+        down = availability.is_down(identifier)
+        if not is_ok and not down and idx.auth_type == "login" and idx.username and idx.password:
             logger.warning(f"🔄 La cookie actual falló. Intentando Auto-Login para '{idx.name}'...")
             new_cookie = await instance.login(idx.username, decrypt_secret(idx.password))
             if new_cookie:
@@ -173,6 +176,9 @@ async def test_indexer(identifier: str):
         
         if is_ok:
             logger.info(f"✅ Test exitoso: Conexión establecida y cookie válida para '{idx.name}'.")
+        elif down:
+            logger.warning(f"⚠️ Test fallido: el tracker no responde (caída o mantenimiento) para '{idx.name}'.")
+            return {"success": False, "status": idx.status, "error": "tracker_unavailable"}
         else:
             logger.error(f"❌ Test fallido: La cookie ha expirado o el tracker bloquea la conexión para '{idx.name}'.")
             
