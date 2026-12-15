@@ -718,7 +718,7 @@ _FILE_SPECIAL = {'movie', 'film', 'pelicula', 'ova', 'oad', 'special', 'specials
 # « - 01», número final) y el MISMO nombre normalizado antes del marcador; quita
 # grupo inicial, decoraciones y puntos de nombres tipo scene. Sin marcador común,
 # material especial (OVA/película) o nombre vacío devuelve None. Puro, sin I/O.
-# Usa: title_key. La usa: IdentityRunner._identity_from_files.
+# Usa: title_key. La usa: IdentityRunner._files_title (y de ahí _identity_from_name).
 # ------------------------------------------------------------
 def file_identity_title(files):
     if not isinstance(files, (list, tuple)) or len(files) > 5000:

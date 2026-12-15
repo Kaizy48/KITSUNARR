@@ -36,6 +36,7 @@ class IdentitySnapshot:
     ai_configuration: bytes = field(repr=False, default=b"")
     fansub: str | None = None
     files_json: str | None = field(repr=False, default=None)
+    forum_title: str | None = field(repr=False, default=None)
 
 
 # ------------------------------------------------------------
@@ -61,8 +62,9 @@ def input_fingerprint(row):
 # error seguro de configuración Sonarr; sesión cerrada al retornar. No claim ni
 # transiciones: el runner decidirá elegibilidad, terminales y trabajo automático.
 # Captura configuración IA para descartar respuestas tras cambios de proveedor/prompt.
-# Copia el JSON de archivos (sin abrirlos) para la evidencia de título de vídeos.
-# Usa: input_fingerprint. La usa: IdentityRunner._one.
+# Copia el JSON de archivos (sin abrirlos) para la evidencia de título de vídeos
+# y el «Título original» del foro (forum_original_title) como nombre alternativo.
+# Usa: input_fingerprint, forum_original_title. La usa: IdentityRunner._one.
 # ------------------------------------------------------------
 def prepare_identity(engine, guid):
     with catalog_session(engine) as session:
@@ -74,7 +76,26 @@ def prepare_identity(engine, guid):
                                 row.original_title or row.tracker_title or "",
                                 row.description_override if row.description_override is not None else (row.description or ""),
                                 row.identity_source == "manual", config_token(session.get(AIConfig, 1)), row.fansub_name,
-                                row.file_entries_json)
+                                row.file_entries_json, forum_original_title(row.tracker_metadata_json))
+
+
+# ------------------------------------------------------------
+# «Título original» de un hilo del foro verificado (tracker_metadata_json.forum.
+# original_title), o None si falta, el hilo no está verificado o el JSON no se
+# puede leer. Sin I/O; mismo límite de tamaño que _work_year. La usa
+# prepare_identity; lo consume IdentityRunner._identity_from_name.
+# ------------------------------------------------------------
+def forum_original_title(raw):
+    if not isinstance(raw, str) or len(raw) > 1024 * 1024:
+        return None
+    try:
+        forum = json.loads(raw).get('forum') or {}
+    except (ValueError, AttributeError):
+        return None
+    if not isinstance(forum, dict) or forum.get('verified') is not True:
+        return None
+    title = forum.get('original_title')
+    return title if isinstance(title, str) and title.strip() else None
 
 
 # ------------------------------------------------------------

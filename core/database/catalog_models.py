@@ -145,3 +145,12 @@ class TorrentForumEvidence(SQLModel, table=True):
     reason: str
 
 
+
+
+class ForumThread(SQLModel, table=True):
+    """Caché de hilos del foro: observación del primer post ya validada, sin HTML ni cookies."""
+    __tablename__ = 'forum_thread'
+    thread_id: int = Field(primary_key=True)
+    observation: dict = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
+    poster_url: str | None = None
+    fetched_at: datetime

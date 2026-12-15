@@ -1760,6 +1760,10 @@ class UnionFansubIndexer(BaseIndexer):
     # recibe solo relaciones tipadas y URLs saneadas de esa misma respuesta.
     # Cache prestada conserva hasta32observaciones, sin HTML/cookies; sin GUID
     # permite descubrir IDs desde un hilo enlazado antes de validar sus details.
+    # Antes de descargar consulta la tabla forum_thread (forum_cache.load_thread):
+    # un hilo reciente que ya contiene la ficha pedida se reutiliza sin red. Tras
+    # una observación válida la guarda (store_thread). Un fallo de esa caché no
+    # impide la descarga normal. Depende también de forum_cache y database_call.
     # ------------------------------------------------------------
     async def get_poster(
         self,
@@ -1783,6 +1787,39 @@ class UnionFansubIndexer(BaseIndexer):
                 if observation is not None:
                     observation.update(cached)
                 return poster
+
+        from core.app.indexers.forum_cache import thread_id, load_thread, store_thread
+        from services.metadata.catalog import database_call
+        tid = thread_id(safe_forum_url)
+        wants_observation = source_guid is not None or observation is not None
+        if tid is not None and wants_observation:
+            try:
+                stored = await database_call(load_thread, engine, tid, source_guid)
+            except Exception as error:
+                stored = None
+                logger.warning('Caché de hilos no disponible | motivo=%s', type(error).__name__,
+                    extra={'category': 'INDEXER'})
+            if stored is not None:
+                cached, poster = stored
+                if observation is not None:
+                    observation.update(cached)
+                if forum_cache is not None and len(forum_cache) < 32:
+                    forum_cache[safe_forum_url] = (cached, poster)
+                logger.debug('Hilo del foro desde caché | hilo=%s', tid, extra={'category': 'INDEXER'})
+                return poster
+
+        # --------------------------------------------------------
+        # Guarda la observación ya validada y su portada en forum_thread. Un
+        # fallo de escritura solo se registra: la respuesta ya obtenida sigue.
+        # --------------------------------------------------------
+        async def remember(observed, poster):
+            if tid is None or observed is None:
+                return
+            try:
+                await database_call(store_thread, engine, tid, observed, poster)
+            except Exception as error:
+                logger.warning('No se pudo guardar el hilo en caché | hilo=%s | motivo=%s',
+                    tid, type(error).__name__, extra={'category': 'INDEXER'})
 
         headers = self._get_base_headers()
         headers["Cookie"] = cookie_string
@@ -1822,6 +1859,7 @@ class UnionFansubIndexer(BaseIndexer):
             if self._looks_like_login_page(soup):
                 return None
 
+            observed = None
             if source_guid is not None or observation is not None:
                 from core.app.indexers.forum import forum_observation
                 observed = forum_observation(soup, safe_forum_url, source_guid)
@@ -1865,9 +1903,11 @@ class UnionFansubIndexer(BaseIndexer):
                 if safe_image_url:
                     if forum_cache is not None and safe_forum_url in forum_cache:
                         forum_cache[safe_forum_url] = (forum_cache[safe_forum_url][0], safe_image_url)
+                    await remember(observed, safe_image_url)
                     return safe_image_url
 
             logger.warning(f"[INDEXER] [{self.name}] No se encontró portada válida en el hilo permitido.")
+            await remember(observed, None)
             return None
         except (httpx.HTTPError, ValueError) as e:
             logger.warning(f"[INDEXER] [{self.name}] Error extrayendo portada: {type(e).__name__}.")
