@@ -390,7 +390,7 @@ class SonarrCatalog:
             if len(candidates) > 100:
                 raise CatalogError('limit')
             for iteration, step in enumerate(steps, 1):
-                logger.info('Consulta de candidatos en biblioteca | guid=%s | iteracion=%s/%s | titulo=%s | origen=%s | tvdb=%s | similitud=%.1f%%',
+                logger.debug('Consulta de candidatos en biblioteca | guid=%s | iteracion=%s/%s | titulo=%s | origen=%s | tvdb=%s | similitud=%.1f%%',
                     guid or '-', iteration, len(steps), step.title, 'cache' if cached else 'Sonarr biblioteca',
                     step.candidate_id or 'ninguno', step.score * 100, extra={'category': 'SONARR'})
             logger.info('Candidatos reunidos | guid=%s | recomendados=%s | adicionales=%s/5 | tvdb=%s',

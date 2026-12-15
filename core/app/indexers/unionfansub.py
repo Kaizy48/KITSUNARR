@@ -1092,7 +1092,7 @@ class UnionFansubIndexer(BaseIndexer):
                 tracker_metadata['forum'] = observation
                 forum_url = observation['url']
                 observed_fields.add('tracker_metadata')
-                logger.info('Relaciones del foro observadas | guid=UNF-%s | relaciones=%s | torrents=%s',
+                logger.debug('Relaciones del foro observadas | guid=UNF-%s | relaciones=%s | torrents=%s',
                     snapshot.source_guid, len(observation['relations']), len(observation['torrent_ids']), extra={'category': 'INDEXER'})
             elif observation.get('verified') is False:
                 forum_url = None
@@ -1445,9 +1445,9 @@ class UnionFansubIndexer(BaseIndexer):
         async with ficha_guard(engine, guid):
             result = await database_call(self._cached_search_result, item)
             if result is not None:
-                logger.info('Ficha desde caché (sin nuevo raspado) | guid=%s', guid, extra={'category': 'INDEXER'})
+                logger.debug('Ficha desde caché (sin nuevo raspado) | guid=%s', guid, extra={'category': 'INDEXER'})
             else:
-                logger.info('Raspado iniciado | guid=%s', guid, extra={'category': 'INDEXER'})
+                logger.debug('Raspado iniciado | guid=%s', guid, extra={'category': 'INDEXER'})
                 details_url = item.get('details_url') or f'https://torrent.unionfansub.com/details.php?id={source_guid}&hit=1'
                 response = await self._tracker_get(client, details_url, headers=headers,
                     timeout=30.0, follow_redirects=False)
@@ -1521,11 +1521,8 @@ class UnionFansubIndexer(BaseIndexer):
         timed_out = False
         deadline_mode = bool(deadline_seconds and deadline_seconds > 0)
 
-        logger.info(
-            f"[INDEXER] [{self.name}] Inicio busqueda: query='{sent_query}', "
-            f"modo_deadline={'si' if deadline_mode else 'no'}, "
-            f"limite={deadline_seconds if deadline_mode else 'sin limite'}s."
-        )
+        logger.debug('Búsqueda en el tracker iniciada | consulta=%s | limite=%s',
+            sent_query, f'{deadline_seconds:.0f}s' if deadline_mode else 'sin límite', extra={'category': 'INDEXER'})
 
         results = SearchResults()
         accepted_rows = deep_scrape_errors = 0
@@ -1540,16 +1537,12 @@ class UnionFansubIndexer(BaseIndexer):
                 while True:
                     if self._is_deadline_reached(started_at, deadline_seconds):
                         timed_out = True
-                        logger.warning(
-                            f"[INDEXER] [{self.name}] Corte por tiempo en paginacion: "
-                            f"query='{query}', pagina={page}, filas_acumuladas={accepted_rows}."
-                        )
+                        logger.warning('Corte por tiempo en la paginación | consulta=%s | pagina=%s | aceptadas=%s',
+                            sent_query, page, accepted_rows, extra={'category': 'INDEXER'})
                         break
                     url = f"https://torrent.unionfansub.com/browse.php?search={encoded_query}&incldead=0{categories}&page={page}"
-                    logger.info(
-                        f"[INDEXER] [{self.name}] Solicitando página de resultados: "
-                        f"pagina={page}, consulta={'sí' if has_search_query else 'no'}."
-                    )
+                    logger.debug('Solicitando página del tracker | consulta=%s | pagina=%s',
+                        sent_query or 'novedades', page, extra={'category': 'INDEXER'})
                     resp = await self._tracker_get(client, url, headers=headers)
                     if resp.status_code == 302:
                         raise Exception("El tracker rechazo la cookie (Redireccion 302).")
@@ -1618,11 +1611,9 @@ class UnionFansubIndexer(BaseIndexer):
                     stop = ('pagina_repetida' if repeated_page else
                             'sin_filas_de_la_serie' if phrase and has_next and page_rows
                             and not new_rows and not known_rows else None)
-                    logger.info(
-                        f"[INDEXER] [{self.name}] Pagina {page}: filas={len(page_rows)}, "
-                        f"aceptadas={new_rows}, descartadas_prefiltro={rejected_rows}, "
-                        f"siguiente={'no (' + stop + ')' if stop else 'si' if has_next else 'no'}."
-                    )
+                    logger.info('Página del tracker | consulta=%s | pagina=%s | filas=%s | aceptadas=%s | ya_vistas=%s | descartadas=%s | siguiente=%s',
+                        sent_query or 'novedades', page, len(page_rows), new_rows, known_rows, rejected_rows,
+                        f'no ({stop})' if stop else 'sí' if has_next else 'no', extra={'category': 'INDEXER'})
                     if stop:
                         break
                     if timed_out or (max_results is not None and accepted_rows >= max_results):
@@ -1637,11 +1628,9 @@ class UnionFansubIndexer(BaseIndexer):
             results.partial = results.partial or timed_out or deep_scrape_errors > 0
             if strict_errors and deep_scrape_errors and not results:
                 raise IndexerSearchError("No se pudo obtener ninguna ficha válida del tracker.")
-            logger.debug(
-                f"[INDEXER] [{self.name}] Busqueda completada para '{query}': "
-                f"resultados={len(results)}, errores_raspado={deep_scrape_errors}, "
-                f"corte_por_tiempo={'si' if timed_out else 'no'}, duracion={time.monotonic() - started_at:.2f}s."
-            )
+            logger.debug('Búsqueda en el tracker completada | consulta=%s | fichas=%s | errores_raspado=%s | corte_por_tiempo=%s | segundos=%.1f',
+                sent_query, len(results), deep_scrape_errors, 'sí' if timed_out else 'no',
+                time.monotonic() - started_at, extra={'category': 'INDEXER'})
             return results
 
         except IndexerResultError:
@@ -1949,7 +1938,7 @@ class UnionFansubIndexer(BaseIndexer):
                     await remember(observed, safe_image_url)
                     return safe_image_url
 
-            logger.warning(f"[INDEXER] [{self.name}] No se encontró portada válida en el hilo permitido.")
+            logger.debug('Hilo del foro sin portada válida | hilo=%s', tid, extra={'category': 'INDEXER'})
             await remember(observed, None)
             return None
         except (httpx.HTTPError, ValueError) as e:

@@ -188,8 +188,8 @@ class ProgressiveWorkerTests(unittest.IsolatedAsyncioTestCase):
             self.remote.list_series.assert_awaited_once()
             return progressive_identity(*args, **kwargs)
         with patch('services.metadata.identity_runner.progressive_identity', side_effect=compare), \
-             patch('services.metadata.catalog.logger.info') as lookup_log, \
-             patch('services.metadata.identity_runner.logger.info') as worker_log:
+             patch('services.metadata.catalog.logger.debug') as lookup_log, \
+             patch('services.metadata.identity_runner.logger.debug') as worker_log:
             await self.runner.process()
         self.remote.lookup_series.assert_not_awaited()
         self.remote.list_series.assert_awaited_once()

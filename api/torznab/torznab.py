@@ -348,7 +348,7 @@ def _upsert_and_enrich_torznab_result(
             session, result, indexer_identifier, indexer_name, base_url)
         from services.metadata.query_identity import seed_query_identity
         seed_query_identity(session, db_t, search_context)
-        logger.info("[CACHE] [TORZNAB] Snapshot | guid=%s | creado=%s | actualizado=%s",
+        logger.debug("[CACHE] [TORZNAB] Snapshot | guid=%s | creado=%s | actualizado=%s",
                     db_t.guid, created, updated)
         result["original_title"] = db_t.original_title
         projected = torrent_projection(db_t, session)
@@ -548,7 +548,7 @@ async def _collect_torznab_search(context, active_indexers, base_url, system_api
                     wake_worker('ficha confirmada o escritura drenada desde Sonarr')
                 cache_inserts += int(created)
                 cache_updates += int(updated)
-                logger.info('Ficha confirmada y worker avisado | guid=%s | creado=%s | actualizado=%s',
+                logger.debug('Ficha confirmada y worker avisado | guid=%s | creado=%s | actualizado=%s',
                     guid, created, updated, extra={'category': 'CACHE'})
                 seen_guids.add(guid)
                 if emit is not None and (_safe_int(result.get('size_bytes')) or 0) > 1:
@@ -559,10 +559,9 @@ async def _collect_torznab_search(context, active_indexers, base_url, system_api
             results = await search_context_indexer(indexer, context, cookie, deadline, on_result=consume)
             partial = partial or results.partial
 
-            logger.info(
-                f"📊 [TORZNAB] Indexador '{idx_conf['name']}' devolvió "
-                f"{len(results)} resultados para query='{effective_query or query}'."
-            )
+            logger.info('Indexador terminado | indexador=%s | consulta=%s | fichas=%s | parcial=%s',
+                idx_conf['name'], effective_query or query or 'novedades', len(results),
+                'sí' if results.partial else 'no', extra={'category': 'TORZNAB'})
 
             for result in results:
                 await consume(result)
@@ -586,10 +585,8 @@ async def _collect_torznab_search(context, active_indexers, base_url, system_api
             )
 
     if cache_inserts or cache_updates:
-        logger.info(
-            "💾 [SYSTEM] Caché de torrents actualizada desde Torznab: "
-            f"nuevas={cache_inserts}, actualizadas={cache_updates}."
-        )
+        logger.info('Caché de torrents actualizada | nuevas=%s | actualizadas=%s',
+            cache_inserts, cache_updates, extra={'category': 'CACHE'})
 
     if persist:
         wake_worker(f"búsqueda Sonarr '{effective_query or query or 'vacía'}'")
@@ -783,10 +780,14 @@ async def torznab_endpoint(request: Request):
     page = valid_results[context.offset:context.offset + context.limit]
     response_id = uuid.uuid4().hex[:12]
     for result in page:
-        logger.info('Resultado Torznab emitido | respuesta=%s | guid=%s | tvdb=%s | temporada=%s | fuente=%s',
+        logger.debug('Resultado Torznab emitido | respuesta=%s | guid=%s | tvdb=%s | temporada=%s | fuente=%s',
             response_id, result['guid'], result.get('tvdb_id') or 'sin identificar',
             result.get('parsed_season', -1), result.get('season_source', 'sin evaluar'),
             extra={'category': 'TORZNAB'})
+    logger.info('Respuesta Torznab | respuesta=%s | items=%s/%s | con_tvdb=%s | con_temporada=%s | parcial=%s',
+        response_id, len(page), len(valid_results), sum(bool(row.get('tvdb_id')) for row in page),
+        sum((row.get('parsed_season') if isinstance(row.get('parsed_season'), int) else -1) >= 0 for row in page),
+        'sí' if partial else 'no', extra={'category': 'TORZNAB'})
     torznab_xml = generate_torznab_xml(page, effective_query, offset=context.offset, total=len(valid_results))
     return Response(content=torznab_xml, media_type="application/xml",
                     headers={"X-Kitsunarr-Partial": "true" if partial else "false"})

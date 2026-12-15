@@ -107,7 +107,7 @@ def seed_query_identity(session, row, context):
             row.identification_next_retry_at = None
         session.add(row)
         session.add(pool)
-    logger.info('Hipótesis de consulta | guid=%s | recomendado=%s | evidencia_nueva=%s | estado=%s | revision=%s',
+    logger.debug('Hipótesis de consulta | guid=%s | recomendado=%s | evidencia_nueva=%s | estado=%s | revision=%s',
         row.guid, recommended or 'ninguno', bool(added or promoted), row.identification_status,
         row.identity_input_revision, extra={'category': 'METADATA'})
     session.flush()

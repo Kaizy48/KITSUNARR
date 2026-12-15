@@ -672,7 +672,7 @@ def _persist_interactive_search_results(
                 continue
             row, created, updated = upsert_search_snapshot(
                 session, result, indexer_identifier, indexer_name, base_url)
-            logger.info("[CACHE] [UI] Snapshot | guid=%s | creado=%s | actualizado=%s",
+            logger.debug("[CACHE] [UI] Snapshot | guid=%s | creado=%s | actualizado=%s",
                         row.guid, created, updated)
             item = _enrich_torrent_for_ui(row)
             rendered_results.append(item)

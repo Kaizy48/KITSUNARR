@@ -192,7 +192,7 @@ class IdentityRunner:
     # «Título original» del hilo del foro y después el nombre común de los vídeos.
     # ------------------------------------------------------------
     async def _resolve(self, snapshot, config, *, preview=False):
-        logger.info('Identificación iniciada | guid=%s | vista_previa=%s', snapshot.guid, preview, extra={'category': 'METADATA'})
+        logger.debug('Identificación iniciada | guid=%s | vista_previa=%s', snapshot.guid, preview, extra={'category': 'METADATA'})
         from services.metadata.query_identity import seeded_candidates, save_hypotheses
         title = identity_title(snapshot.title, getattr(snapshot, 'fansub', None))
         persistent = hasattr(snapshot, 'revision')
@@ -215,7 +215,7 @@ class IdentityRunner:
         translated = None
         maximum = len(found.candidates)
         for attempt in range(maximum):
-            logger.info('Hipótesis Sonarr | guid=%s | intento=%s/%s | tvdb=%s', snapshot.guid, attempt + 1, maximum,
+            logger.debug('Hipótesis Sonarr | guid=%s | intento=%s/%s | tvdb=%s', snapshot.guid, attempt + 1, maximum,
                 ','.join(str(row.tvdb_id) for row in found.candidates) or 'ninguno', extra={'category': 'SONARR'})
             if not found.candidates:
                 logger.warning('Identificación terminada: sin candidatos elegibles | guid=%s | selecciones=%s/%s',
@@ -224,7 +224,7 @@ class IdentityRunner:
             comparison = progressive_identity(title, found.candidates, reference_candidates=reference_candidates)
             variant_count = len(comparison.steps)
             for iteration, step in enumerate(comparison.steps, 1):
-                logger.info('Comparación de identidad | guid=%s | intento=%s/%s | evaluacion=%s/%s | titulo=%s | tvdb=%s | puntuacion=%.1f%% | decision=%s',
+                logger.debug('Comparación de identidad | guid=%s | intento=%s/%s | evaluacion=%s/%s | titulo=%s | tvdb=%s | puntuacion=%.1f%% | decision=%s',
                     snapshot.guid, attempt + 1, maximum, iteration, variant_count, step.title,
                     step.candidate_id or 'ninguno', step.score * 100, step.reason, extra={'category': 'METADATA'})
             if self.infer is not None or config is not None:
@@ -262,7 +262,7 @@ class IdentityRunner:
                             if by_name is not None:
                                 return found, by_name[0], translated, by_name[1]
             if selected is None:
-                logger.warning('Identificación terminada: sin elección suficiente; repetir la misma evidencia no ayuda | guid=%s | intento=%s/%s',
+                logger.info('Identificación terminada: sin elección suficiente; repetir la misma evidencia no ayuda | guid=%s | intento=%s/%s',
                     snapshot.guid, attempt + 1, maximum, extra={'category': 'METADATA'})
                 return found, None, translated, None
             candidate = next(item for item in found.candidates if item.tvdb_id == selected)
