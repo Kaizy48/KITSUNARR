@@ -15,7 +15,10 @@ _DIMENSION = re.compile(r'(?<!\w)(\d{3,4})\s*[x×]\s*(\d{3,4})(?!\w)', re.IGNORE
 _TITLE_BLOCK = re.compile(r'\[([^\[\]]+)\]')
 _SUBTITLE_LABEL = re.compile(r'^\s*(?:subs?|subtitles?|subt[ií]tulos?)\s*:\s*', re.IGNORECASE)
 _INVALID_XML_TEXT = re.compile(r'[^\x09\x0a\x0d\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]')
-_VIDEO_HEIGHTS = {('1280', '720'), ('1920', '1080'), ('3840', '2160')}
+_STANDARD_HEIGHTS = {2160, 1440, 1080, 720, 576, 480}
+_STANDARD_WIDTHS = {3840: 2160, 2560: 1440, 1920: 1080, 1280: 720, 1024: 576, 854: 480, 853: 480, 852: 480,
+                    848: 480, 720: 480, 640: 480}
+_HEIGHT_FLOORS = ((2160, 1800), (1440, 1300), (1080, 900), (720, 650), (576, 560), (480, 0))
 _AUDIO_NAMES = {
     'japonés': 'Japanese', 'japones': 'Japanese',
     'castellano': 'Spanish', 'español': 'Spanish', 'español (castellano)': 'Spanish',
@@ -205,9 +208,104 @@ def filter_xml10_chars(value) -> str:
 
 
 # ------------------------------------------------------------
+# Bloque de vídeo «sucio» del tracker: rangos de episodios por resolución
+# (`001-167: 656x480 167-265: …`), varias resoluciones pegadas, DAR, `1280*720` o
+# `1920x1080p`. Sonarr lee esos números como episodios o absolutos y no identifica la
+# release. _VIDEO_CODEC reconoce el códec inicial, _VIDEO_RANGE los rangos, _LOOSE_DIMENSION
+# las dimensiones sin exigir separación, _BARE_HEIGHT las alturas sueltas y _VIDEO_SOURCE
+# el origen entre paréntesis.
+# ------------------------------------------------------------
+_VIDEO_CODEC = re.compile(r'^\s*(H\.?26[45]|x26[45]|HEVC|AVC|AV1|DivX|XviD|MPEG-?2|VC-1|WMV)\s*,', re.I)
+_VIDEO_RANGE = re.compile(r'\d{1,4}\s*-\s*\d{1,4}')
+_LOOSE_DIMENSION = re.compile(r'(\d{3,4})\s*[x×*]\s*(\d{3,4})', re.I)
+_BARE_HEIGHT = re.compile(r'(?<![\dx×*])(2160|1440|1080|720|576|480)p?(?![\dx×*])', re.I)
+_VIDEO_SOURCE = re.compile(r'\((Blu-?ray4K|Blu-?ray|BD|WEB-?DL|Web|HDTV|DVDRip|DVD|DVB|TV|VHS|Laserdisc)\)', re.I)
+
+
+# ------------------------------------------------------------
+# Orígenes del foro (campo «Fuente» de la plantilla: Blu-ray, Blu-ray4K, HD-DVD, DVD,
+# Laserdisc, HDTV, DVB, TV, VHS, Web, Desconocida) que Sonarr lee mal: «Web» lo toma
+# por HDTV y «Blu-ray4K» por HDTV-2160p. El foro no distingue WEB-DL de WEBRip, así
+# que «Web» se publica como WEB-DL. El resto ya se lee bien.
+# ------------------------------------------------------------
+_SONARR_SOURCES = ((re.compile(r'\(\s*web\s*\)', re.I), '(WEB-DL)'),
+                   (re.compile(r'\(\s*blu-?ray\s*4k\s*\)', re.I), '(Blu-ray 4K)'))
+
+
+# ------------------------------------------------------------
+# Traduce los orígenes de un bloque de vídeo a la forma que reconoce Sonarr
+# (_SONARR_SOURCES). Solo actúa si el bloque empieza por un códec; otros corchetes
+# no cambian. Puro. Usa: _VIDEO_CODEC, _SONARR_SOURCES. La usa: sonarr_parser_title.
+# ------------------------------------------------------------
+def _sonarr_source(block):
+    if not _VIDEO_CODEC.match(block):
+        return block
+    for pattern, label in _SONARR_SOURCES:
+        block = pattern.sub(label, block)
+    return block
+
+
+# ------------------------------------------------------------
+# Etiqueta de calidad `NNNp` para una dimensión del bloque de vídeo. Con una
+# proporción de imagen plausible (1,2–2,6) usa la mayor de la altura y la altura
+# equivalente a 16:9 de la anchura (cinemascope, 4:3, anamórfico). Con una proporción
+# imposible (errata del tracker: una cifra de menos o de más) usa la medida que sea
+# estándar, primero la altura y luego la anchura; si ninguna lo es, devuelve ''.
+# Puro. Usa: _STANDARD_HEIGHTS, _STANDARD_WIDTHS, _HEIGHT_FLOORS.
+# La usan: _collapse_video_block y sonarr_parser_title.
+# ------------------------------------------------------------
+def _height_label(width, height):
+    width, height = int(width), int(height)
+    if height and 1.2 <= width / height <= 2.6:
+        top = max(height, round(width * 9 / 16))
+    elif height in _STANDARD_HEIGHTS:
+        top = height
+    elif width in _STANDARD_WIDTHS:
+        top = _STANDARD_WIDTHS[width]
+    else:
+        return ''
+    return next(f'{name}p' for name, floor in _HEIGHT_FLOORS if top >= floor)
+
+
+# ------------------------------------------------------------
+# Reduce un bloque de vídeo sucio a `CÓDEC, NNNp (Origen)`: la mayor resolución vista
+# (por altura o, en formatos panorámicos, por anchura) y el último origen declarado,
+# sin rangos ni dimensiones extra. Devuelve None si el bloque está limpio (una sola
+# dimensión estándar o ninguna, sin rangos) o no empieza por un códec, para que el
+# caller aplique la adaptación normal. Puro.
+# Usa: _VIDEO_CODEC, _VIDEO_RANGE, _LOOSE_DIMENSION, _BARE_HEIGHT, _VIDEO_SOURCE, _HEIGHT_FLOORS.
+# La usa: sonarr_parser_title.
+# ------------------------------------------------------------
+def _collapse_video_block(block):
+    codec = _VIDEO_CODEC.match(block)
+    if not codec:
+        return None
+    dimensions = _LOOSE_DIMENSION.findall(block)
+    messy = (_VIDEO_RANGE.search(block) or len(dimensions) > 1
+             or re.search(r'\d\s*\*\s*\d|[x×]\s*\d{3,4}p', block, re.I))
+    if not messy:
+        return None
+    heights = []
+    for width, height in dimensions:
+        if len(height) == 4 and int(height) > 2160:
+            height = height[:3]
+        heights.append(max(int(height), round(int(width) * 9 / 16)))
+    heights += [int(value) for value in _BARE_HEIGHT.findall(_LOOSE_DIMENSION.sub(' ', block))]
+    label = ''
+    if heights:
+        top = max(heights)
+        label = next(f'{name}p' for name, floor in _HEIGHT_FLOORS if top >= floor)
+    sources = _VIDEO_SOURCE.findall(block)
+    parts = [codec.group(1), ' '.join(filter(None, [label, f'({sources[-1]})' if sources else '']))]
+    return ', '.join(part for part in parts if part)
+
+
+# ------------------------------------------------------------
 # Proyecta el título exacto del RSS a partir del título vigente y las fuentes
-# de subtítulos. Traduce el audio explícito, publica dimensiones estándar como
-# altura y sustituye subtítulos por el bloque de _subtitle_block para que
+# de subtítulos. Traduce el audio explícito, publica cada dimensión como su calidad
+# `NNNp` (_height_label, también con erratas del tracker como `192x1080`), traduce el
+# origen a la forma de Sonarr (_sonarr_source: «Web» → WEB-DL), reduce los bloques de vídeo sucios (rangos por resolución) con
+# _collapse_video_block y sustituye subtítulos por el bloque de _subtitle_block para que
 # Sonarr los pueda puntuar. Mantiene identidad y técnica restante. Puro, no
 # cambia el snapshot y filtra caracteres XML inválidos también para la ficha.
 # ------------------------------------------------------------
@@ -217,10 +315,10 @@ def sonarr_parser_title(title, *, tracker_metadata=None, tags=None, has_tags_ove
 
     subtitle_block = _subtitle_block(title, tracker_metadata, tags, has_tags_override)
 
-    # Quita la dimensión de un bloque y conserva altura solo si el par es
-    # normalizado. Devuelve texto para la sustitución local, sin I/O.
+    # Sustituye la dimensión de un bloque por su calidad NNNp (_height_label), o la
+    # quita si no se puede deducir. Devuelve texto para la sustitución local, sin I/O.
     def dimension(match):
-        return f'{match[2]}p' if (match[1], match[2]) in _VIDEO_HEIGHTS else ''
+        return _height_label(match[1], match[2])
 
     # Sustituye el primer bloque de subtítulos y elimina los posteriores.
     # Traduce audio y adapta dimensiones; devuelve el texto del reemplazo.
@@ -234,9 +332,14 @@ def sonarr_parser_title(title, *, tracker_metadata=None, tags=None, has_tags_ove
         if re.match(r'\s*audio\s*:', block, re.I):
             values = [value.strip() for value in block.partition(':')[2].split(',')]
             return '[Audio: ' + ', '.join(_AUDIO_NAMES.get(value.casefold(), value) for value in values) + ']'
-        if _LABEL.fullmatch(match[0]) or not _DIMENSION.search(block):
+        collapsed = None if _LABEL.fullmatch(match[0]) else _collapse_video_block(block)
+        if collapsed:
+            return f'[{_sonarr_source(collapsed)}]'
+        if _LABEL.fullmatch(match[0]):
             return match[0]
-        adapted = ' '.join(_DIMENSION.sub(dimension, block).split())
+        if not _DIMENSION.search(block):
+            return f'[{_sonarr_source(block)}]'
+        adapted = _sonarr_source(' '.join(_DIMENSION.sub(dimension, block).split()))
         adapted = re.sub(r',(?:\s*,)+', ',', adapted)
         adapted = re.sub(r'\s+,', ',', adapted).strip(' ,')
         return f'[{adapted}]' if adapted else ''

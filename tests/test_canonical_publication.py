@@ -146,6 +146,38 @@ class CanonicalFormatTests(unittest.TestCase):
     # no se eliminan ni ejecutan; marcadores obsoletos se sustituyen una sola vez.
     # Sin snapshot utilizable, canónico acreditado sigue siendo publicable.
     # ------------------------------------------------------------
+    # Bloques de vídeo sucios (rangos por resolución, varias resoluciones pegadas, DAR,
+    # `1280*720`) se reducen a `CÓDEC, NNNp (Origen)` para que Sonarr no los lea como
+    # episodios absolutos; los bloques limpios conservan la adaptación previa. Toda
+    # dimensión pasa a NNNp (también erratas) y el origen «Web» se publica como WEB-DL.
+    # ------------------------------------------------------------
+    def test_messy_video_blocks_collapse_for_sonarr(self):
+        cases = {
+            '[H.264, 001-167: 656x480167-265: 864x480266-366: 1280x720 (Web)]': '[H.264, 720p (WEB-DL)]',
+            '[H.264, 1-79: 48080-500: 1080 (Web)]': '[H.264, 1080p (WEB-DL)]',
+            '[H.264, 704x480 (DVD) (001-053) (4:3)712x480 (DVD) (054-151) (16:9)1920x1080 (BD) (Blu-ray)]':
+                '[H.264, 1080p (Blu-ray)]',
+            '[H.264, 704x480 (DAR: 704x528) (DVD)]': '[H.264, 480p (DVD)]',
+            '[H.264, 1280*720 (Blu-ray)]': '[H.264, 720p (Blu-ray)]',
+            '[H.264, 1920x1080p (Web)]': '[H.264, 1080p (WEB-DL)]',
+            '[H.264, 1920x1080 (Blu-ray)]': '[H.264, 1080p (Blu-ray)]',
+            '[H.264, 720x480 (DVD)]': '[H.264, 480p (DVD)]',
+            '[H.264, 192x1080 (Web)]': '[H.264, 1080p (WEB-DL)]',
+            '[H.264, 1920x180 (Web)]': '[H.264, 1080p (WEB-DL)]',
+            '[H.264, 1280x1720 (Web)]': '[H.264, 720p (WEB-DL)]',
+            '[H.264, 1920x816 (Blu-ray)]': '[H.264, 1080p (Blu-ray)]',
+            '[H.264, 1440x810 (Web)]': '[H.264, 720p (WEB-DL)]',
+            '[H.264, 999x999 (Web)]': '[H.264, (WEB-DL)]',
+            '[H.264, (Web)]': '[H.264, (WEB-DL)]',
+            '[HEVC, 3840x2160 (Blu-ray4K)]': '[HEVC, 2160p (Blu-ray 4K)]',
+            '[Web]': '[Web]',
+            '[Black Clover - Arco 04] [040-051]': '[Black Clover - Arco 04] [040-051]',
+        }
+        for block, expected in cases.items():
+            with self.subTest(block=block):
+                self.assertEqual(sonarr_parser_title('Anime S01 ' + block), 'Anime S01 ' + expected)
+
+    # ------------------------------------------------------------
     def test_legitimate_brackets_and_generated_markers(self):
         canonical = '[Oshi no Ko] & Café ]]><script>alert(1)</script>'
         title = compose_publication_title(PREFIX + 'Alias [tvdb-999] [S99]',
