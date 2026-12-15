@@ -103,7 +103,7 @@ class SeasonRulesTests(unittest.TestCase):
         self.assertTrue(normalize_release('Anime S01-S03').needs_review)
 
     # ------------------------------------------------------------
-    # Única S01 con13vídeos permite Campione; S00 no impide episodios normales,
+    # Única S01 con 13 vídeos acredita la temporada; S00 no impide episodios normales,
     # pero ausencia de vídeos o cantidad incompatible no inventa la temporada. El
     # audio externo hereda temporada descriptiva con motivo audio_*.
     # ------------------------------------------------------------
@@ -113,7 +113,7 @@ class SeasonRulesTests(unittest.TestCase):
             self.assertEqual(result.number, 1)
         for observed in (None, [], files(12)):
             self.assertEqual(resolve_season('Campione!', '', seasons=[1], episodes=episodes({1: 13}), files=observed).number, -1)
-        # Audio externo (0.7.0): hereda la temporada solo para mostrarla; Torznab no lo publica.
+        # Audio externo: hereda la temporada solo para mostrarla; Torznab no lo publica.
         audio = resolve_season('Campione!', '', seasons=[1], episodes=episodes({1: 13}), files=files(13, extension='mka'))
         self.assertEqual((audio.number, audio.videos, audio.reason), (1, 0, 'audio_unica_temporada_y_archivos_compatibles'))
 
@@ -148,7 +148,7 @@ class SeasonRulesTests(unittest.TestCase):
             self.assertEqual(resolve_season('Anime', '', files=ambiguous, **catalog).number, -1)
 
     # ------------------------------------------------------------
-    # GATE2no tiene equivalencia scene2en catálogo real; ReZeroPart2es parcial.
+    # Una «2nd Season» sin equivalencia scene 2 se revisa; un «Part 2» es parcial.
     # Nunca se anuncia una temporada completa por una tolerancia ciega de archivos.
     # ------------------------------------------------------------
     def test_gate_and_partial_cours_are_reviewed(self):
@@ -196,9 +196,9 @@ class SeasonRulesTests(unittest.TestCase):
         self.assertEqual((unique.number, unique.reason), (1, 'temporada_con_especiales'))
 
     # ------------------------------------------------------------
-    # Barrido: un SxxExx con temporada positiva es episodio regular aunque su
-    # título diga «especiales» (My Hero Academia S03E14). Un único 00 inicial de
-    # un pack 00–NN es un extra especial (MHA S2, DxD Hero S4): no cuenta.
+    # Un SxxExx con temporada positiva es episodio regular aunque su título diga
+    # «especiales». Un único 00 inicial de un pack 00–NN es un extra especial: no
+    # cuenta para la cobertura.
     # ------------------------------------------------------------
     def test_explicit_episodes_and_episode_zero(self):
         catalog = dict(seasons=[0, 1, 2, 3], episodes=episodes({0: 3, 1: 13, 2: 25, 3: 25}))
@@ -217,7 +217,7 @@ class SeasonRulesTests(unittest.TestCase):
 
     # ------------------------------------------------------------
     # Sin otra evidencia, la fecha de la ficha descarta temporadas aún no emitidas
-    # (barrido: 100 Girlfriends publicada en 2023 con 12 vídeos y S2 de 2025).
+    # (ficha de 2023 con 12 vídeos y S2 de 2025).
     # Con dos temporadas emitidas, sin fecha o sin fechas de catálogo se abstiene.
     # ------------------------------------------------------------
     def test_publication_date_limits_aired_seasons(self):
@@ -235,7 +235,7 @@ class SeasonRulesTests(unittest.TestCase):
         self.assertEqual(resolve_season('Hyakkano', '', files=observed, published=datetime(2023, 12, 24), **catalog).number, -1)
 
     # ------------------------------------------------------------
-    # Año de la obra del foro (barrido: Classroom of the Elite 2017 con S2/S3
+    # Año de la obra del foro (obra de 2017 con S2/S3
     # posteriores): elige la única temporada estrenada ese año si los vídeos la
     # cubren completa. Dos estrenos el mismo año o cobertura parcial se abstienen.
     # ------------------------------------------------------------
@@ -383,7 +383,7 @@ class SeasonRulesTests(unittest.TestCase):
                 resolve_season('Anime', '', files=observed, **catalog)
 
     # ------------------------------------------------------------
-    # Notación NxNN (barrido: Arifureta 1x01–1x13) acredita la temporada del
+    # Notación NxNN (1x01–1x13) acredita la temporada del
     # archivo; resoluciones como 1920x1080 no cuentan. Sigue exigiendo la
     # cantidad y la numeración del catálogo. Puro, sin I/O.
     # ------------------------------------------------------------
@@ -400,7 +400,7 @@ class SeasonRulesTests(unittest.TestCase):
 
     # ------------------------------------------------------------
     # Decoraciones técnicas entre paréntesis o corchetes no aportan episodio
-    # (barrido: Failure Frame `- 01 (EAC3 2.0)`). Un `[01]` como única cifra
+    # (`- 01 (EAC3 2.0)`). Un `[01]` como única cifra
     # sigue contando y los duplicados reales continúan rechazándose.
     # ------------------------------------------------------------
     def test_decorations_do_not_fabricate_episode_numbers(self):

@@ -1,4 +1,4 @@
-"""Caché reconstruible M7: memoria acotada y disco opcional, nunca metadatos."""
+"""Caché reconstruible: memoria acotada y disco opcional, nunca metadatos."""
 
 import asyncio
 from collections import OrderedDict

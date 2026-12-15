@@ -31,7 +31,7 @@ NS = {'tz': 'http://torznab.com/schemas/2015/feed'}
 
 
 class CanonicalFormatTests(unittest.TestCase):
-    # El XML del ejemplo de #28 conserva temporada, audio y tamaño, quita la
+    # El XML conserva temporada, audio y tamaño, quita la
     # dimensión no estándar y convierte la etiqueta legacy de subs. Sin red/DB.
     def test_issue_28_release_filter_and_sonarr_parser_title(self):
         name = 'Darling in the FranXX'
@@ -104,8 +104,8 @@ class CanonicalFormatTests(unittest.TestCase):
 
     # ------------------------------------------------------------
     # La temporada va suelta tras el nombre y antes de [tvdb-N]. Con [Snn] al
-    # final, Sonarr 4.0.20 leía 100/365/467 o «Part 2» como episodio absoluto
-    # (barrido 2026-11-28). Nombres y fansubs con cifras conservan su texto. Puro.
+    # final, Sonarr leería 100/365/467 o «Part 2» como episodio absoluto.
+    # Nombres y fansubs con cifras conservan su texto. Puro.
     # ------------------------------------------------------------
     def test_season_marker_follows_name_for_sonarr_anime_parser(self):
         cases = (('The 100 Girlfriends Who Really, Really, Really, Really, REALLY Love You', 432050, 1),

@@ -39,10 +39,10 @@ HOST = os.getenv("KITSUNARR_HOST", "0.0.0.0")
 # y al apagar la cancela/espera antes de drenar rehidratación y catálogo.
 # Errores de arranque se propagan y CancelledError de shutdown se considera normal;
 # depende de create_db_and_tables, worker_loop, cancel_active_rehydrate_task y
-# los supervisores del catálogo. Crea catálogo/supervisor M4 sin consultas al
+# los supervisores del catálogo. Crea catálogo/supervisor sin consultas al
 # arrancar; cierra su cola y threads SQLite antes de descartar las referencias.
-# Compone IA/runner M5 compartidos por worker/rutas y drena operaciones manuales
-# antes de descartar instancias. No arranca un worker TVDB paralelo. M7 posee
+# Compone IA/runner compartidos por worker/rutas y drena operaciones manuales
+# antes de descartar instancias. No arranca un worker TVDB paralelo. El servicio de arte posee
 # caché/resolvedor sin tasks propias; requests se drenan por ASGI, RAM se libera
 # al apagar y no se inicia descarga masiva al arrancar.
 # SearchJobs posee búsquedas admitidas tras responder HTTP: al apagar se cierra

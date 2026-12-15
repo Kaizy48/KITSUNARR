@@ -1,6 +1,6 @@
 # Documentación técnica de KITSUNARR
 
-Referencia del código 0.6.0. KITSUNARR convierte resultados de un tracker en
+Referencia del código 0.6.1. KITSUNARR convierte resultados de un tracker en
 releases Torznab para Sonarr, conserva fichas locales y completa su identificación
 en segundo plano. **Sonarr es la autoridad de identidad y numeración**; el tracker
 aporta el contenido. Los datos TheTVDB llegan a través de Sonarr, sin conexión
@@ -27,7 +27,8 @@ directa ni clave propia de TheTVDB.
 | [WebUI](WebUI/README.md) | Bibliotecas, fichas, navegación y [Ajustes](WebUI/settings.md). |
 | [Operación](operations/README.md) | Despliegue, versiones, eventos y conexiones. |
 | [Seguridad](security/README.md) | Sesiones, secretos y recursos remotos. |
-| [Pruebas](testing/README.md) | Ejecución aislada, cobertura y evidencias históricas. |
+| [Pruebas](testing/README.md) | Ejecución aislada, cobertura y [herramientas de barrido](testing/barrido.md). |
+| [Novedades 0.6.1](releases/0.6.1.md) | Worker determinista refinado; requiere instalación limpia. |
 | [Novedades 0.6.0](releases/0.6.0.md) | Cambios funcionales y condiciones de actualización. |
 
 ## Recorrido de una ficha
@@ -53,13 +54,12 @@ identificación. Véase el [flujo completo](search/pipeline.md).
 
 ## Datos y mantenimiento
 
-**0.6.0 necesita una base nueva.** `create_all()` no migra una instalación anterior.
+**0.6.1 necesita una base nueva.** `create_all()` no migra una instalación anterior.
 Respaldar datos y secretos conjuntamente antes de actualizar. La portabilidad de
 fichas no exporta configuración ni claves.
 
-Los documentos por área describen contratos vigentes. El [historial de pruebas](testing/history/README.md)
-conserva evidencias fechadas; sus números no son resultados de una ejecución
-actual. Las instrucciones privadas quedan fuera de la documentación pública.
+Los documentos por área describen contratos vigentes; los cambios entre versiones
+están en las [notas de versión](releases/0.6.1.md).
 
 Desde la raíz, con dependencias instaladas y Node disponible:
 

@@ -1,4 +1,4 @@
-"""Catálogo Sonarr M4: copia local, staging remoto y commits breves."""
+"""Catálogo Sonarr: copia local, staging remoto y commits breves."""
 
 import asyncio
 from collections import OrderedDict
@@ -108,7 +108,7 @@ def connection_token(credentials):
 
 class SonarrCatalog:
     # ------------------------------------------------------------
-    # Recibe engine del caller y factory M3 inyectable. No abre DB/red al crear;
+    # Recibe engine del caller y factory inyectable. No abre DB/red al crear;
     # un lock serializa mutaciones por instancia sin colas implícitas ilimitadas.
     # Guarda huellas/fechas y un índice ligero de aliases (5000IDs/5min), nunca
     # credenciales ni respuestas HTTP completas. Lock/cola16 para GET del índice.
@@ -131,7 +131,7 @@ class SonarrCatalog:
 
     # ------------------------------------------------------------
     # Reserva operación exclusiva de servicio; llamadas directas concurrentes
-    # reciben busy, sin espera ilimitada. El scheduler M4 serializa su cola acotada.
+    # reciben busy, sin espera ilimitada. El scheduler serializa su cola acotada.
     # Deadline 180 s; drena SQL iniciado antes de liberar incluso al cancelar.
     # No sustituye transacciones SQLite ni exclusión multiproceso.
     # ------------------------------------------------------------

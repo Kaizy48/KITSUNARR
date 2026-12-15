@@ -65,9 +65,9 @@ def torrent_projection(row, session=None):
 # ------------------------------------------------------------
 # DTO de catálogo para componentes existentes; nombres originales no se marcan
 # como traducción española. No habilita descarga directa TVDB; artwork neutral
-# lo resuelven los helpers/rutas M7; poster_path conserva fallback compatible
+# lo resuelven los helpers/rutas; poster_path conserva fallback compatible
 # tracker/logo para consumidores antiguos. Temporadas conservan
-# S00/años como claves, no posiciones de array. M9 expone procedencia, pertenencia
+# S00/años como claves, no posiciones de array. Expone procedencia, pertenencia
 # y fechas sin convertir copia importada en autoridad. Solo consultas SQLite.
 # ------------------------------------------------------------
 def series_projection(session, series):

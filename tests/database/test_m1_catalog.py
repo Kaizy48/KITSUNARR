@@ -34,7 +34,7 @@ class CatalogDatabaseTests(unittest.TestCase):
 
     # ------------------------------------------------------------
     # Inserta maestro importado o verificado en la Session temporal recibida y
-    # devuelve la fila con ID. Usa el mismo contrato/escritura que M1, sin commit
+    # devuelve la fila con ID. Usa el mismo contrato/escritura que el catálogo, sin commit
     # ni red; propaga ValidationError/IntegrityError a la prueba.
     # ------------------------------------------------------------
     def series(self, session, tvdb_id=42, verified=False):
@@ -346,7 +346,7 @@ class CatalogContractTests(unittest.TestCase):
 
     # ------------------------------------------------------------
     # Comprueba los tres orígenes válidos y rechazo de importación acreditada.
-    # No consulta Sonarr: el cliente M3 será responsable de aportar evidencia.
+    # No consulta Sonarr: la evidencia la aporta su cliente.
     # ------------------------------------------------------------
     def test_authority_contract(self):
         imported = SeriesData(tvdb_id=42, title="Serie")

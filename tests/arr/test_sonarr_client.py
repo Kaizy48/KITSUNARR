@@ -167,7 +167,7 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
 
     # ------------------------------------------------------------
     # Episodios conservan ceros/NULL y tvdbId externo propio, no seriesId.
-    # Devuelve DTO M1 solo con PK local indicada, sin datos del fichero.
+    # Devuelve DTO solo con PK local indicada, sin datos del fichero.
     # ------------------------------------------------------------
     async def test_episode_projection(self):
         self.queue([EPISODE])
@@ -211,8 +211,7 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
             await self.error("protocol", self.client.list_series())
 
     # ------------------------------------------------------------
-    # Regresión del lookup real Re:Zero: candidatos como re:View usan años como
-    # temporadas. No rechaza todo el resultado ni recorta numeración/episodios;
+    # Lookup con candidatos que usan años como temporadas. No rechaza todo el resultado ni recorta numeración/episodios;
     # conserva validación estricta Int32 y S00, sin red real ni datos privados.
     # ------------------------------------------------------------
     async def test_year_numbered_seasons_in_lookup_and_episodes(self):

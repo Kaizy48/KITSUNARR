@@ -1,4 +1,4 @@
-/* M9: comportamiento DOM de biblioteca/salud/borrado, sin red ni dependencias. */
+/* Comportamiento DOM de biblioteca/salud/borrado, sin red ni dependencias. */
 const fs = require('node:fs');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');

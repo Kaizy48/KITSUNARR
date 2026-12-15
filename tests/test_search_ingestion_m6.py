@@ -1,4 +1,4 @@
-"""Snapshots M6: propiedad de datos, escritura concurrente y cancelación aisladas."""
+"""Snapshots de búsqueda: propiedad de datos, escritura concurrente y cancelación aisladas."""
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor

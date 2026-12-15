@@ -83,13 +83,13 @@ def audio_only_snapshot(raw):
 
 
 # ------------------------------------------------------------
-# Analiza hasta5000rutas observadas (None significa no observado). Separa vídeos,
+# Analiza hasta 5000 rutas observadas (None significa no observado). Separa vídeos,
 # extras reconocibles y contenido especial, conservando marcadores de episodio.
 # No abre archivos ni deduce duración; devuelve listas acotadas, nunca ignora
 # vídeos sobrantes como si fueran automáticamente OP/ED. Excluye checksums del
 # análisis semántico; un episodio SxxExx o NxNN positivo prevalece ante su título
 # Ending y, con temporada positiva, ante palabras como «especial» del título del
-# episodio (barrido: My Hero Academia S03E14 «Hagan ataques especiales»).
+# episodio.
 # Ambas notaciones aportan su temporada al conjunto devuelto.
 # Un episodio decimal «N.5» (resumen intermedio) cuenta como especial y
 # créditos limpios, «teatro», omake, recap, PV o CM como extras, y «SPnn» como especial:
@@ -616,7 +616,7 @@ def _range_without_declaration(title, regular, normal, episodes, names):
 # compatible con una única temporada también puede acreditarla.
 # hint es evidencia local del foro verificada por el caller; atraviesa las mismas
 # guardas de contradicción, numeración y cobertura, nunca elude el catálogo.
-# Modelo híbrido (decisión del usuario, 0.7.0): un pack cuyos vídeos regulares
+# Modelo híbrido: un pack cuyos vídeos regulares
 # cubren exactamente una temporada normal y el resto son especiales marcados
 # (OVA/OAD/especial/β) o un único episodio 00 acredita esa temporada con motivo
 # `temporada_con_especiales`; los especiales no cuentan para la cobertura. Si los

@@ -1,4 +1,4 @@
-"""Contratos M1: datos normalizados, no respuestas HTTP completas ni secretos."""
+"""Contratos: datos normalizados, no respuestas HTTP completas ni secretos."""
 
 from datetime import date, datetime, timezone
 from typing import Annotated, Literal
@@ -117,7 +117,7 @@ class EpisodeBatch(MetadataContract):
     # ------------------------------------------------------------
     # Valida en memoria un dataset completo antes de cualquier escritura.
     # Devuelve self; rechaza otra serie, numeración e IDs repetidos. No interpreta
-    # una lista vacía como éxito remoto; esa decisión corresponde a M4.
+    # una lista vacía como éxito remoto; esa decisión corresponde al catálogo.
     # Depende de EpisodeData y Pydantic; ValueError no modifica ninguna DB.
     # ------------------------------------------------------------
     @model_validator(mode="after")
@@ -154,7 +154,7 @@ class NormalizationDecision(MetadataContract):
     normalized_title: ShortText | None
     parsed_season: Annotated[int, Field(strict=True, ge=-1, le=2**31 - 1)]
     source: DecisionSource
-    # Parte de temporada: rango de episodios cubierto dentro de parsed_season (0.7.0).
+    # Parte de temporada: rango de episodios cubierto dentro de parsed_season.
     covered_episode_start: EpisodeNumber | None = None
     covered_episode_end: EpisodeNumber | None = None
 
@@ -184,7 +184,7 @@ class WorkState(MetadataContract):
 
     # ------------------------------------------------------------
     # Valida un estado de trabajo y lo devuelve, sin programar tareas ni I/O.
-    # Solo un error transitorio tiene próximo reintento; el worker se hará en M5.
+    # Solo un error transitorio tiene próximo reintento; lo programa el worker.
     # Pydantic convierte ValueError en error de validación de entrada.
     # ------------------------------------------------------------
     @model_validator(mode="after")

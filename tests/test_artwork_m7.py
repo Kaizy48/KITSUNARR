@@ -1,4 +1,4 @@
-"""M7 aislado: orígenes, políticas, recursos y rutas. Sin servicios reales."""
+"""Arte aislado: orígenes, políticas, recursos y rutas. Sin servicios reales."""
 
 import asyncio
 from datetime import datetime
@@ -215,7 +215,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.cache.get(key, 'cache', self.loader), PNG)
 
     # ------------------------------------------------------------
-    # Límites de memoria/disco expulsan únicamente assets M7 propios. Archivo
+    # Límites de memoria/disco expulsan únicamente assets propios. Archivo
     # ajeno se conserva. Presupuestos pequeños permiten fixture sin gran RAM.
     # ------------------------------------------------------------
     async def test_memory_and_disk_limits(self):

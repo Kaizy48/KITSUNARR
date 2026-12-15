@@ -1,4 +1,4 @@
-"""Contexto y filtros de búsqueda M6, independientes de scraping e identidad."""
+"""Contexto y filtros de búsqueda, independientes de scraping e identidad."""
 
 import asyncio
 from dataclasses import dataclass, replace, field
@@ -159,7 +159,7 @@ def local_context(engine, external, absolute=None):
 # altas ni comandos; ID no resuelto nunca se transforma en browse general.
 # Evidencia privada se revalida al persistir, sin adjuntarla al payload público.
 # Catálogo compartido rechaza busy; cancelación cancela/draina la operación propia.
-# Todos los nombres distintos comparten presupuesto operativo M6; el prefiltro
+# Todos los nombres distintos comparten presupuesto operativo; el prefiltro
 # recibe los mismos nombres de la única serie resuelta. Sin nuevas consultas
 # de metadatos ni mezcla de aliases de otras hipótesis del pool.
 # ------------------------------------------------------------
@@ -560,7 +560,7 @@ def effective_season_range(item):
 
 # ------------------------------------------------------------
 # Consume deadline operativo recibido, sin crear tasks propias. El supervisor
-# lo separa del plazo de respuesta HTTP. Adaptador M6 recibe presupuesto restante;
+# lo separa del plazo de respuesta HTTP. Adaptador recibe presupuesto restante;
 # fallback legacy conserva firma
 # pero no puede distinguir [] por error. Timeout externo cancela I/O, no traga
 # CancelledError. Sin truncar resultados; conserva partial. Adaptador progresivo

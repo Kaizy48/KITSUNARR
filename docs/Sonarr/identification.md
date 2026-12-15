@@ -51,10 +51,10 @@ raspado ni snapshot para guardar una decisión. No hay migrador automático.
    fracción del título conservada. Un recorte no gana peso artificial por ser corto.
    Empates entre TVDB distintos quedan ambiguos; aliases del mismo ID se agrupan.
    No se utiliza coincidencia libre de subcadena. Un prefijo debe conservar al
-   menos50% de los caracteres normalizados y alguna palabra significativa; si
-   conserva menos70%, necesita coincidencia exacta y dos palabras significativas.
+   menos 50% de los caracteres normalizados y alguna palabra significativa; si
+   conserva menos del 70%, necesita coincidencia exacta y dos palabras significativas.
    Así una palabra residual larga puede retirarse sin identificar solo por «The».
-   Estas salvaguardas son independientes del prefiltro tracker70%.
+   Estas salvaguardas son independientes del prefiltro del tracker (70%).
 6. Validar el elegido mediante la biblioteca Sonarr y sus episodios. Deben existir
    serie, temporadas y episodios no vacíos; comprobar pertenencia antes/después
    del GET de episodios. No se crean series en Sonarr ni se usa lookup como
@@ -138,31 +138,37 @@ La comprobación adicional `numbered_identity_conflict` veta mismo nombre base c
 números distintos, incluso si un alias abreviado ocultaba el sufijo; también se
 aplica a elecciones IA antes de pedir episodios. Por ejemplo `Steins;Gate`,
 `Steins;Gate 0` y la variante pegada `Steins;Gate0` no confunden base y secuela.
-Los marcadores explícitos `S02`/`Season 2` se limpian como antes; el `0` propio del
+Los marcadores explícitos `S02`/`Season 2` se limpian; el `0` propio del
 nombre no se convierte en S00.
 
 Un año declarado como `de 2011` o `(2011)` exige una raíz comparable y el mismo
-año de estreno en Sonarr. Cuando las ediciones comparten el nombre sin año,
-`ThunderCats` identifica la original (`70355`, 1985) y `ThunderCats 2011`,
-`ThunderCats (2011)` o `ThunderCats de 2011` pueden identificar `241431`.
-Los empates entre identidades elegibles siguen requiriendo revisión.
+año de estreno en Sonarr. Cuando dos ediciones comparten el nombre sin año, el nombre
+solo identifica la original y `Nombre 2011`, `Nombre (2011)` o `Nombre de 2011`, la
+edición de ese año. Los empates entre identidades elegibles siguen requiriendo revisión.
 
 En coincidencias aproximadas, rótulos genéricos compartidos como «The Animation»
 no aportan similitud. Una ficha que añade `- Parte 2` o `- Arco 02 [014-027]`
 puede acreditar la serie por una raíz exacta cuando el título completo no aporta
-una identidad más específica. Esa raíz se usa para la identificación. También
-`86 Eighty-Six Part 2` (sin separador), rangos con `~` y una raíz con subtítulo
-previo al sufijo (`Dr. Stone: Science Future Part 2` → `Dr. Stone`).
+una identidad más específica. También se admiten `Nombre Part 2` (sin separador),
+rangos con `~` y una raíz con subtítulo previo al sufijo (`Nombre: Subtítulo Part 2` →
+`Nombre`).
 
-Sin ningún candidato suficiente para el título (no por empate) y sin IA, el nombre
-común de los vídeos del pack puede acreditar una coincidencia exacta con un único
-ID de la biblioteca (`_identity_from_files`, detalle en
-[temporadas y foro](seasons-and-forum.md)): títulos en español con archivos en
-romaji o inglés, como `2.5 Seducción Dimensional`.
+Sin ningún candidato suficiente para el título (no por empate) y sin IA, un nombre
+alternativo de la obra puede acreditar una coincidencia exacta con un único ID de
+la biblioteca (`_identity_from_name`, detalle en
+[temporadas y foro](seasons-and-forum.md)). Se prueban por orden:
+
+1. El «Título original» del primer post del hilo del foro, sin sufijos de
+   temporada, para fichas tituladas en español.
+2. El nombre común de los vídeos del pack, cuando los archivos usan el título en
+   romaji o inglés.
+
+Las dos vías exigen las mismas garantías: coincidencia exacta y única, cifras
+compatibles con el título de la ficha y sin marcadores de película u OVA.
 
 Un entero positivo final separado (`1..999`) puede retirarse
 si el prefijo coincide **exactamente** con la serie y no existe otro candidato
-exacto al nombre completo. `The Quintessential Quintuplets 2` puede elegir355966,
+exacto al nombre completo. `The Quintessential Quintuplets 2` puede elegir esa serie,
 pero `prepare_series(required_season=2)` exige que Sonarr tenga S02 tanto antes
 como después de leer los episodios. No asigna `parsed_season`: comprobar que una
 temporada existe no prueba qué episodios contiene el torrent. Si hay una secuela
@@ -235,7 +241,7 @@ Antes de identificar admite evidencia explícita: S02, T2, S02E03, Season2,
 Temporada2, ordinales ingleses/españoles y descripciones declarativas. No usa
 resolución, prosa incidental ni título generado por IA. Después de identificar,
 `season_resolution.py` añade contraste con scopes, episodios y archivos, fallback
-de única S01compatible y especiales respaldados por catálogo. Contradicciones,
+de única S01 compatible y especiales respaldados por catálogo. Contradicciones,
 mezclas y packs parciales requieren revisión; no cambia is_batch ni inventa cobertura.
 
 - -1: desconocida.
@@ -243,7 +249,7 @@ mezclas y packs parciales requieren revisión; no cambia is_batch ni inventa cob
 - Positivos hasta Int32: incluido un año usado como número de temporada por Sonarr.
 
 La decisión final contrasta evidencia con numeración oficial/scene del maestro.
-Sin equivalencia conserva-1 y solicita revisión. No identifica por cantidad entre
+Sin equivalencia conserva -1 y solicita revisión. No identifica por cantidad entre
 varias temporadas iguales. Un título válido puede normalizarse sin identificar serie.
 
 El título canónico Sonarr prevalece al existir una identidad aceptada. Un título
@@ -324,7 +330,7 @@ de varios procesos Uvicorn sobre la misma cola.
 - transient_error: backoff de 30/60/120/240 s; quinto fallo bloquea.
   Cuota/Retry-After puede extender la espera, como máximo un día.
 
-El lote50 no espera a llenarse: una sola ficha elegible empieza a procesarse.
+El lote de 50 no espera a llenarse: una sola ficha elegible empieza a procesarse.
 Las búsquedas nativas guardan por ficha y despiertan al worker después del commit,
 mientras el scraper continúa con la página/alias siguiente. Reaparecer desde caché
 también puede aportar una primera recomendación nueva sin repetir el raspado;
@@ -336,7 +342,7 @@ obligación de agotar peticiones si un servicio no responde dentro del presupues
 Los lotes fallidos siguen dando paso al resto de la
 cola. Al agotarla, espera un evento o el vencimiento más próximo; no sondea
 permanentemente terminales. Sin Sonarr configurado normaliza offline y espera
-configuración nueva. IA apagada permite el comparador determinista al80%.
+configuración nueva. IA apagada permite el comparador determinista (80%).
 
 La pausa es cooperativa entre fichas y no abandona una escritura iniciada.
 Apagado cancela/draina worker, tareas de acciones manuales y catálogo. Una petición
@@ -383,11 +389,22 @@ con cambio efectivo o un reproceso explícito; no se presenta como transacción 
 - Arte neutral resuelve Sonarr, tracker y logo bajo la política elegida. Un ID
   externo TVDB no activa un descargador directo de TVDB.
 
-## Verificación
+## Material especial y revisión de importación
 
-Resultados, instrucciones y límites en [verificación M5](../testing/history/verification-m5.md).
-Pruebas principales: test_identity_m5, test_identity_flow_m5,
-test_normalization_m5 y test_identity_runtime_m5.
+La selección de candidatos puede completar plazas disponibles con un padre cuyo
+nombre/alias sea prefijo exacto de un especial. La confirmación consulta episodios
+S00 del mismo padre antes de acreditar; no relaja la separación de secuelas
+numéricas. Varias coincidencias de padre siguen siendo ambiguas.
+
+El checker de importación usa comparación determinista con Sonarr si IA está
+desactivada. Si está habilitada se valida configuración y se mantiene su revisión
+obligatoria, respetando cuotas y propiedad manual.
+
+## Pruebas
+
+`test_identity_m5.py`, `test_identity_flow_m5.py`, `test_normalization_m5.py`,
+`test_identity_runtime_m5.py`, `test_global_identity.py`, `test_progressive_identity.py` y
+`test_identity_rediscovery.py`.
 
 ## Referencias primarias
 
@@ -399,14 +416,3 @@ test_normalization_m5 y test_identity_runtime_m5.
 - [Sincronización asyncio](https://docs.python.org/3/library/asyncio-sync.html).
 - [SQLAlchemy UPDATE ORM](https://docs.sqlalchemy.org/en/20/orm/queryguide/dml.html#orm-update-and-delete-with-custom-where-criteria).
 - Contratos y referencias Sonarr fijados en [cliente Sonarr](client.md).
-
-## Cierre 0.6.0: material especial y revisión de importación
-
-La selección de candidatos puede completar plazas disponibles con un padre cuyo
-nombre/alias sea prefijo exacto de un especial. La confirmación consulta episodios
-S00 del mismo padre antes de acreditar; no relaja la separación de secuelas
-numéricas. Varias coincidencias de padre siguen siendo ambiguas.
-
-El checker de importación usa comparación determinista con Sonarr si IA está
-desactivada. Si está habilitada se valida configuración y se mantiene su revisión
-obligatoria, respetando cuotas y propiedad manual.

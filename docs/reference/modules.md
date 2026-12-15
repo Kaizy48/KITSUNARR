@@ -1,6 +1,6 @@
 # Mapa de módulos propios
 
-Inventario del checkout 0.6.0. Cada fila enlaza al código; los comentarios de
+Inventario del código. Cada fila enlaza al código; los comentarios de
 bloque explican los contratos locales antes de funciones, métodos y callbacks.
 Las carpetas `venv`, datos, secretos y dependencias de terceros no son código
 propio. Los contratos por área se consultan en el [índice](../README.md).
@@ -56,7 +56,9 @@ propio. Los contratos por área se consultan en el [índice](../README.md).
 | Código | Responsabilidad |
 | --- | --- |
 | [core/app/indexers/base.py](../../core/app/indexers/base.py) | Interfaz BaseIndexer, resultados parciales y errores del adaptador. |
+| [core/app/indexers/availability.py](../../core/app/indexers/availability.py) | Estado del tracker en memoria: caída, consulta rechazada, espera creciente entre sondas. |
 | [core/app/indexers/deduplication.py](../../core/app/indexers/deduplication.py) | Exclusión por GUID/DB del raspado en frío. |
+| [core/app/indexers/forum_cache.py](../../core/app/indexers/forum_cache.py) | Caché persistente de hilos del foro (tabla `forum_thread`). |
 | [core/app/indexers/forum.py](../../core/app/indexers/forum.py) | Parser del primer post y relaciones verificadas del foro. |
 | [core/app/indexers/manager.py](../../core/app/indexers/manager.py) | Registro de adaptadores nativos por clave estable. |
 | [core/app/indexers/pacing.py](../../core/app/indexers/pacing.py) | Serialización, pausa y cooldown compartidos de páginas tracker. |
@@ -155,6 +157,7 @@ TVDB tiene CSS/JS propios y no modifica el renderer de la biblioteca torrent.
 | [style.css](../../static/css/style.css) | Paleta, componentes globales y tarjetas torrent. |
 | [base.html](../../templates/base.html) | Marco, navegación, notificaciones, actualizaciones y scripts comunes. |
 | [components/catalog_detail.html](../../templates/components/catalog_detail.html) | Ficha maestra, sinopsis/datos y temporadas desplegables. |
+| [components/delete_series_button.html](../../templates/components/delete_series_button.html) | Botón de borrado de series compartido por las bibliotecas. |
 | [components/library_pagination.html](../../templates/components/library_pagination.html) | Controles al pie de las bibliotecas torrent y TVDB. |
 | [components/modal_ai.html](../../templates/components/modal_ai.html) | Diálogos de diagnóstico/selección IA. |
 | [components/modal_indexer.html](../../templates/components/modal_indexer.html) | Selector y formulario tracker. |
@@ -209,6 +212,7 @@ Inventario de sus archivos ejecutables y de datos:
 | [tests/indexers/test_unionfansub_parser.py](../../tests/indexers/test_unionfansub_parser.py) | Prueba/soporte unittest |
 | [tests/run_isolated.py](../../tests/run_isolated.py) | Entrada aislada de la suite |
 | [tests/test_artwork_m7.py](../../tests/test_artwork_m7.py) | Prueba/soporte unittest |
+| [tests/test_barrido_sonarr.py](../../tests/test_barrido_sonarr.py) | Prueba/soporte unittest |
 | [tests/test_beta_polish.py](../../tests/test_beta_polish.py) | Prueba/soporte unittest |
 | [tests/test_canonical_publication.py](../../tests/test_canonical_publication.py) | Prueba/soporte unittest |
 | [tests/test_catalog_api_contract.py](../../tests/test_catalog_api_contract.py) | Prueba/soporte unittest |
@@ -220,6 +224,7 @@ Inventario de sus archivos ejecutables y de datos:
 | [tests/test_database_contract.py](../../tests/test_database_contract.py) | Prueba/soporte unittest |
 | [tests/test_download_contract.py](../../tests/test_download_contract.py) | Prueba/soporte unittest |
 | [tests/test_feedback_m9.py](../../tests/test_feedback_m9.py) | Prueba/soporte unittest |
+| [tests/test_forum_cache.py](../../tests/test_forum_cache.py) | Prueba/soporte unittest |
 | [tests/test_forum_refinement.py](../../tests/test_forum_refinement.py) | Prueba/soporte unittest |
 | [tests/test_frontend_logs_contract.py](../../tests/test_frontend_logs_contract.py) | Prueba/soporte unittest |
 | [tests/test_frontend_modal_contract.py](../../tests/test_frontend_modal_contract.py) | Prueba/soporte unittest |
@@ -236,6 +241,7 @@ Inventario de sus archivos ejecutables y de datos:
 | [tests/test_image_proxy_contract.py](../../tests/test_image_proxy_contract.py) | Prueba/soporte unittest |
 | [tests/test_logs_contract.py](../../tests/test_logs_contract.py) | Prueba/soporte unittest |
 | [tests/test_normalization_m5.py](../../tests/test_normalization_m5.py) | Prueba/soporte unittest |
+| [tests/test_phrase_search.py](../../tests/test_phrase_search.py) | Prueba/soporte unittest |
 | [tests/test_progressive_identity.py](../../tests/test_progressive_identity.py) | Prueba/soporte unittest |
 | [tests/test_progressive_ingestion.py](../../tests/test_progressive_ingestion.py) | Prueba/soporte unittest |
 | [tests/test_qbittorrent_contract.py](../../tests/test_qbittorrent_contract.py) | Prueba/soporte unittest |
@@ -245,6 +251,7 @@ Inventario de sus archivos ejecutables y de datos:
 | [tests/test_search_ingestion_m6.py](../../tests/test_search_ingestion_m6.py) | Prueba/soporte unittest |
 | [tests/test_search_m6.py](../../tests/test_search_m6.py) | Prueba/soporte unittest |
 | [tests/test_season_resolution.py](../../tests/test_season_resolution.py) | Prueba/soporte unittest |
+| [tests/test_series_shelves_contract.py](../../tests/test_series_shelves_contract.py) | Prueba/soporte unittest |
 | [tests/test_settings_polish.py](../../tests/test_settings_polish.py) | Prueba/soporte unittest |
 | [tests/test_sonarr_catalog.py](../../tests/test_sonarr_catalog.py) | Prueba/soporte unittest |
 | [tests/test_sonarr_config_contract.py](../../tests/test_sonarr_config_contract.py) | Prueba/soporte unittest |
@@ -252,10 +259,27 @@ Inventario de sus archivos ejecutables y de datos:
 | [tests/test_title_filter.py](../../tests/test_title_filter.py) | Prueba/soporte unittest |
 | [tests/test_torrent_detail_view_contract.py](../../tests/test_torrent_detail_view_contract.py) | Prueba/soporte unittest |
 | [tests/test_torznab_contract.py](../../tests/test_torznab_contract.py) | Prueba/soporte unittest |
+| [tests/test_tracker_availability.py](../../tests/test_tracker_availability.py) | Prueba/soporte unittest |
 | [tests/test_ui_rehydrate_contract.py](../../tests/test_ui_rehydrate_contract.py) | Prueba/soporte unittest |
 | [tests/test_update_build_contract.py](../../tests/test_update_build_contract.py) | Prueba/soporte unittest |
 | [tests/test_update_checker_contract.py](../../tests/test_update_checker_contract.py) | Prueba/soporte unittest |
 | [tests/test_webui_m9.py](../../tests/test_webui_m9.py) | Prueba/soporte unittest |
+
+## Herramientas de desarrollo
+
+Uso y salidas en [Barrido de la biblioteca](../testing/barrido.md).
+
+| Código | Responsabilidad |
+| --- | --- |
+| [tools/barrido/bruto.py](../../tools/barrido/bruto.py) | Caché en bruto de las respuestas del tracker. |
+| [tools/barrido/comparar.py](../../tools/barrido/comparar.py) | Diferencias, métricas, precisión y motivos entre resultados. |
+| [tools/barrido/directo.py](../../tools/barrido/directo.py) | Barrido contra el Sonarr instalado, solo lectura. |
+| [tools/barrido/ejecutar.py](../../tools/barrido/ejecutar.py) | Barrido completo con clon de Sonarr. |
+| [tools/barrido/entorno.py](../../tools/barrido/entorno.py) | Rutas, puertos y preparación comunes. |
+| [tools/barrido/informe.py](../../tools/barrido/informe.py) | Informe, métricas y SQLite portable. |
+| [tools/barrido/reproducir.py](../../tools/barrido/reproducir.py) | Reproducción offline de la identificación. |
+| [tools/barrido/sonda.py](../../tools/barrido/sonda.py) | Observación de eventos del KITSUNARR aislado. |
+| [tools/barrido/volcado.py](../../tools/barrido/volcado.py) | Volcado de los datos del tracker por ficha. |
 
 ## Comentarios y documentación
 

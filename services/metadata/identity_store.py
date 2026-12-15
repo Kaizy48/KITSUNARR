@@ -1,4 +1,4 @@
-"""Persistencia M5 de decisiones: transacciones cortas, sin llamadas de red.
+"""Persistencia de decisiones: transacciones cortas, sin llamadas de red.
 
 IdentityRunner posee el slot de lote y llama mediante database_call.
 No escribe las tablas legacy ni ejecuta migraciones.
@@ -123,7 +123,7 @@ def _current(session, snapshot):
 
 # ------------------------------------------------------------
 # Sustituye candidatos y decisión automática en una transacción FK. Recibe IDs
-# LOCALES ya acreditados por M4, hasta ocho, y selección de ese conjunto o None.
+# LOCALES ya acreditados por el catálogo, hasta ocho, y selección de ese conjunto o None.
 # Sin selección queda blocked terminal. No toca tracker/qB/
 # tablas legacy. Normalización opcional se confirma en la misma transacción,
 # preservando su propiedad manual; fase local de temporada usa episodios/archivos

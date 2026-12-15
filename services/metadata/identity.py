@@ -1,4 +1,4 @@
-"""Reglas puras M5: candidatos Sonarr y respuesta IA sin autoridad inventada.
+"""Reglas puras: candidatos Sonarr y respuesta IA sin autoridad inventada.
 
 No consulta proveedores, persiste decisiones, infiere temporadas ni modifica
 el título publicado. El orquestador debe revalidar candidato/revisión al escribir.
@@ -20,7 +20,7 @@ from services.metadata.normalization import clean_release_text
 _EDITION_YEAR = re.compile(r'\s+(?:18|19|20)\d{2}$')
 _TYPE_SUFFIX = re.compile(r' (?:the )?(?:animation|animated series|anime|tv series)$')
 # Sufijo de cobertura: «- Parte 2», «: Arco 02 [014-027]» o, sin separador, solo
-# «Part 2»/«Parte 2»/«Cour 2» (barrido: `86 Eighty-Six Part 2`). Rangos con -, ~.
+# «Part 2»/«Parte 2»/«Cour 2». Rangos con -, ~.
 _COVERAGE_SUFFIX = re.compile(
     r'(?:(?:\s+[-–—]\s*|:\s+)(?:parte|part|arco|arc|cour)|\s+(?:parte|part|cour))\s+\d{1,3}'
     r'(?:\s+\d{1,4}\s*[-–—~]\s*\d{1,4})?\s*$', re.I)
@@ -90,7 +90,7 @@ class VariantCandidate:
 
 
 # ------------------------------------------------------------
-# Proyecta un DTO M3 acreditado en candidato mínimo; no usa IDs internos ni
+# Proyecta un DTO acreditado en candidato mínimo; no usa IDs internos ni
 # imágenes/secretos. Revalida SeriesData mutado y rechaza origen importado.
 # No I/O: el caller conserva procedencia/conexión al confirmar la decisión.
 # ------------------------------------------------------------
@@ -318,10 +318,9 @@ def _comparison_words(key):
 # Similitud con números y orden conservados. Los rótulos genéricos al final
 # («The Animation») no aportan puntuación a una coincidencia aproximada.
 # Para decidir (umbral 0,8), si la aproximación añade o quita palabras exige
-# al menos dos palabras idénticas en común: `Ore Monogatari!!` o `Heike
-# Monogatari` no son `Monogatari`/`Bakemonogatari` por compartir el sufijo
-# (barrido 2026-11-28), mientras que un prefijo de fansub ante un nombre largo
-# sigue puntuando. El descubrimiento (0,5) conserva esos candidatos para IA.
+# al menos dos palabras idénticas en común: dos obras no son la misma por
+# compartir una palabra final, mientras que un prefijo de fansub ante un nombre
+# largo sigue puntuando. El descubrimiento (0,5) conserva esos candidatos para IA.
 # Devuelve máximo >= threshold o cero, sin red/SQL ni temporada implícita.
 # ------------------------------------------------------------
 def _variant_score(key, numbers, names, threshold):
@@ -510,7 +509,7 @@ def subtitle_candidates(title, candidates, *, reference_candidates=None):
     if coverage:
         roots.append((coverage, title_key(coverage)))
     # Tras retirar un sufijo de cobertura explícito, la raíz también puede tener
-    # subtítulo (`Dr. Stone: Science Future Part 2` → `Dr. Stone`); el sufijo no
+    # subtítulo (`Nombre: Subtítulo Part 2` → `Nombre`); el sufijo no
     # cuenta como cifra eliminada porque ya se ha reconocido como parte/arco.
     base = coverage or original
     for match in re.finditer(r':\s+|\s+[-–—]\s+', base):
@@ -729,8 +728,8 @@ _FILE_SPECIAL = {'movie', 'film', 'pelicula', 'ova', 'oad', 'special', 'specials
 
 # ------------------------------------------------------------
 # Nombre de obra común a los vídeos de un pack, como evidencia secundaria de
-# identidad cuando el título del tracker no encaja (barrido: títulos en español
-# como `2.5 Seducción Dimensional` con archivos `2.5 Jigen no Ririsa - 01`).
+# identidad cuando el título del tracker no encaja (títulos en español
+# con archivos nombrados en romaji o inglés).
 # Exige 2–5000 vídeos, todos con marcador de episodio legible (SxxEyy, NxNN,
 # « - 01», número final) y el MISMO nombre normalizado antes del marcador; quita
 # grupo inicial, decoraciones y puntos de nombres tipo scene. Sin marcador común,

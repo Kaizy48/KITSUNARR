@@ -1,4 +1,4 @@
-"""Tablas neutrales M1 consumidas por portabilidad M2 y catálogo Sonarr M4."""
+"""Tablas neutrales consumidas por portabilidad y catálogo Sonarr."""
 
 from datetime import date, datetime
 
@@ -108,7 +108,7 @@ class Episode(SQLModel, table=True):
     overview: str | None = None
     overview_language: str | None = None
     air_date: date | None = None
-    # Marca finaleType de Sonarr; delimita las partes de una temporada (0.7.0).
+    # Marca finaleType de Sonarr; delimita las partes de una temporada.
     finale_type: str | None = None
 
 

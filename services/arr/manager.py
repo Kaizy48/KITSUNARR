@@ -171,7 +171,7 @@ async def sync_indexer_to_arr(app_type: str, app_url: str, app_api_key: str, kit
 # URLs y claves, devuelve success/error y crea o actualiza la entrada con un
 # AsyncClient cerrado; confirma por GET los campos guardados incluso tras 2xx.
 # Ante respuesta ambigua no basta la existencia anterior. Valida URLs/claves
-# con el contrato administrativo M3; sin proxy heredado ni redirects.
+# con el contrato administrativo; sin proxy heredado ni redirects.
 # Nunca registra payloads, bodies, headers ni credenciales y reduce excepciones a
 # operación/tipo/status. Devuelve códigos de registration_error y clasifica
 # validación remota solo por nombre de campo mediante _validation_code.

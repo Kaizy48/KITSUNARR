@@ -1,4 +1,4 @@
-"""Integración M5: datos sintéticos, SQLite temporal y transportes sin sockets."""
+"""Integración del worker: datos sintéticos, SQLite temporal y transportes sin sockets."""
 
 import shutil
 
@@ -210,7 +210,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
     # ------------------------------------------------------------
     # Sin biblioteca se comparan prefijos localmente, sin lookup, IA ni bucle.
     # Error terminal preserva
-    # nombre tracker y no se reabre automáticamente (#32/#33).
+    # nombre tracker y no se reabre automáticamente.
     # ------------------------------------------------------------
     async def test_refined_query_is_finite(self):
         self.edit(original_title="Nombre extraño")

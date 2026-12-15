@@ -303,6 +303,20 @@ Restricciones de estado/rango adicionales:
 
 - `input_revision >= 0`
 
+## ForumThread
+
+Caché de hilos del foro (`forum_thread`): observación validada del primer post y
+portada, sin HTML ni cookies. No participa en exportaciones.
+
+Código: [core/database/catalog_models.py](../../core/database/catalog_models.py).
+
+| Campo | Tipo | Default y relación declarados |
+| --- | --- | --- |
+| `thread_id` | `int` | `Obligatorio; primary_key=True` |
+| `observation` | `dict` | `{}; JSON NOT NULL` |
+| `poster_url` | `str \| None` | `None` |
+| `fetched_at` | `datetime` | `Obligatorio` |
+
 ## TorrentForumEvidence
 
 Procedencia invalidable de una equivalencia de foro, ligada a inputs/ancla/catálogo.

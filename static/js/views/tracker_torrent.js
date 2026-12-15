@@ -267,7 +267,7 @@ async function loadTorrentDetail() {
  * cada JSON inválido se degrada por su renderer. Depende de todos los helpers de
  * render, updateTelemetryUI y buildTorrentPosterUrl, que selecciona póster de
  * temporada/serie local sin reutilizar la URL TVDB remota.
- * M9 muestra identidad/normalización con fuente manual o automática; automático
+ * Muestra identidad/normalización con fuente manual o automática; automático
  * no implica IA. Usa estados neutrales mediante KitsunarrUI cuando está cargado.
  * Nombre canónico y título exacto del RSS vienen del DTO. El snapshot queda
  * en su apartado y se usa textContent también para nombres remotos.

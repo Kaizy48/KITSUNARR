@@ -14,7 +14,7 @@ class ScrapePacer:
     # ------------------------------------------------------------
     # Un lock y un reloj por tracker; no abre red ni crea tareas. Reloj/espera
     # inyectables permiten comprobar concurrencia sin pausas reales en tests.
-    # Máximo32 peticiones esperando; el cliente conserva propiedad de HTTP.
+    # Máximo 32 peticiones esperando; el cliente conserva propiedad de HTTP.
     # ------------------------------------------------------------
     def __init__(self, interval=DEFAULT_INTERVAL, *, clock=time.monotonic, sleep=asyncio.sleep):
         self.interval, self.clock, self.sleep = interval, clock, sleep

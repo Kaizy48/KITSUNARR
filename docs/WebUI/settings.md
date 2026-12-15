@@ -42,8 +42,7 @@ compartido, incluidas pruebas con prompt. Una petición que falla tras reservar
 también consume presupuesto; una petición bloqueada por cuota no llama al proveedor.
 Las restricciones del proveedor siguen siendo independientes.
 
-Los límites existentes de Ollama pasan a aplicarse; no se restablecen a cero
-automáticamente. Para uso local sin restricciones, guardar 0 en los tres campos.
+Para uso local sin restricciones, guardar 0 en los tres campos.
 
 Consumo muestra contadores estimados y la pausa local cuando el presupuesto está
 agotado, con su fecha de renovación. Las lecturas normalizan ventanas vencidas sin
@@ -62,7 +61,6 @@ explícita propia; no forma parte del guardado de conexiones.
 
 `POST /api/ui/system/radarr` guarda únicamente su conexión, sin registrar.
 Una clave enmascarada solo puede reutilizarse en el mismo destino.
-Los endpoints y opciones de registro Sonarr conservan su comportamiento.
 
 ## Código y pruebas
 
@@ -75,6 +73,4 @@ parciales, reintento selectivo, cuotas de 0, máscaras y respuestas concurrentes
 también comprueban controles visibles para todos los proveedores y la validación
 del rango. `test_identity_runtime_m5.py` cubre bloqueo antes de HTTP, atomicidad,
 renovación de ventanas/días y la proyección de estado sin escrituras;
-`test_frontend_sonarr_contract.py` conserva separación de probar/registrar.
-La revisión visual final en navegador debe cubrir escritorio, móvil, navegación
-por teclado y legibilidad de los mensajes.
+`test_frontend_sonarr_contract.py` comprueba la separación de probar/registrar.

@@ -94,7 +94,7 @@ function buildTvdbArtworkUrl(tvdbId, kind = 'poster', seasonNumber = null) {
 
 /*
  * Selecciona la imagen de una ficha torrent. Recibe el DTO de caché/detalle y
- * devuelve ruta M7 por GUID para resolver origen/temporada/política en backend,
+ * devuelve ruta por GUID para resolver origen/temporada/política en backend,
  * sin exponer URL Sonarr ni credenciales. DTO sin GUID conserva fallback legacy.
  * No hace peticiones ni muta el objeto; encodeURIComponent protege el segmento.
  */
@@ -118,7 +118,7 @@ function buildTorrentPosterUrl(torrent) {
 }
 
 /*
- * Selecciona ruta M7 para maestro Sonarr, con fallback decidido en backend.
+ * Selecciona ruta para maestro Sonarr, con fallback decidido en backend.
  * Los DTO compatibles usan el mismo resolvedor. Sin I/O ni credenciales remotas.
  */
 function buildSeriesPosterUrl(series) {
@@ -136,7 +136,7 @@ function buildSeriesPosterUrl(series) {
 }
 
 /*
- * Selecciona fondo M7, que prueba banner/portada/proveedores en backend. Solo
+ * Selecciona fondo, que prueba banner/portada/proveedores en backend. Solo
  * los orígenes compatibles resuelven en backend. No I/O, mutación de estado ni URLs con secretos.
  */
 function buildSeriesBannerUrl(series) {
@@ -370,7 +370,7 @@ document.addEventListener("DOMContentLoaded", initializeCoreUtilities, { once: t
  */
 
 /*
- * Obtiene título visible sin bloques técnicos; una decisión M5 lista/manual tiene
+ * Obtiene título visible sin bloques técnicos; una decisión lista/manual tiene
  * prioridad si no hay identidad. Nombre canónico/display acreditados por backend
  * prevalecen sobre IA/manual, conservando corchetes legítimos de la serie. Puro,
  * sin red/DOM; campos originales y edición manual no se modifican.

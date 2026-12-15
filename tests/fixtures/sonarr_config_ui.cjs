@@ -43,7 +43,7 @@ vm.runInContext(fs.readFileSync('static/js/views/config.js', 'utf8'), sandbox);
 
 /* ------------------------------------------------------------
  * Ejecuta acciones reales de config.js contra mocks: separación, máscara,
- * cancelación, error, liberación de botones, URL interna y política M7.
+ * cancelación, error, liberación de botones, URL interna y política.
  * Verifica doble envío/HTTP/red y no mostrar cuerpos ajenos. Falla por assert;
  * no hace I/O salvo lectura inicial del script ni utiliza claves reales.
  * ------------------------------------------------------------ */

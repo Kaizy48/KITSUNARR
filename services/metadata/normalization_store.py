@@ -1,4 +1,4 @@
-"""Normalización M5: lectura/cálculo/commit guardado, sin credenciales ni red."""
+"""Normalización: lectura/cálculo/commit guardado, sin credenciales ni red."""
 
 from dataclasses import dataclass, field
 import hashlib
@@ -61,7 +61,7 @@ def prepare_normalization(engine, guid):
 # revisión y propiedad siguen iguales bajo BEGIN IMMEDIATE/FKs. Manual o borrado
 # devuelve False; error de validación/SQL propaga con rollback, sin texto remoto.
 # Rango/conflicto/vacío queda blocked terminal, no pending infinito. Solo modifica
-# columnas de normalización vía M1; conserva identidad, lote, tracker y qB.
+# columnas de normalización vía core.database.catalog; conserva identidad, lote, tracker y qB.
 # No admite DTO arbitrario ni salida IA para escribir una temporada inventada.
 # Identidad ready existente contrasta temporada/nombre mediante normalized_decision;
 # especialmente permite normalizar una identidad manual sin volver a identificar.

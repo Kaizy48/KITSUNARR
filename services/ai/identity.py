@@ -1,4 +1,4 @@
-"""Transportes IA M5: respuesta cerrada, sin SQL ni selección propia de candidatos."""
+"""Transportes IA: respuesta cerrada, sin SQL ni selección propia de candidatos."""
 
 import asyncio
 import json
@@ -35,11 +35,11 @@ class IdentityAIError(Exception):
 
 # ------------------------------------------------------------
 # Consulta un modelo YA instalado mediante /api/chat, sin descargar modelos ni
-# escribir DB. Usa mensajes/validador compartidos M5 y schema con IDs cerrados.
+# escribir DB. Usa mensajes/validador compartidos y schema con IDs cerrados.
 # Una llamada, deadline configurable 120/300 s (caliente/fría), 64 KiB, sin
 # compresión ni redirects/proxies de
 # entorno; cliente y stream se cierran incluso al cancelar. Destino administrativo
-# admite LAN/loopback con validación M3 sin quitar subruta /api. El transporte
+# admite LAN/loopback con validación sin quitar subruta /api. El transporte
 # opcional permite tests sin red. Runtime/laboratorio usan este mismo adaptador.
 # ------------------------------------------------------------
 async def identify_ollama(base_url, model, title, description, candidates, *, custom_prompt=None, transport=None, cold=True):
@@ -103,7 +103,7 @@ async def _post_json(url, payload, auth_headers, *, timeout, transport=None):
 
 
 # ------------------------------------------------------------
-# Adaptadores cloud existentes, ahora con mensajes y validador M5 compartidos.
+# Adaptadores cloud existentes, ahora con mensajes y validador compartidos.
 # Endpoints HTTPS fijos; clave solo en cabecera, nunca query. JSON mode conserva
 # modelos compatibles sin asumir soporte JSON Schema; validación local es obligatoria.
 # Rechaza negativa/truncado/candidatos múltiples; no SQL, retries ni selección

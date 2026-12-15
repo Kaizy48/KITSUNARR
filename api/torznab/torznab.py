@@ -50,7 +50,7 @@ def _utcnow_naive() -> datetime:
 
 
 # ------------------------------------------------------------
-# Proyecta evidencia explícita M6 como atributos XML. No interpreta S2016 como
+# Proyecta evidencia explícita como atributos XML. No interpreta S2016 como
 # S20 ni expande rangos gigantes; un rango >64 queda sin atributo, conserva título.
 # Puro y tolerante a títulos desconocidos mediante release_numbers.
 # ------------------------------------------------------------
@@ -694,7 +694,7 @@ async def _run_torznab_search(context, active_indexers, base_url, emit, deadline
 
 # ------------------------------------------------------------
 # Atiende caps/search/tvsearch a partir del Request y devuelve una Response XML.
-# Valida el contexto M6 y resuelve ID mediante catálogo Sonarr, nunca por browse.
+# Valida el contexto y resuelve ID mediante catálogo Sonarr, nunca por browse.
 # Lee configuración/query en una Session corta, cierra antes de cada await y usa
 # _upsert_and_enrich_torznab_result para una transacción breve por resultado. Sus
 # efectos son red, commits, logs y wake_worker; aísla fallos por indexador, pero

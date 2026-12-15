@@ -1483,7 +1483,7 @@ class UnionFansubIndexer(BaseIndexer):
     # antes de avanzar; sin callback conserva contrato legacy sin persistencia.
     # Los fallos por ficha se registran y omiten; cualquier fallo global,
     # incluido auth/HTTP/DB/parser, se registra y se normaliza a [] en legacy;
-    # strict_errors eleva error cerrado para M6. Recorre todas las páginas con
+    # strict_errors eleva error cerrado para la búsqueda. Recorre todas las páginas con
     # consulta hasta agotar paginador/plazo; RSS queda en primera página. No hay
     # máximo numérico salvo max_results explícito de un caller legacy. Con callback
     # devuelve solo GUIDs confirmados; payload completo se libera por ficha.
@@ -1676,7 +1676,7 @@ class UnionFansubIndexer(BaseIndexer):
     supports_phrase_search = True
 
     # ------------------------------------------------------------
-    # Entrada M6: comparte presupuesto operativo restante con endpoints; sin corte
+    # Entrada de búsqueda: comparte presupuesto operativo restante con endpoints; sin corte
     # de filas por defecto. max_results opcional conserva callers explícitos.
     # Devuelve lista con flag parcial o error cerrado; _search_internal cierra
     # HTTP/SQL. La cancelación del timeout externo no se convierte en éxito vacío.

@@ -1,4 +1,4 @@
-"""Normalización M5 y carreras entre sesiones, con SQLite temporal sin red."""
+"""Normalización y carreras entre sesiones, con SQLite temporal sin red."""
 
 from pathlib import Path
 import tempfile
@@ -154,7 +154,7 @@ class NormalizationStoreTests(unittest.TestCase):
 
     # ------------------------------------------------------------
     # Una decisión manual durante el cálculo domina incluso si su título es None.
-    # Valida la guarda SQL entre sesiones y el helper M1; no se libera propiedad.
+    # Valida la guarda SQL entre sesiones y el helper del catálogo; no se libera propiedad.
     # ------------------------------------------------------------
     def test_manual_edit_wins_inflight(self):
         snapshot = prepare_normalization(self.engine, "test")
@@ -203,7 +203,7 @@ class NormalizationStoreTests(unittest.TestCase):
         snapshot = prepare_normalization(self.engine, "test")
         before = self.row()
         # ------------------------------------------------------------
-        # Inyecta fallo tras escritura M1 para verificar rollback del caller.
+        # Inyecta fallo tras escritura del catálogo para verificar rollback del caller.
         # ------------------------------------------------------------
         def fail_after_update(*args):
             apply_normalization_decision(*args)

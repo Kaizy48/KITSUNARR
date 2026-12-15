@@ -1,4 +1,4 @@
-"""Continuidad tras respuesta, dedupe, límites y cierre de búsquedas M6."""
+"""Continuidad tras respuesta, dedupe, límites y cierre de búsquedas."""
 
 import asyncio
 from dataclasses import replace

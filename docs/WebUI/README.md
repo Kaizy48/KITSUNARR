@@ -19,6 +19,11 @@ Markdown de avisos de versión se renderiza con sanitización local.
 - [Ajustes](settings.md): formulario vertical con guardado explícito por bloques.
 
 La estantería torrent conserva cabecera maestra, filtros y temporadas/torrents.
+Si una temporada tiene partes, su estantería se divide en sub-estanterías: «Temporada
+completa» y «Parte 1 · E01–E12», «Parte 2 · E13–E24»…, numeradas por orden de rango cubierto.
+La estantería de especiales se divide igual en «Con episodio» (S00Exx, publicables) y «Sin
+episodio» (no se publican). El audio externo va en su propia estantería, «Audio externo»,
+porque Sonarr nunca lo recibe; la temporada que muestra su tarjeta es solo informativa.
 Las herramientas de episodios/metadatos se reservan al detalle de la biblioteca.
 No existen páginas reservadas de proveedores adicionales ni controles del cliente
 TVDB directo. Las rutas históricas de páginas TVDB redirigen a las bibliotecas
@@ -64,8 +69,7 @@ la serie en tres zonas:
   distinto al código ya visible, sin eliminar esos datos del catálogo.
 
 No hay pestañas de episodios, pósters de temporada ni sinopsis de episodios.
-Estas sinopsis se conservan en los datos y en el formato portable: el cambio es
-solo de presentación. La estantería de torrents sigue en `/cache/series/{tvdb_id}`.
+Las sinopsis de episodio se conservan en los datos y en el formato portable. La estantería de torrents sigue en `/cache/series/{tvdb_id}`.
 
 La galería ocupa el ancho disponible y utiliza el scroll principal; la distribución
 se adapta al ancho real disponible con container queries. En pantallas intermedias
@@ -110,8 +114,7 @@ temporadas. Los desplegables y su paginación solo utilizan los datos ya leídos
 
 ## Referencias de diseño
 
-Consultadas el 18 de noviembre de 2026. Se adaptan jerarquía y distribución,
-manteniendo la paleta y componentes de KITSUNARR, sin incorporar código externo:
+Se adaptan jerarquía y distribución, manteniendo la paleta y componentes de KITSUNARR, sin incorporar código externo:
 
 - [Sonarr: detalle de serie](https://github.com/Sonarr/Sonarr/blob/develop/frontend/src/Series/Details/SeriesDetails.tsx)
   y [estilos](https://github.com/Sonarr/Sonarr/blob/develop/frontend/src/Series/Details/SeriesDetails.module.css):
@@ -131,7 +134,7 @@ y [versionado de recursos en caché](https://developer.mozilla.org/en-US/docs/We
 El triángulo superior siempre permanece visible: rojo para requisitos esenciales,
 naranja para avisos y verde sin incidencias. Al pulsarlo se abre un panel grande
 con estado, últimas pruebas y acceso a configuración. Las pruebas automáticas
-respetan configuración/interruptores y periodo8h; la actualización manual prueba
+respetan configuración/interruptores y un periodo de 8 h; la actualización manual prueba
 solo servicios habilitados/configurados. Ollama puede usar un prompt de diagnóstico;
 proveedores de cuota usan comprobación sin inferencia cuando el contrato lo permite.
 
@@ -160,6 +163,4 @@ publican como packs de vídeo en Torznab.
 `test_webui_m9.py`, `test_feedback_m9.py`, `test_settings_polish.py` y las suites
 `test_frontend_*` verifican rutas, permisos, contratos DOM y JavaScript offline.
 `test_catalog_design.py` comprueba estilos servidos con huella, aislamiento de
-recursos TVDB y rutas de assets. La inspección visual complementaria utiliza
-Firefox con plantillas reales y APIs sintéticas, sin tracker ni Sonarr reales;
-no acredita una descarga real con Sonarr y cliente configurados.
+recursos TVDB y rutas de assets.

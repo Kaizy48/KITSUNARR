@@ -1,4 +1,4 @@
-"""Contrato M6: contexto, incertidumbre, recursos y frontera Torznab."""
+"""Contrato de búsqueda: contexto, incertidumbre, recursos y frontera Torznab."""
 
 import asyncio
 import tempfile
@@ -320,7 +320,7 @@ class SearchIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     # ------------------------------------------------------------
     # Sin maestro local, resolve remoto acredita una serie antes de construir
-    # consulta. Simula exclusivamente catálogo M4, sin altas remotas ni worker.
+    # consulta. Simula exclusivamente catálogo, sin altas remotas ni worker.
     # ------------------------------------------------------------
     async def test_cold_catalog_resolution_preserves_explicit_alias(self):
         # --------------------------------------------------------
@@ -353,7 +353,7 @@ class SearchIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(ET.fromstring(response.body).findall('./channel/item')), 1)
 
     # ------------------------------------------------------------
-    # Un 302/autenticación no es búsqueda vacía en M6. AsyncClient simulado
+    # Un 302/autenticación no es búsqueda vacía. AsyncClient simulado
     # siempre sale de su contexto y el error no contiene cookie ni URL remota.
     # ------------------------------------------------------------
     async def test_tracker_auth_failure_is_explicit(self):

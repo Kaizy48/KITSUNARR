@@ -1,4 +1,4 @@
-/* M9: utilidades de vistas neutrales y diagnóstico local. Sin storage ni proveedores remotos. */
+/* Utilidades de vistas neutrales y diagnóstico local. Sin storage ni proveedores remotos. */
 (() => {
     'use strict';
     const notices = document.getElementById('health_notices');
@@ -185,7 +185,7 @@
     window.KitsunarrHealth = {refresh};
     window.addEventListener('pagehide',
         /*
-         * Navegar fuera cancela como máximo ocho requests UI; no cancela jobs M4 compartidos,
+         * Navegar fuera cancela como máximo ocho requests UI; no cancela jobs compartidos,
          * cuyo supervisor conserva la propiedad del trabajo servidor. Entradas: ninguna; usa su
          * cierre léxico. Depende de abort.
          */

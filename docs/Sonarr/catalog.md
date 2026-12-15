@@ -14,12 +14,12 @@ biblioteca. `prepare_series` verifica serie/episodios sin persistir y
 `commit_staged` materializa solo el maestro que el torrent logra vincular.
 No hay lookup ni petición por prefijo en esta identificación automática.
 El índice de aliases para hipótesis vive en RAM cinco minutos por conexión.
-Máximo5.000series, cola16 para GET compartido y refresco ante ID ausente cacheado.
+Máximo 5.000 series, cola de 16 para GET compartido y refresco ante ID ausente cacheado.
 El buscador general queda para consulta manual y guardado explícito.
-El esquema acepta numeración por año de Sonarr; una DB histórica con constraints
+El esquema acepta numeración por año de Sonarr; una base anterior con constraints
 más restrictivos no se actualiza con create_all. Los episodios guardan además la
 marca `finaleType` de Sonarr (`finale_type`), que delimita las partes de cada
-temporada. Las versiones 0.6.0 y 0.7.0 requieren base
+temporada. Las versiones 0.6.0 y 0.6.1 requieren base
 nueva: [esquema e integridad](../database/README.md).
 
 ## Código
@@ -177,7 +177,7 @@ repetir una acción. Los parámetros de ruta rechazan IDs no positivos/fuera de 
 - Soportado: un proceso/instancia de servicio. No se introduce coordinación de
   procesos, scheduler distribuido, migración ni framework de jobs.
 
-## Verificación
+## Pruebas
 
 `tests/test_sonarr_catalog.py` cubre SQLite efímera, caché caliente, datos obsoletos,
 lookup sin episodios, S00, lista vacía autoritativa, cambio de conexión/ID, rechazo
@@ -189,17 +189,10 @@ La suite se ejecuta con `ResourceWarning` como error, sockets bloqueados y rutas
 DATA/SECRETS temporales antes de importar. Comando reproducible en
 [cliente Sonarr](client.md#verificación-automatizada).
 
-### Verificación con Sonarr real
-
-Pruebas completadas con Sonarr **4.0.20.3014**, tracker real y persistencia aislada:
-[informe M4](../testing/history/verification-m4.md). Incluyen episodios, caché sin tráfico, lookup,
-deduplicación, errores de autenticación y portabilidad. Los casos destructivos
-de reinstalación/cambio de IDs se verifican mediante simulación, no sobre Sonarr.
-
-Checklist reproducible para otras instalaciones:
+### Comprobación con un Sonarr real
 
 Usar directorios nuevos de datos/secretos con el esquema actual y una instancia de
-pruebas; no montar la persistencia histórica. Configurar y probar Sonarr por la
+pruebas; no montar una base anterior. Configurar y probar Sonarr por la
 WebUI. Las rutas se pueden invocar desde `/docs` con una sesión WebUI autenticada.
 
 1. Anotar versión Sonarr y sincronizar biblioteca; comparar TVDB ID, título,
@@ -219,15 +212,11 @@ WebUI. Las rutas se pueden invocar desde `/docs` con una sesión WebUI autentica
 8. Lanzar refresh y apagar KITSUNARR: clientes/tasks deben cerrarse. No prometer
    reanudación; el estado ya confirmado debe seguir siendo consultable.
 
-El informe distingue las comprobaciones reales de las simuladas; esta lista no
-implica cobertura real de todas las versiones, subrutas o carreras posibles.
-
 ## Fuentes
 
-Consultadas el 2026-09-24, implementación inicialmente contrastada con Sonarr
-4.0.19.2979 y verificación real con **4.0.20.3014**:
+Contratos de Sonarr 4.0.20.3014:
 [SeriesController](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Series/SeriesController.cs),
-[EpisodeController](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Episodes/EpisodeController.cs)
+[EpisodeController](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Episodes/EpisodeController.cs),
 [SeriesResource](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Series/SeriesResource.cs)
 y [SeasonResource](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Series/SeasonResource.cs).
 Sesiones y tareas: [SQLAlchemy Session](https://docs.sqlalchemy.org/en/20/orm/session_basics.html)

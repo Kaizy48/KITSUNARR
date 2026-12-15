@@ -1,4 +1,4 @@
-"""Supervisor efímero M4: una operación activa y hasta quince en espera."""
+"""Supervisor efímero: una operación activa y hasta quince en espera."""
 
 import asyncio
 from collections.abc import Callable, Awaitable

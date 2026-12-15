@@ -42,9 +42,8 @@ Sonarr antes de repetir. Un nuevo intento comprueba existencia primero. Campos
 remotos, errores y logs no exponen la API key ni cuerpos del proveedor.
 
 Pruebas: formulario estricto, opciones inválidas, duplicado, payload mínimo,
-confirmación, POST201, autenticación, refresh fallido y timeout sin retries.
-Las solicitudes de alta se comprueban con un cliente simulado. Las consultas
-reales a Sonarr 4.0.20.3014 fueron de solo lectura.
+confirmación, POST 201, autenticación, refresh fallido y timeout sin retries.
+Las solicitudes de alta se comprueban con un cliente simulado.
 
 ## Referencias
 

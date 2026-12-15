@@ -1,4 +1,4 @@
-"""Inferencia M5 compartida: configuración, cuota atómica y carga fría O(1)."""
+"""Inferencia compartida: configuración, cuota atómica y carga fría O(1)."""
 
 import asyncio
 from datetime import datetime, timedelta, timezone

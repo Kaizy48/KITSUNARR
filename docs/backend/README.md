@@ -35,11 +35,11 @@ transacción distribuida que abarque todos los endpoints de Ajustes.
 
 ## I/O y errores
 
-Los servicios nuevos separan la lectura SQL, el HTTP y el commit validado. Las
+Los servicios separan la lectura SQL, el HTTP y el commit validado. Las
 sesiones cortas usan `catalog_session`/`database_call`; algunos handlers pequeños
-de configuración/autenticación todavía usan `Session` directamente. Los handlers
+de configuración/autenticación usan `Session` directamente. Los handlers
 históricos de indexadores y regeneración de API key conservan además sesiones
-durante HTTP; no se han refactorizado en esta organización documental. La existencia
+durante HTTP. La existencia
 de una función `async` no implica que todo su cuerpo sea I/O asíncrono.
 
 Errores tipados de integración se traducen a mensajes locales sin payload remoto.

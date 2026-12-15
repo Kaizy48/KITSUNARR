@@ -1,4 +1,4 @@
-"""Runner compartido por worker, acciones manuales y laboratorio M5."""
+"""Runner compartido por worker, acciones manuales y laboratorio."""
 
 import asyncio
 from core.app.logger import logger
@@ -18,7 +18,7 @@ from services.metadata.metadata_wait import MetadataProgress
 
 class IdentityRunner:
     # ------------------------------------------------------------
-    # Recibe catálogo compartido M4 y callback IA opcional (async(snapshot,set)).
+    # Recibe catálogo compartido y callback IA opcional (async(snapshot,set)).
     # Un slot por runner serializa el lote completo; sin colas/tasks huérfanas ni
     # I/O al construir. La composición deberá compartir UNA instancia por proceso.
     # IA configurada usa IdentityAI compartido; callback opcional permite pruebas.

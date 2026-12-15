@@ -17,8 +17,8 @@ es una lectura consistente; no contacta al tracker ni inicia procesos.
 | `candidates` | Relaciones de candidatos por GUID e ID TVDB. |
 
 Los contratos explícitos de `core/app/catalog_format.py` son la lista definitiva
-de campos. Los campos de 0.7.0 son opcionales dentro del formato 2: un archivo de
-0.6.0 se importa sin ellos, pero un archivo exportado por 0.7.0 que los incluya no
+de campos. Los campos de 0.6.1 son opcionales dentro del formato 2: un archivo de
+0.6.0 se importa sin ellos, pero un archivo exportado por 0.6.1 que los incluya no
 lo acepta una instalación 0.6.0 (contratos estrictos). El rango cubierto exige
 ambos extremos, temporada acreditada e inicio no mayor que el fin. No se serializa libremente el ORM. No viajan configuración, claves,
 cookies, URL de descarga autenticada, IDs locales Sonarr ni telemetría viva de qB.
@@ -27,7 +27,7 @@ Las imágenes binarias se reconstruyen mediante el resolvedor; no se incluyen.
 El sobre añade fecha UTC, conteos y SHA-256 del JSON canónico sin checksum.
 SHA-256 detecta corrupción accidental, no autentica al autor del archivo.
 
-Límites: 16 MiB, profundidad24, 20.000 registros totales, 5.000 fichas/series.
+Límites: 16 MiB, profundidad 24, 20.000 registros totales, 5.000 fichas/series.
 Se rechazan claves repetidas, no finitos, tipos incompatibles, referencias rotas,
 duplicados y patrones conocidos de secretos. No es un anonimizador de texto libre.
 
@@ -35,7 +35,7 @@ duplicados y patrones conocidos de secretos. No es un anonimizador de texto libr
 
 - V1: se validan checksum, conteos, límites y contenido **originales** antes de
   conservar las cinco colecciones actuales y descartar listas retiradas.
-- JSON relacional 0.6.0 histórico: `catalog_legacy.py` valida su sobre conocido y
+- JSON relacional anterior al formato nativo: `catalog_legacy.py` valida su sobre conocido y
   adapta IDs y fechas. Solo conserva los datos que ese archivo llegó a exportar.
 - Ninguna compatibilidad de JSON modifica ni migra el esquema SQLite.
 
@@ -62,15 +62,14 @@ Los maestros importados no acreditan identidad; observaciones del foro pierden
 candidatos normales. El resto de workers evita los GUIDs reservados al checker.
 
 Un único job por proceso; una subida idéntica activa se reengancha, otra se
-rechaza. El diálogo muestra restauración, rehidratación y checker. HTTP202 indica
+rechaza. El diálogo muestra restauración, rehidratación y checker. HTTP 202 indica
 aceptación, nunca finalización. El cierre cancela/drena tareas y libera reservas.
 
 ## Rutas y pruebas
 
 - `GET /api/ui/catalog/export`: attachment privado `kitsunarr-torrent-catalog-v2.json`.
-- `POST /api/ui/catalog/import`: JSON crudo, máximo16MiB/30s; no multipart.
+- `POST /api/ui/catalog/import`: JSON crudo, máximo 16 MiB/30 s; no multipart.
 - `GET /api/ui/catalog/import/status`: progreso escalar del único job.
 
-Las rutas antiguas de exportación/importación relacional se han retirado.
 Pruebas: `tests/database/test_m2_portability.py`, `test_catalog_api_contract.py`,
 `test_catalog_import_jobs.py`, `test_beta_polish.py`.

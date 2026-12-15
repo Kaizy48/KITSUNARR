@@ -1,4 +1,4 @@
-"""Invalidación explícita M5 dentro de transacciones de escritores existentes."""
+"""Invalidación explícita dentro de transacciones de escritores existentes."""
 
 from sqlalchemy import delete, update
 from core.app.catalog_io import catalog_session

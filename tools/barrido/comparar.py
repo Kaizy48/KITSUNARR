@@ -65,7 +65,7 @@ def metricas(data, audio=frozenset(), parts=None):
 
 # ------------------------------------------------------------
 # GUID con rango cubierto (parte de temporada o episodio concreto) en la SQLite de salida, en solo
-# lectura. Una captura sin la columna (anterior a 0.7.0) devuelve conjunto vacío. La usa: main.
+# lectura. Una captura sin la columna devuelve conjunto vacío. La usa: main.
 # ------------------------------------------------------------
 def partes(db_path):
     db = sqlite3.connect(Path(db_path).resolve().as_uri() + '?mode=ro', uri=True)

@@ -1,4 +1,4 @@
-"""Worker M5 de un proceso: señales/vencimientos, sin sondeo ni tareas TVDB."""
+"""Worker de un proceso: señales/vencimientos, sin sondeo ni tareas TVDB."""
 
 import asyncio
 from datetime import datetime, timedelta, timezone

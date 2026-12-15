@@ -18,6 +18,26 @@ selección/rechazo, TVDB confirmado, normalización, reintento y cambios persist
 `services/metadata/trace.py` registra estado **después** del commit, no staging
 como si ya se hubiera confirmado.
 
+### Qué se ve en INFO
+
+INFO cuenta la historia de cada búsqueda sin repetir detalle. Para una búsqueda de
+Sonarr:
+
+1. `Búsqueda Torznab` y `Búsqueda supervisada admitida`.
+2. Por cada nombre, `Consulta tracker` (nombre, modo frase o amplia, alternativa).
+3. Por cada página, una sola línea `Página del tracker` (filas, aceptadas, ya vistas,
+   descartadas y si sigue o por qué corta).
+4. `Raspado obtenido` por cada ficha nueva.
+5. El resumen de identidad de cada ficha: candidatos reunidos, candidato elegido,
+   identidad confirmada, resolución de temporada y estado persistido.
+6. Al final, `Indexador terminado`, `Caché de torrents actualizada` y `Respuesta
+   Torznab` (items, cuántos con TVDB y con temporada, y si es parcial).
+
+Con `KITSUNARR_LOG_LEVEL=DEBUG` se añade el detalle: cada petición de página, cada
+descarte del prefiltro con su coincidencia, cada consulta de candidatos y
+comparación de identidad, cada ficha leída de caché y cada item Torznab emitido.
+Los resultados normales sin elección suficiente son INFO, no WARNING.
+
 ## Límites y lectura
 
 - Mensaje normal: 4.000 caracteres con saneamiento de secretos/caracteres de control.

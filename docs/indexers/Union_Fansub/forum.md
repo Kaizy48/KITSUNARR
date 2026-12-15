@@ -8,6 +8,17 @@ externos no son evidencia de pertenencia.
 
 Conserva ficha y enlaces tipados: otros fansubs, secuela, precuela y alternativas
 reconocibles. Puede descubrir equivalencias entre traducciones/nombres distintos.
+También guarda el «Título original» del post (`original_title`), que la
+identificación usa como nombre alternativo cuando la ficha está titulada en español.
+
+## Caché de hilos
+
+`forum_cache.py` guarda en la tabla `forum_thread` la observación ya validada de
+cada hilo y su portada. Un hilo reciente (7 días) que ya contiene la ficha pedida
+se reutiliza sin volver a descargarlo; si la ficha no figura en él (torrent nuevo
+en el hilo) o la copia es antigua, se descarga de nuevo y se reemplaza. Así varias
+fichas del mismo hilo, o búsquedas repetidas, cuestan una sola petición al foro.
+La tabla solo es caché: no se exporta y puede vaciarse sin perder decisiones.
 
 ## Contraste e invalidación
 

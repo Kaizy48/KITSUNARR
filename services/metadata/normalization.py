@@ -1,4 +1,4 @@
-"""Normalización conservadora M5, sin IA, persistencia ni autoridad de identidad."""
+"""Normalización conservadora, sin IA, persistencia ni autoridad de identidad."""
 
 from dataclasses import dataclass
 import re

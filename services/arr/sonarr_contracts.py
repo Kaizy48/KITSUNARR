@@ -15,8 +15,8 @@ class SonarrSeason(MetadataContract):
     poster_url: str | None = Field(default=None, max_length=2048)
 
     # ------------------------------------------------------------
-    # Convierte temporada remota en DTO M1 con PK LOCAL aportada por el caller.
-    # No consulta/persiste nada ni confunde IDs Sonarr con SQLite; valida M1.
+    # Convierte temporada remota en DTO con PK LOCAL aportada por el caller.
+    # No consulta/persiste nada ni confunde IDs Sonarr con SQLite; valida el contrato.
     # ------------------------------------------------------------
     def to_local(self, series_id: int) -> SeasonData:
         return SeasonData(series_id=series_id, **self.model_dump())
@@ -45,7 +45,7 @@ class SonarrEpisode(MetadataContract):
     finale_type: FinaleType | None = None
 
     # ------------------------------------------------------------
-    # Remapea episodio al ID LOCAL resuelto por M4; no escribe ni interpreta
+    # Remapea episodio al ID LOCAL resuelto por el catálogo; no escribe ni interpreta
     # idioma. EpisodeData revalida datos y propaga ValidationError al caller.
     # ------------------------------------------------------------
     def to_local(self, series_id: int) -> EpisodeData:
@@ -125,7 +125,7 @@ def cover(images, kind, validate_url):
 
 
 # ------------------------------------------------------------
-# Proyecta SeriesResource sobre contratos M1 + temporadas sin IDs locales.
+# Proyecta SeriesResource sobre contratos + temporadas sin IDs locales.
 # library exige ID Sonarr; lookup no acredita pertenencia aunque traiga ID.
 # Conserva temporadas Int32, incluidas las numeradas por año. Sanea referencias
 # con callback. Solo conserva nombre de subcarpeta previsto en el DTO temporal,

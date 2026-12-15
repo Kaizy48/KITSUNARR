@@ -51,7 +51,7 @@ function closePromptEditor() {
 }
 
 /*
- * Carga el prompt M5 del backend sin guardar; comparte fuente con runtime/lab.
+ * Carga el prompt del backend sin guardar; comparte fuente con runtime/lab.
  * Confirmación protege el borrador; error HTTP/JSON conserva texto y muestra
  * aviso fijo. No inserta HTML ni devuelve secretos.
  */

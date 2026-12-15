@@ -117,7 +117,7 @@ class ProgressiveRulesTests(unittest.TestCase):
 
     # ------------------------------------------------------------
     # Aproximación que añade o quita palabras exige dos palabras idénticas en
-    # común (barrido 2026-11-28): Ore Monogatari!! y Heike Monogatari no son
+    # común: Ore Monogatari!! y Heike Monogatari no son
     # Monogatari. Un prefijo de fansub ante un nombre largo y las variantes de
     # grafía con el mismo número de palabras se siguen identificando. Puro.
     # ------------------------------------------------------------
@@ -263,7 +263,7 @@ class ProgressiveWorkerTests(unittest.IsolatedAsyncioTestCase):
 
 class FileTitleAndCoverageTests(unittest.TestCase):
     # ------------------------------------------------------------
-    # Nombre común de vídeos (barrido 0.7.0): grupo, decoraciones y puntos scene
+    # Nombre común de vídeos: grupo, decoraciones y puntos scene
     # se retiran; todos los vídeos deben coincidir y llevar marcador de episodio.
     # Menos de dos vídeos, nombres distintos o material especial dan None. Puro.
     # ------------------------------------------------------------

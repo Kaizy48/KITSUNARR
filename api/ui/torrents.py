@@ -442,8 +442,8 @@ def _apply_telemetry_to_torrent(torrent: TorrentCache, telemetry: dict | None) -
 
 # ------------------------------------------------------------
 # Lee hasta 2000 fichas y proyecta identidad neutral sin doble escritura. Agrupa
-# maestros visibles y conserva fallback legacy solo si no existe decisión M5.
-# Sin red ni mutaciones; paginación completa de interfaz queda para M9.
+# maestros visibles y conserva fallback legacy solo si no existe decisión.
+# Sin red ni mutaciones; la paginación la aplica la interfaz.
 # ------------------------------------------------------------
 @router.get("/cache")
 async def get_torrent_cache():
@@ -1301,7 +1301,7 @@ def _load_rehydrate_context(guid: str) -> tuple[Optional[dict], Optional[str]]:
 # Persiste para GUID un payload tracker válido con scraped_at y devuelve
 # (aceptado, modificado). Escribe/commit frescura y campos observados en SQLite,
 # preservando decisiones manuales/qB y valores previos. Invalida estados/candidatos
-# automáticos M5 si cambia contenido efectivo, no solo frescura; rechaza evidencia, identidad,
+# automáticos si cambia contenido efectivo, no solo frescura; rechaza evidencia, identidad,
 # fecha o tamaño inválidos y propaga errores DB. Depende de los normalizadores,
 # _resolve_source_guid_for_rehydrate, invalidate_inputs y merge_tracker_metadata_json.
 # Rehydrate explícito reabre normalización automática aun con archivos idénticos

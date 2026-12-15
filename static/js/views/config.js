@@ -179,7 +179,7 @@ async function executeRegenerate(restart) {
 /*
  * Abre aviso local antes de activar IA, sin consultar TVDB ni otro proveedor.
  * Recibe evento de checkbox, revierte provisionalmente su marca y explica el
- * contrato Sonarr/M5; confirmar marca cambios pendientes; solo Guardar los persiste.
+ * contrato de Sonarr y del worker; confirmar marca cambios pendientes; solo Guardar los persiste.
  */
 async function handleAIToggleClick(event) {
     const checkbox = event.target;
@@ -478,7 +478,7 @@ async function sonarrAction(action) {
  */
 
 /*
- * Prueba formulario qB sin guardarlo. Refresca diagnóstico M9, muestra resultado
+ * Prueba formulario qB sin guardarlo. Refresca diagnóstico, muestra resultado
  * seguro de backend y libera botón en finally; no envía torrents al cliente.
  */
 async function testQbittorrent() {

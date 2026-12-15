@@ -1,4 +1,4 @@
-"""Escrituras relacionales M1, sin HTTP, commits propios ni engine global.
+"""Escrituras relacionales, sin HTTP, commits propios ni engine global.
 
 Todavía no se conectan a los writers legacy. El caller posee la transacción;
 un IntegrityError requiere rollback del caller, como cualquier escritura SQL.

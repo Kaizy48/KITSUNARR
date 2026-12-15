@@ -163,7 +163,7 @@ class TorrentCache(SQLModel, table=True):
     freeleech_until: Optional[datetime] = None
     ai_translated_title: Optional[str] = None
     parsed_season: int = Field(default=-1, index=True)
-    # Rango de episodios de parsed_season que cubre la ficha (0.7.0). NULL en ambos =
+    # Rango de episodios de parsed_season que cubre la ficha. NULL en ambos =
     # temporada completa o sin temporada; un rango = parte de temporada o episodio S00.
     covered_episode_start: Optional[int] = None
     covered_episode_end: Optional[int] = None
