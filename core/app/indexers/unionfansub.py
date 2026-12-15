@@ -60,6 +60,10 @@ class TorrentDownloadError(RuntimeError):
 # ------------------------------------------------------------
 class UnionFansubIndexer(BaseIndexer):
     GUID_PREFIX = "UNF"
+    # Categorías de anime del tracker (Animación, Anime, Anime/ISO, Anime/RAW). Se piden
+    # en la URL y, como el buscador no siempre las respeta, se vuelven a comprobar en
+    # cada fila del listado antes de raspar.
+    ANIME_CATEGORIES = ("13", "1", "2", "3")
     SCRAPE_REVISION = SCRAPE_REVISION
     TORZNAB_DEADLINE_SECONDS = 90.0
     TORZNAB_DEADLINE_SAFETY_MARGIN_SECONDS = 2.0
@@ -1264,7 +1268,8 @@ class UnionFansubIndexer(BaseIndexer):
     # ni muta la entrada. Errores inesperados de BeautifulSoup, urllib o helpers
     # se propagan. Depende de _extract_fansub_from_list_row,
     # _build_original_title, _sanitize_remote_url, urllib.parse y GUID_PREFIX;
-    # tamaño/swarm se obtienen después desde el snapshot details.
+    # tamaño/swarm se obtienen después desde el snapshot details. «category» es el
+    # número de categoría del enlace de la fila (None si la fila no lo trae).
     # ------------------------------------------------------------
     def _parse_search_rows(self, html_content: str) -> list[dict]:
         soup = BeautifulSoup(html_content, "lxml")
@@ -1295,7 +1300,10 @@ class UnionFansubIndexer(BaseIndexer):
             if not details_url or not torrent_id.isdigit():
                 continue
 
+            category_link = cols[0].find("a", href=re.compile(r"cat=[0-9]+"))
+            category = re.search(r"cat=([0-9]+)", category_link.get("href")) if category_link else None
             parsed_rows.append({
+                "category": category.group(1) if category else None,
                 "guid": f"{self.GUID_PREFIX}-{torrent_id}",
                 "source_guid": torrent_id,
                 "fansub": formatted_fansub,
@@ -1484,7 +1492,7 @@ class UnionFansubIndexer(BaseIndexer):
     # parsers de listado/details, control de deadline, Session/TorrentCache,
     # _build_cached_search_result y _complete_optional_snapshot_resources.
     # Trazabilidad por GUID distingue hit local y raspado remoto, sin cookies.
-    # paced_get serializa páginas/details/AJAX/foro entre búsquedas y deja0,75s;
+    # paced_get serializa páginas/details/AJAX/foro entre búsquedas y deja la pausa configurada;
     # la espera comparte el deadline externo y no bloquea el event loop.
     # title_match descarta <70% desde listado antes de SQL/details; RSS se omite.
     # filter_aliases contiene nombres Sonarr de la misma serie, solo datos locales
@@ -1492,10 +1500,20 @@ class UnionFansubIndexer(BaseIndexer):
     # Procesa una página cada vez. skip_guids evita repetir GUIDs ya entregados
     # por aliases del mismo contexto. Fallos tardíos conservan resultados ya
     # confirmados como parciales; cero resultados ante fallo sigue siendo error.
+    # phrase=True envía la consulta entre comillas (frase exacta del buscador
+    # MySQL del tracker, que además mira el nombre del torrent y el título
+    # original). Se quitan comillas internas; el prefiltro usa el texto original.
+    # El prefiltro es silencioso: una línea INFO por página con el resumen y el
+    # detalle de cada descarte solo en DEBUG. Deja de paginar si una página
+    # repite exactamente otra anterior o, en modo frase, si no trae ninguna fila
+    # aceptada ni ya entregada (la frase solo coincide ya con fichas ajenas).
     # ------------------------------------------------------------
-    async def _search_internal(self, query: str, cookie_string: str, deadline_seconds: Optional[float] = None, *, strict_errors=False, max_results=None, filter_aliases=(), on_result=None, skip_guids=()) -> List[Dict[str, Any]]:
-        encoded_query = urllib.parse.quote_plus(query) if query else ""
-        categories = "&c13=1&c1=1&c2=1&c3=1"
+    async def _search_internal(self, query: str, cookie_string: str, deadline_seconds: Optional[float] = None, *, strict_errors=False, max_results=None, filter_aliases=(), on_result=None, skip_guids=(), phrase=False) -> List[Dict[str, Any]]:
+        sent_query = query
+        if phrase and query and query.strip():
+            sent_query = '"' + ' '.join(query.replace('"', ' ').split()) + '"'
+        encoded_query = urllib.parse.quote_plus(sent_query) if query else ""
+        categories = "".join(f"&c{number}=1" for number in self.ANIME_CATEGORIES)
         headers = self._get_base_headers()
         headers["Cookie"] = cookie_string
         headers["Host"] = "torrent.unionfansub.com"
@@ -1504,7 +1522,7 @@ class UnionFansubIndexer(BaseIndexer):
         deadline_mode = bool(deadline_seconds and deadline_seconds > 0)
 
         logger.info(
-            f"[INDEXER] [{self.name}] Inicio busqueda: query='{query}', "
+            f"[INDEXER] [{self.name}] Inicio busqueda: query='{sent_query}', "
             f"modo_deadline={'si' if deadline_mode else 'no'}, "
             f"limite={deadline_seconds if deadline_mode else 'sin limite'}s."
         )
@@ -1514,6 +1532,7 @@ class UnionFansubIndexer(BaseIndexer):
         try:
             async with httpx.AsyncClient(follow_redirects=False, timeout=30.0) as client:
                 seen_page_guids = set()
+                page_signatures = set()
 
                 has_search_query = bool(query and query.strip())
                 page = 0
@@ -1549,16 +1568,29 @@ class UnionFansubIndexer(BaseIndexer):
                     page_rows = self._parse_search_rows(resp.text)
                     new_rows = 0
                     rejected_rows = 0
-                    for item in page_rows:
+                    known_rows = 0
+                    signature = tuple(item.get("guid") for item in page_rows)
+                    repeated_page = bool(signature) and signature in page_signatures
+                    page_signatures.add(signature)
+                    for item in page_rows if not repeated_page else ():
                         guid = item.get("guid")
+                        if guid and (guid in seen_page_guids or guid in skip_guids):
+                            known_rows += 1
                         if guid and guid not in seen_page_guids and guid not in skip_guids:
+                            # Fila de otra categoría (novelas, música, manga…) aunque se
+                            # pidió solo anime: se descarta sin raspar.
+                            if item.get('category') not in (None, *self.ANIME_CATEGORIES):
+                                rejected_rows += 1
+                                logger.debug('Prefiltro descarta ficha | guid=%s | categoría=%s',
+                                             guid, item['category'], extra={'category': 'INDEXER'})
+                                continue
                             # Filtrar antes de leer caché o descargar details/AJAX.
                             from services.metadata.title_filter import title_match
                             accepted, score = title_match(query, item.get('raw_title') or item.get('original_title', ''), aliases=filter_aliases)
                             if not accepted:
                                 rejected_rows += 1
-                                logger.info('Prefiltro descarta ficha | guid=%s | coincidencia=%.0f%% | umbral=70%%',
-                                            guid, score * 100, extra={'category': 'INDEXER'})
+                                logger.debug('Prefiltro descarta ficha | guid=%s | coincidencia=%.0f%% | umbral=70%%',
+                                             guid, score * 100, extra={'category': 'INDEXER'})
                                 continue
                             # Solo conservar IDs que pasaron el filtro: millones
                             # de descartes no deben acumularse durante paginación.
@@ -1580,10 +1612,19 @@ class UnionFansubIndexer(BaseIndexer):
                                 break
 
                     has_next = self._has_next_search_page(resp.text, page)
+                    # Corte de paginación: una página repetida no aporta nada y, en
+                    # modo frase, una página sin ninguna fila de la serie indica que
+                    # la frase ya solo coincide con fichas ajenas.
+                    stop = ('pagina_repetida' if repeated_page else
+                            'sin_filas_de_la_serie' if phrase and has_next and page_rows
+                            and not new_rows and not known_rows else None)
                     logger.info(
                         f"[INDEXER] [{self.name}] Pagina {page}: filas={len(page_rows)}, "
-                        f"aceptadas={new_rows}, descartadas_prefiltro={rejected_rows}, siguiente={'si' if has_next else 'no'}."
+                        f"aceptadas={new_rows}, descartadas_prefiltro={rejected_rows}, "
+                        f"siguiente={'no (' + stop + ')' if stop else 'si' if has_next else 'no'}."
                     )
+                    if stop:
+                        break
                     if timed_out or (max_results is not None and accepted_rows >= max_results):
                         results.partial = True
                         break
@@ -1643,6 +1684,7 @@ class UnionFansubIndexer(BaseIndexer):
         return await self._search_internal(query, cookie_string, deadline_seconds=self.TORZNAB_DEADLINE_SECONDS)
 
     supports_filter_aliases = True
+    supports_phrase_search = True
 
     # ------------------------------------------------------------
     # Entrada M6: comparte presupuesto operativo restante con endpoints; sin corte
@@ -1653,11 +1695,12 @@ class UnionFansubIndexer(BaseIndexer):
     # on_result async entrega y confirma cada ficha; skip_guids contiene solo
     # GUIDs ya entregados por el contexto. Con callback devuelve referencias GUID
     # para no acumular snapshots. Errores/cancelación siguen al caller.
+    # phrase lo decide services.metadata.search.search_plan (frase o modo amplio).
     # ------------------------------------------------------------
-    async def search_for_context(self, query, cookie_string, *, budget_seconds, max_results=None, filter_aliases=(), on_result=None, skip_guids=()):
+    async def search_for_context(self, query, cookie_string, *, budget_seconds, max_results=None, filter_aliases=(), on_result=None, skip_guids=(), phrase=False):
         return await self._search_internal(query, cookie_string,
             deadline_seconds=budget_seconds, strict_errors=True, max_results=max_results,
-            filter_aliases=filter_aliases, on_result=on_result, skip_guids=skip_guids)
+            filter_aliases=filter_aliases, on_result=on_result, skip_guids=skip_guids, phrase=phrase)
 
     # ------------------------------------------------------------
     # Rehidrata source_guid con cookie, títulos fallback y AsyncClient opcional,

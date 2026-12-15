@@ -5,6 +5,10 @@ import time
 
 import httpx
 
+# Pausa entre peticiones al tracker, en segundos tras terminar la anterior. Es una
+# constante del código, no un ajuste de configuración.
+DEFAULT_INTERVAL = 0.5
+
 
 class ScrapePacer:
     # ------------------------------------------------------------
@@ -12,17 +16,18 @@ class ScrapePacer:
     # inyectables permiten comprobar concurrencia sin pausas reales en tests.
     # Máximo32 peticiones esperando; el cliente conserva propiedad de HTTP.
     # ------------------------------------------------------------
-    def __init__(self, interval=0.75, *, clock=time.monotonic, sleep=asyncio.sleep):
+    def __init__(self, interval=DEFAULT_INTERVAL, *, clock=time.monotonic, sleep=asyncio.sleep):
         self.interval, self.clock, self.sleep = interval, clock, sleep
         self.lock = asyncio.Lock()
         self.next_at = 0.0
         self.pending = 0
 
     # ------------------------------------------------------------
-    # Serializa GET y deja0,75s tras terminar (también fallo/cancelación). La
-    # espera entra en el deadline del caller y no mantiene sesiones SQLite.
-    # 429 comparte cooldown1..60s, sin retry inmediato. Cola llena falla cerrado
-    # con HTTPError local; finally libera contador/lock, no cliente del caller.
+    # Serializa GET y deja `interval` tras terminar (también fallo/cancelación).
+    # La espera entra en el deadline del caller y no mantiene sesiones SQLite.
+    # 429, o 503 con Retry-After, imponen a todos un cooldown de 1..60 s sin
+    # reintentar la petición. Cola llena falla cerrado con HTTPError local;
+    # finally libera contador/lock, no cliente del caller.
     # ------------------------------------------------------------
     async def get(self, client, url, **kwargs):
         if self.pending >= 32:
@@ -36,9 +41,10 @@ class ScrapePacer:
                 cooldown = self.interval
                 try:
                     response = await client.get(url, **kwargs)
-                    if response.status_code == 429:
+                    retry_after = response.headers.get('retry-after')
+                    if response.status_code == 429 or (response.status_code == 503 and retry_after):
                         try:
-                            cooldown = max(self.interval, min(60, max(1, int(response.headers.get('retry-after', '30')))))
+                            cooldown = max(self.interval, min(60, max(1, int(retry_after or '30'))))
                         except (ValueError, TypeError):
                             cooldown = 30
                     return response

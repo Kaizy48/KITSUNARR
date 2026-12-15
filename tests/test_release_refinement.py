@@ -263,7 +263,7 @@ class TitleTests(unittest.TestCase):
 class PacingTests(unittest.IsolatedAsyncioTestCase):
     # ------------------------------------------------------------
     # Reloj virtual y GET con yield: aunque llegan8 llamadas concurrentes, nunca
-    # se solapan y cada inicio dista0,75s. No red ni espera de pared.
+    # se solapan y cada inicio dista la pausa por defecto (0,5 s). No red ni espera de pared.
     # ------------------------------------------------------------
     async def test_global_serialization_and_spacing(self):
         now, starts, active = [0.0], [], [0]
@@ -287,12 +287,12 @@ class PacingTests(unittest.IsolatedAsyncioTestCase):
         gate = ScrapePacer(clock=clock, sleep=sleep)
         with patch('core.app.indexers.pacing._pacer', gate), patch('core.app.indexers.pacing._loop', asyncio.get_running_loop()):
             await asyncio.gather(*(paced_get(SimpleNamespace(get=get), 'https://tracker.test') for _ in range(8)))
-        self.assertEqual(starts, [i * .75 for i in range(8)])
+        self.assertEqual(starts, [i * .5 for i in range(8)])
         self.assertEqual(gate.pending, 0); self.assertFalse(gate.lock.locked())
 
     # ------------------------------------------------------------
-    # Fallo/cancelación no omite separación; 429 limita la siguiente solicitud
-    # sin reintentar la anterior. Espera bajo timeout se cancela sin enviar GET.
+    # Fallo/cancelación no omite separación; 429 (o 503 con Retry-After) limita
+    # la siguiente solicitud sin reintentar la anterior. Espera bajo timeout se cancela sin enviar GET.
     # ------------------------------------------------------------
     async def test_failure_429_and_cancel_release_slot(self):
         now, sleeps = [0.0], []
@@ -307,11 +307,14 @@ class PacingTests(unittest.IsolatedAsyncioTestCase):
         def clock():
             return now[0]
         gate = ScrapePacer(clock=clock, sleep=sleep)
-        client = SimpleNamespace(get=AsyncMock(side_effect=[httpx.ConnectError('unavailable'), httpx.Response(429, headers={'Retry-After': '4'}), httpx.Response(200)]))
+        client = SimpleNamespace(get=AsyncMock(side_effect=[httpx.ConnectError('unavailable'), httpx.Response(429, headers={'Retry-After': '4'}), httpx.Response(200),
+            httpx.Response(503, headers={'Retry-After': '7'}), httpx.Response(503), httpx.Response(200)]))
         with self.assertRaises(httpx.ConnectError):
             await gate.get(client, 'url')
-        await gate.get(client, 'url'); await gate.get(client, 'url')
-        self.assertEqual(sleeps, [.75, 4])
+        for _ in range(5):
+            await gate.get(client, 'url')
+        # 503 sin Retry-After solo deja la pausa normal; con cabecera, la respeta.
+        self.assertEqual(sleeps, [.5, 4, .5, 7, .5])
         gate = ScrapePacer(); gate.next_at = gate.clock() + 10
         client.get.reset_mock()
         with self.assertRaises(TimeoutError):

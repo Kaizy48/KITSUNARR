@@ -160,6 +160,7 @@ class CompletePaginationTests(unittest.IsolatedAsyncioTestCase):
         self.page_count, self.per_page = 25, 50
         self.calls = []
         self.noise = False
+        self.repeat = False
         self.enterContext(patch.object(self.indexer, '_is_authenticated_tracker_page', return_value=True))
         self.enterContext(patch.object(self.indexer, '_parse_search_rows', side_effect=self.rows))
         original = httpx.AsyncClient
@@ -202,9 +203,13 @@ class CompletePaginationTests(unittest.IsolatedAsyncioTestCase):
     # ------------------------------------------------------------
     def rows(self, html):
         page = int(html.split('|', 1)[0])
-        if self.noise:
+        if self.repeat:
             identifiers = [0]
-            title = 'Unrelated Series' if page + 1 < self.page_count else 'Anime'
+            title = 'Anime'
+        elif self.noise:
+            last = page + 1 >= self.page_count
+            identifiers = [0 if last else 10000 + page]
+            title = 'Anime' if last else 'Unrelated Series'
         else:
             identifiers = range(page * self.per_page, min((page + 1) * self.per_page, 1205))
             title = 'Anime'
@@ -245,6 +250,19 @@ class CompletePaginationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(cache.call_count, 1)
         self.assertFalse(rows.partial)
+
+    # ------------------------------------------------------------
+    # En modo frase, la primera página sin filas de la serie corta la paginación;
+    # una página idéntica a la anterior la corta en cualquier modo.
+    # ------------------------------------------------------------
+    async def test_phrase_noise_and_repeated_pages_stop(self):
+        self.noise = True
+        rows = await self.indexer.search_for_context('Anime', '', budget_seconds=30, phrase=True)
+        self.assertEqual((len(self.calls), len(rows)), (1, 0))
+        self.calls.clear()
+        self.noise, self.repeat = False, True
+        rows = await self.indexer.search_for_context('Anime', '', budget_seconds=30)
+        self.assertEqual((len(self.calls), len(rows)), (2, 1))
 
     # ------------------------------------------------------------
     # RSS queda en una página aunque tenga paginador, preservando validación de
