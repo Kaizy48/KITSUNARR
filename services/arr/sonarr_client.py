@@ -334,7 +334,7 @@ class SonarrClient:
     # ------------------------------------------------------------
     # Valida referencia de arte, sin fetch ni credential forwarding. Acepta
     # rutas locales Sonarr o HTTPS remoto sin secretos como metadata solamente.
-    # get_artwork admite rutas locales/proxy; el resolvedor M7 decide fallback.
+    # get_artwork admite rutas locales/proxy; el resolvedor de arte decide fallback.
     # ------------------------------------------------------------
     def artwork_reference(self, value):
         if not isinstance(value, str) or not value or len(value) > 2048 or re.search(r"[\s\\%#]", value):
@@ -431,7 +431,7 @@ class SonarrClient:
     # ------------------------------------------------------------
     # Lista episodios por ID INTERNO, sin episodeFile/paths ni includes extra.
     # Valida todo antes de devolver; vacío válido no implica serie inexistente:
-    # M4 debe contrastar existencia antes de sustituir su dataset local.
+    # El catálogo debe contrastar existencia antes de sustituir su dataset local.
     # ------------------------------------------------------------
     async def get_episodes(self, sonarr_series_id: int):
         identifier = request_id(sonarr_series_id)
@@ -446,7 +446,7 @@ class SonarrClient:
     # ------------------------------------------------------------
     # Obtiene exclusivamente MediaCover local por ID/filename cerrado, sin URL
     # arbitraria ni TVDB directo. Devuelve bytes/MIME con firma raster básica;
-    # no guarda binarios (M7), 404/HTML/SVG/límites son errores tipados.
+    # no guarda binarios, 404/HTML/SVG/límites son errores tipados.
     # ------------------------------------------------------------
     async def get_media_cover(self, sonarr_series_id: int, filename="poster.jpg") -> SonarrImage:
         identifier = request_id(sonarr_series_id)

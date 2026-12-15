@@ -12,6 +12,7 @@ versión. Node se usa para los contratos de pruebas frontend, no para servir la 
 | Variable | Efecto |
 | --- | --- |
 | `KITSUNARR_DATA_DIR` | SQLite, logs y arte; respaldo `data`. Se lee al importar módulos. |
+| `KITSUNARR_LOG_LEVEL` | Nivel del log (`INFO` por defecto; `DEBUG` añade el detalle por página, descarte y comparación). |
 | `KITSUNARR_SECRETS_DIR` | Directorio de `secrets.xml`; respaldo `secrets`. |
 | `KITSUNARR_HOST`, `KITSUNARR_PORT` | Host/puerto de `python main.py`; respaldos `0.0.0.0`/4080. |
 | `KITSUNARR_CONFIG` | Interpolación de Compose para montar datos/secretos; no es una ruta leída directamente por el engine. |
@@ -66,7 +67,8 @@ ejecutar la suite dentro de un contenedor, monta el checkout en solo lectura.
 
 ## Cambio de esquema y rollback
 
-0.6.0 requiere instalación limpia. No reutilizar SQLite antiguo esperando que
+La 0.6.1 requiere instalación limpia: añade columnas de partes de temporada, marcas de
+final de Sonarr y la caché de hilos del foro. No reutilizar SQLite antiguo esperando que
 `create_all()` añada columnas/constraints. Respaldar con la app detenida el conjunto
 de datos y secretos, conservar la imagen anterior y verificar el respaldo.
 Con SQLite activo no basta copiar solo `.db` ignorando WAL/SHM.

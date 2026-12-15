@@ -1,4 +1,4 @@
-"""M5: candidatos, lote finito y transporte IA; SQLite temporal/red simulada."""
+"""Identidad: candidatos, lote finito y transporte IA; SQLite temporal/red simulada."""
 
 import asyncio
 from datetime import datetime, timedelta
@@ -288,7 +288,7 @@ class IdentityFlowTests(unittest.IsolatedAsyncioTestCase):
 
     # ------------------------------------------------------------
     # [] significa cero trabajo y no activa red; selección agotada no cae a cola
-    # global (#31). None sí consume pendientes; terminales no se repiten (#33).
+    # global. None sí consume pendientes; terminales no se repiten.
     # ------------------------------------------------------------
     async def test_empty_specific_and_automatic_scopes(self):
         self.assertEqual((await self.runner.process([]))["processed"], 0)
@@ -301,7 +301,7 @@ class IdentityFlowTests(unittest.IsolatedAsyncioTestCase):
 
     # ------------------------------------------------------------
     # Sin candidatos se admite limpieza textual sin identidad; no bloquea las
-    # siguientes fichas (#32) ni vuelve a consultar terminales (#33). La aplicación
+    # siguientes fichas ni vuelve a consultar terminales. La aplicación
     # legacy no usa todavía este runner; la regresión cubre el nuevo contrato.
     # ------------------------------------------------------------
     async def test_no_candidates_is_terminal_and_ai_cannot_invent(self):

@@ -1,4 +1,4 @@
-"""Contratos M1: datos normalizados, no respuestas HTTP completas ni secretos."""
+"""Contratos: datos normalizados, no respuestas HTTP completas ni secretos."""
 
 from datetime import date, datetime, timezone
 from typing import Annotated, Literal
@@ -13,6 +13,9 @@ ShortText = Annotated[str, Field(min_length=1, max_length=500)]
 Origin = Literal["imported", "sonarr_lookup", "sonarr_library"]
 DecisionSource = Literal["automatic", "manual", "imported"]
 WorkStatus = Literal["pending", "ready", "not_found", "blocked", "transient_error"]
+# Marca `finaleType` de Sonarr: último episodio de un bloque emitido (mitad de temporada,
+# temporada o serie). Delimita las partes/cours de una temporada.
+FinaleType = Literal["midseason", "season", "series"]
 
 
 class MetadataContract(BaseModel):
@@ -104,6 +107,7 @@ class EpisodeData(MetadataContract):
     overview: str | None = Field(default=None, max_length=50000)
     overview_language: str | None = Field(default=None, max_length=35)
     air_date: date | None = None
+    finale_type: FinaleType | None = None
 
 
 class EpisodeBatch(MetadataContract):
@@ -113,7 +117,7 @@ class EpisodeBatch(MetadataContract):
     # ------------------------------------------------------------
     # Valida en memoria un dataset completo antes de cualquier escritura.
     # Devuelve self; rechaza otra serie, numeración e IDs repetidos. No interpreta
-    # una lista vacía como éxito remoto; esa decisión corresponde a M4.
+    # una lista vacía como éxito remoto; esa decisión corresponde al catálogo.
     # Depende de EpisodeData y Pydantic; ValueError no modifica ninguna DB.
     # ------------------------------------------------------------
     @model_validator(mode="after")
@@ -150,6 +154,21 @@ class NormalizationDecision(MetadataContract):
     normalized_title: ShortText | None
     parsed_season: Annotated[int, Field(strict=True, ge=-1, le=2**31 - 1)]
     source: DecisionSource
+    # Parte de temporada: rango de episodios cubierto dentro de parsed_season.
+    covered_episode_start: EpisodeNumber | None = None
+    covered_episode_end: EpisodeNumber | None = None
+
+    # ------------------------------------------------------------
+    # Mismo criterio que ck_torrent_covered_episodes: ambos extremos o ninguno, con
+    # temporada acreditada e inicio <= fin. Evita llegar a SQL con un rango roto.
+    # La usa: core.database.catalog.apply_normalization_decision (vía validación).
+    # ------------------------------------------------------------
+    @model_validator(mode="after")
+    def validate_covered_episodes(self):
+        start, end = self.covered_episode_start, self.covered_episode_end
+        if (start is None) != (end is None) or (start is not None and (self.parsed_season < 0 or end < start)):
+            raise ValueError("Rango de episodios cubierto inválido.")
+        return self
 
 
 class CandidateData(MetadataContract):
@@ -165,7 +184,7 @@ class WorkState(MetadataContract):
 
     # ------------------------------------------------------------
     # Valida un estado de trabajo y lo devuelve, sin programar tareas ni I/O.
-    # Solo un error transitorio tiene próximo reintento; el worker se hará en M5.
+    # Solo un error transitorio tiene próximo reintento; lo programa el worker.
     # Pydantic convierte ValueError en error de validación de entrada.
     # ------------------------------------------------------------
     @model_validator(mode="after")

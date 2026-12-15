@@ -1,4 +1,4 @@
-"""Configuración IA y acciones M5; un runner y un adaptador compartidos."""
+"""Configuración IA y acciones; un runner y un adaptador compartidos."""
 
 from typing import Annotated, Literal
 from fastapi import APIRouter, Request, HTTPException
@@ -126,7 +126,7 @@ def failure(error):
 
 # ------------------------------------------------------------
 # Respuesta de configuración sin escritura en GET; máscara y prompt por defecto
-# salen del contrato M5, no de una copia JS. Session cerrada antes de responder.
+# salen del contrato, no de una copia JS. Session cerrada antes de responder.
 # ------------------------------------------------------------
 @router.get("/config")
 async def get_ai_config():

@@ -313,7 +313,7 @@ class CatalogPersistenceTests(unittest.TestCase):
 
     # ------------------------------------------------------------
     # Una decisión neutral explícita vacía no puede resucitar vínculo/título
-    # legacy al exportar ni tras restaurar. Usa writers M1 y round-trip M2 en
+    # legacy al exportar ni tras restaurar. Usa writers del catálogo y round-trip en
     # DBs efímeras; conserva campos legacy intactos para exponer el fallback.
     # ------------------------------------------------------------
     def test_explicit_neutral_clear_does_not_revive_legacy(self):

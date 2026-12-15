@@ -1,4 +1,4 @@
-"""Normalización M5: lectura/cálculo/commit guardado, sin credenciales ni red."""
+"""Normalización: lectura/cálculo/commit guardado, sin credenciales ni red."""
 
 from dataclasses import dataclass, field
 import hashlib
@@ -25,7 +25,8 @@ class NormalizationSnapshot:
 # ------------------------------------------------------------
 # Huella efímera de inputs y propiedad/estado de normalización. Incluye revisión
 # general para invalidaciones explícitas; identidad manual no impide normalizar.
-# Incluye archivos/vínculo para descartar temporadas calculadas con inputs viejos;
+# Incluye archivos/vínculo, fecha y metadatos del foro (año de la obra) para
+# descartar temporadas calculadas con inputs viejos;
 # ignora telemetría/frescura sin cambios de contenido. Sin I/O ni texto en logs.
 # ------------------------------------------------------------
 def _fingerprint(row):
@@ -33,7 +34,7 @@ def _fingerprint(row):
               "normalized_title", "parsed_season", "normalization_source",
               "normalization_status", "normalization_updated_at", "normalization_attempt_count",
               "normalization_next_retry_at", "identity_input_revision", "file_entries_json",
-              "series_id", "identification_status")
+              "series_id", "identification_status", "published_at", "tracker_metadata_json")
     payload = {name: getattr(row, name) for name in fields}
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str,
                                      ensure_ascii=True).encode()).digest()
@@ -60,7 +61,7 @@ def prepare_normalization(engine, guid):
 # revisión y propiedad siguen iguales bajo BEGIN IMMEDIATE/FKs. Manual o borrado
 # devuelve False; error de validación/SQL propaga con rollback, sin texto remoto.
 # Rango/conflicto/vacío queda blocked terminal, no pending infinito. Solo modifica
-# columnas de normalización vía M1; conserva identidad, lote, tracker y qB.
+# columnas de normalización vía core.database.catalog; conserva identidad, lote, tracker y qB.
 # No admite DTO arbitrario ni salida IA para escribir una temporada inventada.
 # Identidad ready existente contrasta temporada/nombre mediante normalized_decision;
 # especialmente permite normalizar una identidad manual sin volver a identificar.

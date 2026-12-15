@@ -23,6 +23,12 @@ from core.app.indexers.base import IndexerSearchError, IndexerResultError, Searc
 from core.database.models import TorrentCache
 from core.app.logger import logger
 from core.app.indexers.base import BaseIndexer
+from core.app.indexers.availability import (
+    TrackerQueryRejected,
+    TrackerUnavailable,
+    availability,
+    has_site_chrome,
+)
 from core.app.indexers.snapshots import (
     InvalidTrackerSnapshot,
     TrackerFileEntry,
@@ -54,6 +60,10 @@ class TorrentDownloadError(RuntimeError):
 # ------------------------------------------------------------
 class UnionFansubIndexer(BaseIndexer):
     GUID_PREFIX = "UNF"
+    # Categorías de anime del tracker (Animación, Anime, Anime/ISO, Anime/RAW). Se piden
+    # en la URL y, como el buscador no siempre las respeta, se vuelven a comprobar en
+    # cada fila del listado antes de raspar.
+    ANIME_CATEGORIES = ("13", "1", "2", "3")
     SCRAPE_REVISION = SCRAPE_REVISION
     TORZNAB_DEADLINE_SECONDS = 90.0
     TORZNAB_DEADLINE_SAFETY_MARGIN_SECONDS = 2.0
@@ -1052,7 +1062,7 @@ class UnionFansubIndexer(BaseIndexer):
             headers["Cookie"] = cookie_string
             headers["Host"] = "torrent.unionfansub.com"
             try:
-                response = await paced_get(client,
+                response = await self._tracker_get(client,
                     filelist_url,
                     headers=headers,
                     timeout=30.0,
@@ -1082,7 +1092,7 @@ class UnionFansubIndexer(BaseIndexer):
                 tracker_metadata['forum'] = observation
                 forum_url = observation['url']
                 observed_fields.add('tracker_metadata')
-                logger.info('Relaciones del foro observadas | guid=UNF-%s | relaciones=%s | torrents=%s',
+                logger.debug('Relaciones del foro observadas | guid=UNF-%s | relaciones=%s | torrents=%s',
                     snapshot.source_guid, len(observation['relations']), len(observation['torrent_ids']), extra={'category': 'INDEXER'})
             elif observation.get('verified') is False:
                 forum_url = None
@@ -1151,6 +1161,10 @@ class UnionFansubIndexer(BaseIndexer):
     # devuelve False ante redirects, login servido con 200 o errores de
     # red y depende de _is_authenticated_tracker_page para la estructura.
     # paced_get comparte el ritmo de raspado incluso durante pruebas de conexión.
+    # Actualiza `availability`: error de red, 5xx o página sin el marco del sitio
+    # (y sin formulario de login) marcan el tracker como caído; una página válida
+    # lo marca disponible. Una cookie caducada no cuenta como caída. La usan
+    # test_indexer, toggle_indexer, save_indexer y check_trackers.
     # ------------------------------------------------------------
     async def test_connection(self, cookie_string: str) -> bool:
         url = "https://torrent.unionfansub.com/browse.php"
@@ -1161,9 +1175,91 @@ class UnionFansubIndexer(BaseIndexer):
         try:
             async with httpx.AsyncClient(follow_redirects=False) as client:
                 resp = await paced_get(client, url, headers=headers, timeout=10.0)
-                return resp.status_code == 200 and self._is_authenticated_tracker_page(resp.text)
+        except httpx.TransportError as error:
+            availability.mark_down(self.identifier, type(error).__name__)
+            return False
         except (httpx.HTTPError, ValueError):
             return False
+        if resp.status_code >= 500:
+            availability.mark_down(self.identifier, f'http_{resp.status_code}')
+            return False
+        if resp.status_code == 200 and not has_site_chrome(resp.text):
+            if not self._looks_like_login_page(BeautifulSoup(resp.text or '', 'lxml')):
+                availability.mark_down(self.identifier, 'pagina_de_error')
+            return False
+        if resp.status_code != 200:
+            return False
+        availability.mark_up(self.identifier)
+        return self._is_authenticated_tracker_page(resp.text)
+
+    # ------------------------------------------------------------
+    # Sonda mínima: GET al explorador sin consulta con las mismas cabeceras.
+    # Devuelve True si responde 200 con el explorador autenticado. Solo se usa
+    # tras un fallo, nunca en el camino normal. Depende de paced_get y
+    # _is_authenticated_tracker_page. La usan _tracker_get y _raise_invalid_page.
+    # ------------------------------------------------------------
+    async def _probe_tracker(self, client, headers):
+        try:
+            probe = await paced_get(client, 'https://torrent.unionfansub.com/browse.php',
+                headers=dict(headers or {}), timeout=10.0, follow_redirects=False)
+        except httpx.HTTPError:
+            return False
+        return probe.status_code == 200 and self._is_authenticated_tracker_page(probe.text)
+
+    # ------------------------------------------------------------
+    # GET a torrent.unionfansub.com con el ritmo compartido y control de
+    # disponibilidad. Si el tracker está marcado como caído y su espera no ha
+    # vencido, lanza TrackerUnavailable sin tocar la red. Ante error de
+    # transporte o 5xx lanza una sonda: si el explorador responde, el fallo es
+    # de esta petición y se conserva el comportamiento de siempre (se relanza el
+    # error httpx o se devuelve la respuesta para su raise_for_status); si
+    # tampoco responde, marca caída y lanza TrackerUnavailable. Una página 200
+    # propia del sitio marca disponible. El contenido no se valida aquí: cada
+    # caller usa su validador y, si lo rechaza, llama a _raise_invalid_page.
+    # Las redirecciones (302 a login) se devuelven tal cual. Depende de
+    # paced_get, _probe_tracker, has_site_chrome y availability. La usan
+    # _search_internal, _obtain_search_result, rehydrate_torrent y el filelist
+    # de _complete_optional_snapshot_resources.
+    # ------------------------------------------------------------
+    async def _tracker_get(self, client, url, **kwargs):
+        if availability.blocked(self.identifier):
+            raise TrackerUnavailable('El tracker no está disponible; se reintentará más tarde.')
+        try:
+            response = await paced_get(client, url, **kwargs)
+        except httpx.TransportError as error:
+            if await self._probe_tracker(client, kwargs.get('headers')):
+                raise
+            availability.mark_down(self.identifier, type(error).__name__)
+            raise TrackerUnavailable('El tracker no respondió.') from None
+        if response.status_code >= 500:
+            if await self._probe_tracker(client, kwargs.get('headers')):
+                return response
+            availability.mark_down(self.identifier, f'http_{response.status_code}')
+            raise TrackerUnavailable('El tracker devolvió un error de servidor.')
+        if response.status_code == 200 and has_site_chrome(response.text):
+            availability.mark_up(self.identifier)
+        return response
+
+    # ------------------------------------------------------------
+    # Decide qué significa una página que el validador del caller rechazó. Si es
+    # el login o una página propia del sitio con otra estructura, lanza
+    # InvalidTrackerSnapshot(message) como hasta ahora. Si no es una página del
+    # sitio (error PHP, Redis, proxy…), la contrasta con _probe_tracker: con la
+    # sonda válida el tracker funciona y la culpa es de esta petición (lanza
+    # `rejected`: TrackerQueryRejected en listados, InvalidTrackerSnapshot en
+    # fichas); si la sonda también falla, marca caída y lanza TrackerUnavailable.
+    # Depende de _probe_tracker, has_site_chrome, _looks_like_login_page y
+    # availability. La usan _search_internal, _obtain_search_result y
+    # rehydrate_torrent.
+    # ------------------------------------------------------------
+    async def _raise_invalid_page(self, client, headers, text, message, *, rejected=InvalidTrackerSnapshot):
+        if has_site_chrome(text) or self._looks_like_login_page(BeautifulSoup(text or '', 'lxml')):
+            raise InvalidTrackerSnapshot(message)
+        if await self._probe_tracker(client, headers):
+            availability.mark_up(self.identifier)
+            raise rejected('El tracker no pudo procesar esta petición.')
+        availability.mark_down(self.identifier, 'pagina_de_error')
+        raise TrackerUnavailable('El tracker devolvió una página de error.')
 
     # ------------------------------------------------------------
     # Extrae del HTML autenticado y devuelve dicts de descubrimiento con GUID,
@@ -1172,7 +1268,8 @@ class UnionFansubIndexer(BaseIndexer):
     # ni muta la entrada. Errores inesperados de BeautifulSoup, urllib o helpers
     # se propagan. Depende de _extract_fansub_from_list_row,
     # _build_original_title, _sanitize_remote_url, urllib.parse y GUID_PREFIX;
-    # tamaño/swarm se obtienen después desde el snapshot details.
+    # tamaño/swarm se obtienen después desde el snapshot details. «category» es el
+    # número de categoría del enlace de la fila (None si la fila no lo trae).
     # ------------------------------------------------------------
     def _parse_search_rows(self, html_content: str) -> list[dict]:
         soup = BeautifulSoup(html_content, "lxml")
@@ -1203,7 +1300,10 @@ class UnionFansubIndexer(BaseIndexer):
             if not details_url or not torrent_id.isdigit():
                 continue
 
+            category_link = cols[0].find("a", href=re.compile(r"cat=[0-9]+"))
+            category = re.search(r"cat=([0-9]+)", category_link.get("href")) if category_link else None
             parsed_rows.append({
+                "category": category.group(1) if category else None,
                 "guid": f"{self.GUID_PREFIX}-{torrent_id}",
                 "source_guid": torrent_id,
                 "fansub": formatted_fansub,
@@ -1345,16 +1445,19 @@ class UnionFansubIndexer(BaseIndexer):
         async with ficha_guard(engine, guid):
             result = await database_call(self._cached_search_result, item)
             if result is not None:
-                logger.info('Ficha desde caché (sin nuevo raspado) | guid=%s', guid, extra={'category': 'INDEXER'})
+                logger.debug('Ficha desde caché (sin nuevo raspado) | guid=%s', guid, extra={'category': 'INDEXER'})
             else:
-                logger.info('Raspado iniciado | guid=%s', guid, extra={'category': 'INDEXER'})
+                logger.debug('Raspado iniciado | guid=%s', guid, extra={'category': 'INDEXER'})
                 details_url = item.get('details_url') or f'https://torrent.unionfansub.com/details.php?id={source_guid}&hit=1'
-                response = await paced_get(client, details_url, headers=headers,
+                response = await self._tracker_get(client, details_url, headers=headers,
                     timeout=30.0, follow_redirects=False)
                 if response.status_code == 302:
                     raise InvalidTrackerSnapshot('El tracker redirigió a autenticación al abrir details.php.')
                 response.raise_for_status()
-                snapshot = self._parse_ficha_snapshot(response.text, expected_source_guid=source_guid)
+                try:
+                    snapshot = self._parse_ficha_snapshot(response.text, expected_source_guid=source_guid)
+                except InvalidTrackerSnapshot as error:
+                    await self._raise_invalid_page(client, headers, response.text, str(error))
                 if snapshot.size_bytes is None:
                     raise InvalidTrackerSnapshot('La ficha nueva no tiene un tamaño verificable y no se publicará.')
                 snapshot = await self._complete_optional_snapshot_resources(snapshot, cookie_string, client)
@@ -1380,7 +1483,7 @@ class UnionFansubIndexer(BaseIndexer):
     # antes de avanzar; sin callback conserva contrato legacy sin persistencia.
     # Los fallos por ficha se registran y omiten; cualquier fallo global,
     # incluido auth/HTTP/DB/parser, se registra y se normaliza a [] en legacy;
-    # strict_errors eleva error cerrado para M6. Recorre todas las páginas con
+    # strict_errors eleva error cerrado para la búsqueda. Recorre todas las páginas con
     # consulta hasta agotar paginador/plazo; RSS queda en primera página. No hay
     # máximo numérico salvo max_results explícito de un caller legacy. Con callback
     # devuelve solo GUIDs confirmados; payload completo se libera por ficha.
@@ -1389,7 +1492,7 @@ class UnionFansubIndexer(BaseIndexer):
     # parsers de listado/details, control de deadline, Session/TorrentCache,
     # _build_cached_search_result y _complete_optional_snapshot_resources.
     # Trazabilidad por GUID distingue hit local y raspado remoto, sin cookies.
-    # paced_get serializa páginas/details/AJAX/foro entre búsquedas y deja0,75s;
+    # paced_get serializa páginas/details/AJAX/foro entre búsquedas y deja la pausa configurada;
     # la espera comparte el deadline externo y no bloquea el event loop.
     # title_match descarta <70% desde listado antes de SQL/details; RSS se omite.
     # filter_aliases contiene nombres Sonarr de la misma serie, solo datos locales
@@ -1397,10 +1500,20 @@ class UnionFansubIndexer(BaseIndexer):
     # Procesa una página cada vez. skip_guids evita repetir GUIDs ya entregados
     # por aliases del mismo contexto. Fallos tardíos conservan resultados ya
     # confirmados como parciales; cero resultados ante fallo sigue siendo error.
+    # phrase=True envía la consulta entre comillas (frase exacta del buscador
+    # MySQL del tracker, que además mira el nombre del torrent y el título
+    # original). Se quitan comillas internas; el prefiltro usa el texto original.
+    # El prefiltro es silencioso: una línea INFO por página con el resumen y el
+    # detalle de cada descarte solo en DEBUG. Deja de paginar si una página
+    # repite exactamente otra anterior o, en modo frase, si no trae ninguna fila
+    # aceptada ni ya entregada (la frase solo coincide ya con fichas ajenas).
     # ------------------------------------------------------------
-    async def _search_internal(self, query: str, cookie_string: str, deadline_seconds: Optional[float] = None, *, strict_errors=False, max_results=None, filter_aliases=(), on_result=None, skip_guids=()) -> List[Dict[str, Any]]:
-        encoded_query = urllib.parse.quote_plus(query) if query else ""
-        categories = "&c13=1&c1=1&c2=1&c3=1"
+    async def _search_internal(self, query: str, cookie_string: str, deadline_seconds: Optional[float] = None, *, strict_errors=False, max_results=None, filter_aliases=(), on_result=None, skip_guids=(), phrase=False) -> List[Dict[str, Any]]:
+        sent_query = query
+        if phrase and query and query.strip():
+            sent_query = '"' + ' '.join(query.replace('"', ' ').split()) + '"'
+        encoded_query = urllib.parse.quote_plus(sent_query) if query else ""
+        categories = "".join(f"&c{number}=1" for number in self.ANIME_CATEGORIES)
         headers = self._get_base_headers()
         headers["Cookie"] = cookie_string
         headers["Host"] = "torrent.unionfansub.com"
@@ -1408,17 +1521,15 @@ class UnionFansubIndexer(BaseIndexer):
         timed_out = False
         deadline_mode = bool(deadline_seconds and deadline_seconds > 0)
 
-        logger.info(
-            f"[INDEXER] [{self.name}] Inicio busqueda: query='{query}', "
-            f"modo_deadline={'si' if deadline_mode else 'no'}, "
-            f"limite={deadline_seconds if deadline_mode else 'sin limite'}s."
-        )
+        logger.debug('Búsqueda en el tracker iniciada | consulta=%s | limite=%s',
+            sent_query, f'{deadline_seconds:.0f}s' if deadline_mode else 'sin límite', extra={'category': 'INDEXER'})
 
         results = SearchResults()
         accepted_rows = deep_scrape_errors = 0
         try:
             async with httpx.AsyncClient(follow_redirects=False, timeout=30.0) as client:
                 seen_page_guids = set()
+                page_signatures = set()
 
                 has_search_query = bool(query and query.strip())
                 page = 0
@@ -1426,25 +1537,21 @@ class UnionFansubIndexer(BaseIndexer):
                 while True:
                     if self._is_deadline_reached(started_at, deadline_seconds):
                         timed_out = True
-                        logger.warning(
-                            f"[INDEXER] [{self.name}] Corte por tiempo en paginacion: "
-                            f"query='{query}', pagina={page}, filas_acumuladas={accepted_rows}."
-                        )
+                        logger.warning('Corte por tiempo en la paginación | consulta=%s | pagina=%s | aceptadas=%s',
+                            sent_query, page, accepted_rows, extra={'category': 'INDEXER'})
                         break
                     url = f"https://torrent.unionfansub.com/browse.php?search={encoded_query}&incldead=0{categories}&page={page}"
-                    logger.info(
-                        f"[INDEXER] [{self.name}] Solicitando página de resultados: "
-                        f"pagina={page}, consulta={'sí' if has_search_query else 'no'}."
-                    )
-                    resp = await paced_get(client, url, headers=headers)
+                    logger.debug('Solicitando página del tracker | consulta=%s | pagina=%s',
+                        sent_query or 'novedades', page, extra={'category': 'INDEXER'})
+                    resp = await self._tracker_get(client, url, headers=headers)
                     if resp.status_code == 302:
                         raise Exception("El tracker rechazo la cookie (Redireccion 302).")
                     resp.raise_for_status()
 
                     if not self._is_authenticated_tracker_page(resp.text):
-                        raise InvalidTrackerSnapshot(
-                            "El explorador no contiene la estructura autenticada esperada."
-                        )
+                        await self._raise_invalid_page(client, headers, resp.text,
+                            "El explorador no contiene la estructura autenticada esperada.",
+                            rejected=TrackerQueryRejected)
 
                     if "No se ha encontrado nada" in resp.text:
                         if page == 0:
@@ -1454,16 +1561,29 @@ class UnionFansubIndexer(BaseIndexer):
                     page_rows = self._parse_search_rows(resp.text)
                     new_rows = 0
                     rejected_rows = 0
-                    for item in page_rows:
+                    known_rows = 0
+                    signature = tuple(item.get("guid") for item in page_rows)
+                    repeated_page = bool(signature) and signature in page_signatures
+                    page_signatures.add(signature)
+                    for item in page_rows if not repeated_page else ():
                         guid = item.get("guid")
+                        if guid and (guid in seen_page_guids or guid in skip_guids):
+                            known_rows += 1
                         if guid and guid not in seen_page_guids and guid not in skip_guids:
+                            # Fila de otra categoría (novelas, música, manga…) aunque se
+                            # pidió solo anime: se descarta sin raspar.
+                            if item.get('category') not in (None, *self.ANIME_CATEGORIES):
+                                rejected_rows += 1
+                                logger.debug('Prefiltro descarta ficha | guid=%s | categoría=%s',
+                                             guid, item['category'], extra={'category': 'INDEXER'})
+                                continue
                             # Filtrar antes de leer caché o descargar details/AJAX.
                             from services.metadata.title_filter import title_match
                             accepted, score = title_match(query, item.get('raw_title') or item.get('original_title', ''), aliases=filter_aliases)
                             if not accepted:
                                 rejected_rows += 1
-                                logger.info('Prefiltro descarta ficha | guid=%s | coincidencia=%.0f%% | umbral=70%%',
-                                            guid, score * 100, extra={'category': 'INDEXER'})
+                                logger.debug('Prefiltro descarta ficha | guid=%s | coincidencia=%.0f%% | umbral=70%%',
+                                             guid, score * 100, extra={'category': 'INDEXER'})
                                 continue
                             # Solo conservar IDs que pasaron el filtro: millones
                             # de descartes no deben acumularse durante paginación.
@@ -1485,10 +1605,17 @@ class UnionFansubIndexer(BaseIndexer):
                                 break
 
                     has_next = self._has_next_search_page(resp.text, page)
-                    logger.info(
-                        f"[INDEXER] [{self.name}] Pagina {page}: filas={len(page_rows)}, "
-                        f"aceptadas={new_rows}, descartadas_prefiltro={rejected_rows}, siguiente={'si' if has_next else 'no'}."
-                    )
+                    # Corte de paginación: una página repetida no aporta nada y, en
+                    # modo frase, una página sin ninguna fila de la serie indica que
+                    # la frase ya solo coincide con fichas ajenas.
+                    stop = ('pagina_repetida' if repeated_page else
+                            'sin_filas_de_la_serie' if phrase and has_next and page_rows
+                            and not new_rows and not known_rows else None)
+                    logger.info('Página del tracker | consulta=%s | pagina=%s | filas=%s | aceptadas=%s | ya_vistas=%s | descartadas=%s | siguiente=%s',
+                        sent_query or 'novedades', page, len(page_rows), new_rows, known_rows, rejected_rows,
+                        f'no ({stop})' if stop else 'sí' if has_next else 'no', extra={'category': 'INDEXER'})
+                    if stop:
+                        break
                     if timed_out or (max_results is not None and accepted_rows >= max_results):
                         results.partial = True
                         break
@@ -1501,14 +1628,21 @@ class UnionFansubIndexer(BaseIndexer):
             results.partial = results.partial or timed_out or deep_scrape_errors > 0
             if strict_errors and deep_scrape_errors and not results:
                 raise IndexerSearchError("No se pudo obtener ninguna ficha válida del tracker.")
-            logger.debug(
-                f"[INDEXER] [{self.name}] Busqueda completada para '{query}': "
-                f"resultados={len(results)}, errores_raspado={deep_scrape_errors}, "
-                f"corte_por_tiempo={'si' if timed_out else 'no'}, duracion={time.monotonic() - started_at:.2f}s."
-            )
+            logger.debug('Búsqueda en el tracker completada | consulta=%s | fichas=%s | errores_raspado=%s | corte_por_tiempo=%s | segundos=%.1f',
+                sent_query, len(results), deep_scrape_errors, 'sí' if timed_out else 'no',
+                time.monotonic() - started_at, extra={'category': 'INDEXER'})
             return results
 
         except IndexerResultError:
+            if strict_errors:
+                raise
+            return []
+        except (TrackerUnavailable, TrackerQueryRejected) as error:
+            logger.warning('Búsqueda en el tracker interrumpida | consulta=%s | motivo=%s | fichas=%s',
+                query, type(error).__name__, len(results), extra={'category': 'INDEXER'})
+            if strict_errors and results:
+                results.partial = True
+                return results
             if strict_errors:
                 raise
             return []
@@ -1539,9 +1673,10 @@ class UnionFansubIndexer(BaseIndexer):
         return await self._search_internal(query, cookie_string, deadline_seconds=self.TORZNAB_DEADLINE_SECONDS)
 
     supports_filter_aliases = True
+    supports_phrase_search = True
 
     # ------------------------------------------------------------
-    # Entrada M6: comparte presupuesto operativo restante con endpoints; sin corte
+    # Entrada de búsqueda: comparte presupuesto operativo restante con endpoints; sin corte
     # de filas por defecto. max_results opcional conserva callers explícitos.
     # Devuelve lista con flag parcial o error cerrado; _search_internal cierra
     # HTTP/SQL. La cancelación del timeout externo no se convierte en éxito vacío.
@@ -1549,11 +1684,12 @@ class UnionFansubIndexer(BaseIndexer):
     # on_result async entrega y confirma cada ficha; skip_guids contiene solo
     # GUIDs ya entregados por el contexto. Con callback devuelve referencias GUID
     # para no acumular snapshots. Errores/cancelación siguen al caller.
+    # phrase lo decide services.metadata.search.search_plan (frase o modo amplio).
     # ------------------------------------------------------------
-    async def search_for_context(self, query, cookie_string, *, budget_seconds, max_results=None, filter_aliases=(), on_result=None, skip_guids=()):
+    async def search_for_context(self, query, cookie_string, *, budget_seconds, max_results=None, filter_aliases=(), on_result=None, skip_guids=(), phrase=False):
         return await self._search_internal(query, cookie_string,
             deadline_seconds=budget_seconds, strict_errors=True, max_results=max_results,
-            filter_aliases=filter_aliases, on_result=on_result, skip_guids=skip_guids)
+            filter_aliases=filter_aliases, on_result=on_result, skip_guids=skip_guids, phrase=phrase)
 
     # ------------------------------------------------------------
     # Rehidrata source_guid con cookie, títulos fallback y AsyncClient opcional,
@@ -1587,7 +1723,7 @@ class UnionFansubIndexer(BaseIndexer):
         active_client = client or httpx.AsyncClient(follow_redirects=False, timeout=30.0)
 
         try:
-            details_resp = await paced_get(active_client,
+            details_resp = await self._tracker_get(active_client,
                 details_url,
                 headers=headers,
                 timeout=30.0,
@@ -1597,10 +1733,13 @@ class UnionFansubIndexer(BaseIndexer):
                 raise InvalidTrackerSnapshot("El tracker redirigió a autenticación durante rehydrate.")
             details_resp.raise_for_status()
 
-            snapshot = self._parse_ficha_snapshot(
-                details_resp.text,
-                expected_source_guid=str(source_guid),
-            )
+            try:
+                snapshot = self._parse_ficha_snapshot(
+                    details_resp.text,
+                    expected_source_guid=str(source_guid),
+                )
+            except InvalidTrackerSnapshot as error:
+                await self._raise_invalid_page(active_client, headers, details_resp.text, str(error))
             if snapshot.size_bytes is None:
                 logger.warning(
                     f"[INDEXER] [{self.name}] Rehydrate rechazado sin tamaño "
@@ -1653,6 +1792,10 @@ class UnionFansubIndexer(BaseIndexer):
     # recibe solo relaciones tipadas y URLs saneadas de esa misma respuesta.
     # Cache prestada conserva hasta32observaciones, sin HTML/cookies; sin GUID
     # permite descubrir IDs desde un hilo enlazado antes de validar sus details.
+    # Antes de descargar consulta la tabla forum_thread (forum_cache.load_thread):
+    # un hilo reciente que ya contiene la ficha pedida se reutiliza sin red. Tras
+    # una observación válida la guarda (store_thread). Un fallo de esa caché no
+    # impide la descarga normal. Depende también de forum_cache y database_call.
     # ------------------------------------------------------------
     async def get_poster(
         self,
@@ -1676,6 +1819,39 @@ class UnionFansubIndexer(BaseIndexer):
                 if observation is not None:
                     observation.update(cached)
                 return poster
+
+        from core.app.indexers.forum_cache import thread_id, load_thread, store_thread
+        from services.metadata.catalog import database_call
+        tid = thread_id(safe_forum_url)
+        wants_observation = source_guid is not None or observation is not None
+        if tid is not None and wants_observation:
+            try:
+                stored = await database_call(load_thread, engine, tid, source_guid)
+            except Exception as error:
+                stored = None
+                logger.warning('Caché de hilos no disponible | motivo=%s', type(error).__name__,
+                    extra={'category': 'INDEXER'})
+            if stored is not None:
+                cached, poster = stored
+                if observation is not None:
+                    observation.update(cached)
+                if forum_cache is not None and len(forum_cache) < 32:
+                    forum_cache[safe_forum_url] = (cached, poster)
+                logger.debug('Hilo del foro desde caché | hilo=%s', tid, extra={'category': 'INDEXER'})
+                return poster
+
+        # --------------------------------------------------------
+        # Guarda la observación ya validada y su portada en forum_thread. Un
+        # fallo de escritura solo se registra: la respuesta ya obtenida sigue.
+        # --------------------------------------------------------
+        async def remember(observed, poster):
+            if tid is None or observed is None:
+                return
+            try:
+                await database_call(store_thread, engine, tid, observed, poster)
+            except Exception as error:
+                logger.warning('No se pudo guardar el hilo en caché | hilo=%s | motivo=%s',
+                    tid, type(error).__name__, extra={'category': 'INDEXER'})
 
         headers = self._get_base_headers()
         headers["Cookie"] = cookie_string
@@ -1715,6 +1891,7 @@ class UnionFansubIndexer(BaseIndexer):
             if self._looks_like_login_page(soup):
                 return None
 
+            observed = None
             if source_guid is not None or observation is not None:
                 from core.app.indexers.forum import forum_observation
                 observed = forum_observation(soup, safe_forum_url, source_guid)
@@ -1758,9 +1935,11 @@ class UnionFansubIndexer(BaseIndexer):
                 if safe_image_url:
                     if forum_cache is not None and safe_forum_url in forum_cache:
                         forum_cache[safe_forum_url] = (forum_cache[safe_forum_url][0], safe_image_url)
+                    await remember(observed, safe_image_url)
                     return safe_image_url
 
-            logger.warning(f"[INDEXER] [{self.name}] No se encontró portada válida en el hilo permitido.")
+            logger.debug('Hilo del foro sin portada válida | hilo=%s', tid, extra={'category': 'INDEXER'})
+            await remember(observed, None)
             return None
         except (httpx.HTTPError, ValueError) as e:
             logger.warning(f"[INDEXER] [{self.name}] Error extrayendo portada: {type(e).__name__}.")

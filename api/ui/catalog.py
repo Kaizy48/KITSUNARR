@@ -211,7 +211,7 @@ async def save_series(tvdb_id: TVDBId, data: SaveSeriesForm, request: Request, r
 
 # ------------------------------------------------------------
 # Refresh requiere maestro existente; force=true mantiene refresco manual,
-# force=false permite abrir ficha usando TTL M4 sin repetir HTTP por visita.
+# force=false permite abrir ficha usando TTL sin repetir HTTP por visita.
 # Staging de episodios opcional, sin recrear borrados ni modificar torrents.
 # ------------------------------------------------------------
 @router.post("/series/{tvdb_id}/refresh")

@@ -13,7 +13,8 @@ from core.database.models import (TorrentCache, TorrentForumEvidence, Series, Se
 from core.database.catalog import apply_identity_decision, apply_normalization_decision
 from services.metadata.contracts import IdentityDecision, NormalizationDecision
 from services.metadata.normalization import normalize_release, release_title
-from services.metadata.season_resolution import resolve_season, alias_seasons, video_evidence
+from services.metadata.season_resolution import (resolve_season, alias_seasons, video_evidence, season_blocks,
+                                                 forum_work_year)
 
 
 # ------------------------------------------------------------
@@ -105,6 +106,11 @@ def valid_evidence(session, row, visited=()):
         observed = observation(row)
         return bool(record.anchor_guid == row.guid and record.source_token == row_token(row)
             and observed and dated_first_season(row, observed, catalog, session) == record.season_number)
+    if record.reason == 'foro_secuela_por_bloques':
+        observed = observation(row)
+        found = sequel_block(session, row, observed, catalog, (*visited, row.guid)) if observed else None
+        return bool(found and found[0].guid == record.anchor_guid and found[1][0] == record.season_number
+            and record.source_token == row_token(found[0], decision=True))
     anchor = session.get(TorrentCache, record.anchor_guid) if record.anchor_guid else None
     return bool(anchor and anchor.guid != row.guid and anchor.identification_status == 'ready'
         and anchor.series_id == record.series_id and anchor.normalization_status == 'ready'
@@ -187,6 +193,86 @@ def prequel_is_special(session, edge, catalog):
 
 
 # ------------------------------------------------------------
+# Bloques de emisión de la serie en orden: por cada temporada normal (1, 2, …)
+# sus partes según finaleType (season_blocks). Cada bloque es (temporada, primer
+# episodio, último episodio, nº de episodios); primer/último son None cuando la
+# temporada no tiene partes, igual que covered_episode_start/end de una ficha que
+# cubre la temporada completa. Puro. La usa sequel_block.
+# ------------------------------------------------------------
+def series_blocks(seasons, episodes):
+    ordered = []
+    for number in sorted(value for value in seasons if value > 0):
+        blocks = season_blocks(number, episodes)
+        if len(blocks) == 1:
+            ordered.append((number, None, None, len(blocks[0])))
+        else:
+            ordered.extend((number, block[0]['episode_number'], block[-1]['episode_number'], len(block))
+                           for block in blocks)
+    return ordered
+
+
+# ------------------------------------------------------------
+# Árbol de relaciones del foro, solo para la temporada: si el hilo de la ficha
+# tiene UNA precuela y en ese hilo hay una ficha ya acreditada (misma serie,
+# temporada decidida, cobertura de vídeo propia y evidencia válida) cuyo hilo
+# tiene UNA secuela que es este hilo (o la versión de otro fansub enlazada
+# como «otros fansubs»), la ficha ocupa el bloque de Sonarr
+# siguiente al del ancla. Ese bloque puede ser una parte de la misma temporada
+# (el foro llama «secuela» a las partes) o la temporada siguiente.
+# Se abstiene ante ramas (varias precuelas o secuelas, típico de películas y
+# OVAs intercaladas), ante anclas en desacuerdo, ante un hilo de un solo
+# episodio y si el nº de episodios del foro no coincide con el del bloque.
+# La cadena avanza de hilo en hilo: cada ficha acreditada así sirve de ancla a
+# su secuela (related_guids incluye los hilos de secuela).
+# Devuelve (ancla, bloque) o None. Sesión del caller, sin escrituras ni red.
+# Usa: observation, valid_evidence, anchor_video_coverage, catalog_evidence y
+# series_blocks. La usan: apply_forum y valid_evidence.
+# ------------------------------------------------------------
+def sequel_block(session, row, observed, catalog, visited=()):
+    if catalog is None or row.series_id is None:
+        return None
+    def single(edges, kind):
+        found = {edge.get('thread_id') for edge in edges if isinstance(edge, dict) and edge.get('kind') == kind}
+        return next(iter(found)) if len(found) == 1 and type(next(iter(found))) is int else None
+    prequel = single(observed['relations'], 'precuela')
+    # La secuela del ancla puede ser la versión de otro fansub de este mismo hilo.
+    targets = {observed['thread_id']} | {edge.get('thread_id') for edge in observed['relations']
+        if isinstance(edge, dict) and edge.get('kind') == 'otros fansubs'}
+    count = observed.get('episode_count')
+    if prequel is None or type(count) is not int or count < 2 or len(visited) >= 16:
+        return None
+    blocks = series_blocks(catalog[1], catalog[2])
+    url = f'https://foro.unionfansub.com/showthread.php?tid={prequel}'
+    choices = {}
+    for anchor in session.exec(select(TorrentCache).where(TorrentCache.forum_url == url,
+            TorrentCache.series_id == row.series_id, TorrentCache.identification_status == 'ready',
+            TorrentCache.normalization_status == 'ready', TorrentCache.parsed_season > 0)
+            .order_by(TorrentCache.guid).limit(50)):
+        if anchor.guid == row.guid or anchor.guid in visited:
+            continue
+        source = observation(anchor)
+        if (not source or source['thread_id'] != prequel
+                or single(source['relations'], 'secuela') not in targets):
+            continue
+        if not valid_evidence(session, anchor, visited) or not anchor_video_coverage(anchor, catalog):
+            continue
+        start, end = anchor.covered_episode_start, anchor.covered_episode_end
+        index = None
+        for position, block in enumerate(blocks):
+            if block[0] != anchor.parsed_season:
+                continue
+            if (start, end) == block[1:3] or (start is None and end is None):
+                index = position  # sin rango: la temporada completa acaba en su último bloque
+        if index is None or index + 1 >= len(blocks):
+            return None
+        choices.setdefault(blocks[index + 1], anchor)
+    if len(choices) != 1:
+        return None
+    block, anchor = next(iter(choices.items()))
+    return (anchor, block) if block[3] == count else None
+
+
+# ------------------------------------------------------------
 # Una ficha es ancla de temporada solo con vídeos observados y cobertura propia
 # contrastada con su catálogo; audio-only, desconocidos, parciales y mixtos no
 # acreditan equivalencias. No cambia identidad/metadatos descriptivos ni hace red.
@@ -241,6 +327,11 @@ def anchors_for(session, row, observed, anchor_guid=None):
 # supere validación propia de archivos/cours. Guarda procedencia separada de
 # snapshot, sin copiar codecs/fansub/hash. No red; caller notifica tras commit.
 # La comprobación de precuela especial consulta únicamente hilos ya en caché.
+# La resolución propia recibe el año de la obra y los nombres de la serie como en
+# el worker: un especial heredado conserva su episodio S00 y una temporada lejos
+# del año de la obra no se hereda.
+# Usa: anchors_for, dated_first_season, sequel_block, season_resolution.resolve_season,
+# season_resolution.forum_work_year. La usan: identity_runner y forum_discovery.
 # ------------------------------------------------------------
 def apply_forum(engine, guid, *, anchor_guid=None):
     with catalog_session(engine, write=True) as session:
@@ -258,12 +349,14 @@ def apply_forum(engine, guid, *, anchor_guid=None):
             if row.normalization_source != 'manual':
                 row.normalization_status = 'pending'
                 row.parsed_season = -1
+                row.covered_episode_start = row.covered_episode_end = None
             session.add(row)
             session.flush()
         if row.normalization_source == 'manual':
             return False
         choice = anchors_for(session, row, observed, anchor_guid)
         inferred_identity = row.identification_status != 'ready'
+        block = None
         if choice:
             anchor, reason = choice
             if row.series_id and row.identification_status == 'ready' and row.series_id != anchor.series_id:
@@ -280,10 +373,15 @@ def apply_forum(engine, guid, *, anchor_guid=None):
             catalog = catalog_evidence(session, row.series_id)
             if not catalog:
                 return False
-            hint = dated_first_season(row, observed, catalog, session)
-            if hint is None:
-                return False
-            anchor, reason, source_token = row, 'foro_fecha_y_secuela_scoped', row_token(row)
+            hint, block = dated_first_season(row, observed, catalog, session), None
+            if hint is not None:
+                anchor, reason, source_token = row, 'foro_fecha_y_secuela_scoped', row_token(row)
+            else:
+                sequel = sequel_block(session, row, observed, catalog)
+                if sequel is None:
+                    return False
+                anchor, block = sequel
+                hint, reason, source_token = block[0], 'foro_secuela_por_bloques', row_token(anchor, decision=True)
         if not catalog:
             return False
         title = row.original_title or row.tracker_title or ''
@@ -294,7 +392,8 @@ def apply_forum(engine, guid, *, anchor_guid=None):
                 return False
             files = files_for(row)
             result = resolve_season(title, description, seasons=catalog[1], episodes=catalog[2],
-                aliases=catalog[3], files=files, hint=hint)
+                aliases=catalog[3], files=files, hint=hint, work_year=forum_work_year(row),
+                names=[catalog[0].title, *(catalog[0].aliases or ())])
             # Sin vídeos propios no publicamos una temporada de vídeo por herencia.
             regular, _, specials, _ = video_evidence(files)
             if not regular and not specials:
@@ -303,6 +402,8 @@ def apply_forum(engine, guid, *, anchor_guid=None):
             return False
         if result.number < 0:
             return False
+        if block is not None and (result.number, result.start, result.end) != block[:3]:
+            return False  # los archivos no cubren exactamente el bloque de la secuela
         if row.normalization_status == 'ready' and row.parsed_season >= 0:
             return False  # no sustituir decisiones independientes ni crear ciclos
         if inferred_identity:
@@ -314,7 +415,8 @@ def apply_forum(engine, guid, *, anchor_guid=None):
             return False
         apply_normalization_decision(session, guid, NormalizationDecision(
             normalized_title=release_title(title, canonical=catalog[0].title, season=result.number),
-            parsed_season=result.number, source='automatic'))
+            parsed_season=result.number, source='automatic',
+            covered_episode_start=result.start, covered_episode_end=result.end))
         session.refresh(row)
         record = session.get(TorrentForumEvidence, guid) or TorrentForumEvidence(torrent_guid=guid,
             anchor_guid=anchor.guid, series_id=catalog[0].id, source_token='', target_token='', catalog_token='', reason=reason)
@@ -328,8 +430,10 @@ def apply_forum(engine, guid, *, anchor_guid=None):
 
 
 # ------------------------------------------------------------
-# Vecinos cacheados del mismo hilo/grupo; máximo200GUIDs por señal. Sin HTTP,
-# solo identificadores. El grupo faltante lo descubre el job supervisado.
+# Vecinos cacheados del mismo hilo/grupo y de sus hilos de secuela (para que
+# el árbol de relaciones avance un eslabón cada vez que se acredita un ancla);
+# máximo200GUIDs por señal. Sin HTTP, solo identificadores. El grupo faltante
+# lo descubre el job supervisado.
 # ------------------------------------------------------------
 def related_guids(engine, guid):
     with catalog_session(engine) as session:
@@ -338,7 +442,8 @@ def related_guids(engine, guid):
         if not observed:
             return []
         tids = {observed['thread_id']} | {edge.get('thread_id') for edge in observed['relations']
-            if isinstance(edge, dict) and edge.get('kind') == 'otros fansubs' and type(edge.get('thread_id')) is int}
+            if isinstance(edge, dict) and edge.get('kind') in ('otros fansubs', 'secuela')
+            and type(edge.get('thread_id')) is int}
         return list(session.exec(select(TorrentCache.guid).where(TorrentCache.forum_url.in_(
             [f'https://foro.unionfansub.com/showthread.php?tid={tid}' for tid in tids])).limit(200)))
 
@@ -370,6 +475,7 @@ def revalidate_derived(engine):
                     row.normalization_status = 'pending'
                     row.normalization_next_retry_at = None
                     row.parsed_season = -1
+                    row.covered_episode_start = row.covered_episode_end = None
                 row.identity_input_revision += 1
                 session.add(row)
                 session.delete(evidence)

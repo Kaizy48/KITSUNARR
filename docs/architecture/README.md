@@ -67,12 +67,3 @@ Los locks, colas y pacing en RAM son por proceso. El despliegue previsto es
 **un proceso Uvicorn**. SQLite protege su transacción, pero no coordina los
 supervisores de varias réplicas.
 
-## Fronteras
-
-- Snapshot tracker, decisiones manuales y proyecciones tienen escritores distintos.
-- La biblioteca Sonarr es autoridad automática; lookup general queda para acciones
-  explícitas de metadatos.
-- El foro aporta evidencia invalidable. Secuela no significa temporada +1.
-- Éxito de transporte no acredita identidad ni cobertura de episodios.
-- Exportación, cachés de arte y telemetría no sustituyen una copia consistente de
-  la base de datos y su clave maestra.

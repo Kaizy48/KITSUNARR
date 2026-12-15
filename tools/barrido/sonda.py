@@ -9,6 +9,10 @@ from urllib.parse import parse_qs
 
 from core.app.logger import logger
 from main import app
+import bruto
+
+# Caché en bruto del tracker (si directo.py la activa por entorno): lee y rellena data/tracker-bruto.
+bruto.instalar()
 
 OUTPUT = Path(os.environ['KITSUNARR_BARRIDO_DIR'])
 ATTEMPT = contextvars.ContextVar('intento_barrido', default=None)
@@ -17,8 +21,16 @@ GUID_EVENT = re.compile(r'(Raspado obtenido|Raspado fallido|Ficha desde caché \
 NAMES = {'Raspado obtenido':'raspada', 'Raspado fallido':'fallida',
          'Ficha desde caché (sin nuevo raspado)':'cache', 'Ficha confirmada y worker avisado':'persistida',
          'Resultado Torznab emitido':'publicada'}
-PAGE = re.compile(r'Pagina \d+: filas=(\d+), aceptadas=(\d+), descartadas_prefiltro=(\d+)')
+# Línea INFO por página: filas, aceptadas y descartadas por el prefiltro.
+PAGE = re.compile(r'Página del tracker \|.*?\| filas=(\d+) \| aceptadas=(\d+) \| ya_vistas=\d+ \| descartadas=(\d+)')
+ALTERNATE = re.compile(r'Identidad por nombre alternativo \| guid=(UNF-\d+) \| origen=(\w+)')
 ACTIVE = OUTPUT / 'privado' / 'activa'
+
+# Los eventos por ficha (caché, persistida, publicada) son DEBUG: la sonda los necesita,
+# pero los handlers de consola y fichero siguen en INFO para no llenar el log de la campaña.
+for _handler in logger.handlers:
+    _handler.setLevel(logging.INFO)
+logger.setLevel(logging.DEBUG)
 
 
 # Añade una línea sin URLs ni claves al intento que originó el trabajo, incluso tras responder al HTTP.
@@ -39,6 +51,10 @@ class Observacion(logging.Handler):
                 registrar(NAMES[match[1]], match[2])
             elif page := PAGE.search(msg):
                 registrar('pagina', [int(n) for n in page.groups()])
+            elif alternate := ALTERNATE.search(msg):
+                registrar('nombre_alternativo', [alternate[1], alternate[2]])
+            elif 'Ninguna frase trajo fichas' in msg:
+                registrar('reserva_amplia', 1)
             elif 'Error buscando en el indexador' in msg:
                 registrar('error_indexador', 1)
 

@@ -1,4 +1,4 @@
-"""Rutas M2: ejecutar con DATA_DIR/SECRETS_DIR efímeros antes de importar."""
+"""Rutas del catálogo: ejecutar con DATA_DIR/SECRETS_DIR efímeros antes de importar."""
 
 import asyncio
 import json

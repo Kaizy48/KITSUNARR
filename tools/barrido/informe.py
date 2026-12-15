@@ -6,6 +6,7 @@ from collections import Counter
 from datetime import datetime, timezone
 
 from entorno import CATALOG_TABLES, copiar_tablas, guardar
+from reproducir import ajustar_esquema
 
 
 # Evalúa la decisión real de Sonarr para la S01 solicitada, independientemente del TVDB declarado en el XML.
@@ -35,10 +36,28 @@ def evidencia(path):
                     if event == 'pagina':
                         counts['filas_listado'] += value[0]
                         counts['descartes_prefiltro'] += value[2]
+                    elif event == 'nombre_alternativo':
+                        counts['nombre_alternativo_' + value[1]] += 1
                     elif event == 'respuesta':
                         counts['errores_http'] += int(value[0]>=400)
                         counts['respuestas_parciales'] += int(value[1])
     return guids,counts
+
+
+# Cuenta fichas distintas identificadas por nombre alternativo (título original del
+# foro o nombre de los vídeos) leyendo los logs de la campaña. El worker trabaja fuera
+# de la petición Torznab, así que estas líneas no entran en las trazas por intento.
+# Lee privado/procesos.log y privado/kits/kitsunarr.log*; devuelve Counter por origen.
+# Sin escritura. La usa generar.
+def identidades_alternativas(private):
+    import re
+    pattern = re.compile(r'Identidad por nombre alternativo \| guid=(UNF-\d+) \| origen=(\w+)')
+    found = set()
+    for path in [private/'procesos.log', *sorted((private/'kits').glob('kitsunarr.log*'))]:
+        if path.is_file():
+            with path.open(encoding='utf-8', errors='replace') as source:
+                found.update(match.groups() for match in map(pattern.search, source) if match)
+    return Counter(origin for _, origin in found)
 
 
 # Obtiene el mismo TVDB y temporada visibles en la WebUI, incluidos vínculos derivados del foro.
@@ -61,14 +80,31 @@ def proyecciones(db):
         engine.dispose()
 
 
+# Cuenta las equivalencias del foro por motivo en la SQLite portable (p. ej. foro_secuela_por_bloques,
+# que aporta el árbol de relaciones). Devuelve {'evidencias_foro': {motivo: n}}; una base
+# sin la tabla devuelve {}. Solo lectura. La usa: generar.
+def evidencias_foro(db):
+    import sqlite3
+    with sqlite3.connect(f'file:{db}?mode=ro', uri=True) as con:
+        try:
+            rows = con.execute('select reason, count(*) from torrent_forum_evidence group by reason').fetchall()
+        except sqlite3.OperationalError:
+            return {}
+    return {'evidencias_foro': dict(rows)}
+
+
 # Consolida solo decisiones terminadas, mantiene exclusiones/pendientes y genera una SQLite portable.
 # El caller serializa escrituras con el lock de la campaña. Los ficheros se reemplazan atómicamente.
+# Usa: copiar_tablas, proyecciones, reproducir.ajustar_esquema. La usan: directo.ejecutar y ejecutar.py.
 def generar(out):
     inventory = json.loads((out/'inventario.json').read_text())
     stage = out/'privado'/'copia-en-proceso.db'
     stage.unlink(missing_ok=True)
     copiar_tablas(out/'privado'/'kits'/'kitsunarr.db', stage, CATALOG_TABLES)
     stage.replace(out/'kitsunarr.db')
+    # Una campaña raspada con código anterior a un cambio de esquema se informa con el código actual:
+    # la copia portable (no la captura privada) recibe las columnas nullable nuevas.
+    ajustar_esquema(out/'kitsunarr.db')
     catalog = proyecciones(out/'kitsunarr.db')
     # El foro también raspa fichas. El catálogo empezó vacío; cada fila es un GUID
     # obtenido en esta ejecución. Un detalle obtenido que después falló al guardarse
@@ -143,6 +179,14 @@ def generar(out):
     ):
         summary[name] = dict(numerador=numerator, denominador=denominator,
                              porcentaje=round(100*numerator/denominator, 2) if denominator else None)
+    summary.update(evidencias_foro(out/'kitsunarr.db'))
+    totals = Counter()
+    for trace in (out/'trazas').glob('*.jsonl'):
+        totals.update(evidencia(trace)[1])
+    alternates = identidades_alternativas(out/'privado')
+    summary.update(paginas_listado=totals['pagina'], reservas_amplias=totals['reserva_amplia'],
+                   identidad_por_titulo_foro=max(totals['nombre_alternativo_foro'], alternates['foro']),
+                   identidad_por_archivos=max(totals['nombre_alternativo_archivos'], alternates['archivos']))
     summary['codigo_sha256'] = inventory.get('codigo_sha256')
     summary['version_sonarr'] = inventory.get('sonarr')
     summary['version_kitsunarr'] = inventory.get('kitsunarr')
@@ -166,6 +210,13 @@ def generar(out):
         value='sin denominador' if ratio['porcentaje'] is None else f"{ratio['porcentaje']:.2f} %"
         text.insert(2, f"**{label}** · {ratio['numerador']}/{ratio['denominador']} · {value}\n")
     text.insert(2,'Worker drenado.' if summary['worker_drenado'] else 'Corte provisional. Worker pendiente de drenaje.\n')
+    forum = summary.get('evidencias_foro', {})
+    text[text.index('## Motivos de rechazo'):text.index('## Motivos de rechazo')] = [
+        '## Búsqueda y foro (0.6.1)', '',
+        f"- Páginas de listado: {summary['paginas_listado']}; consultas que recurrieron al modo amplio: {summary['reservas_amplias']}.",
+        f"- Identidad por «Título original» del foro: {summary['identidad_por_titulo_foro']}; por nombre de los vídeos: {summary['identidad_por_archivos']}.",
+        f"- Temporada por el árbol de relaciones (foro_secuela_por_bloques): {forum.get('foro_secuela_por_bloques', 0)}.",
+        f"- Equivalencias del foro por motivo: {', '.join(f'{k}={v}' for k, v in sorted(forum.items())) or 'ninguna'}.", '']
     text.extend(f'- {message} ({n} releases)' for message,n in reasons.most_common(12))
     if not reasons:
         text.append('Todavía no hay rechazos registrados.')

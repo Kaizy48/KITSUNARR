@@ -72,7 +72,7 @@ IPv4/IPv6 y aviso; texto libre no reconocido puede seguir conteniendo informaci�
 sensible. La [exportación de eventos](../operations/logging.md) exige revisión
 manual antes de compartir.
 
-`ProxyHeadersMiddleware` confía actualmente en los proxies (`trusted_hosts="*"`),
+`ProxyHeadersMiddleware` confía en los proxies (`trusted_hosts="*"`),
 y el arranque local permite forwarded headers de cualquier origen. El perímetro
 de despliegue debe limitar quién puede acceder directamente al servicio. Esto no
 es una garantía de protección de un puerto expuesto públicamente.

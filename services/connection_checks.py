@@ -10,6 +10,7 @@ from sqlmodel import select
 from core.app.catalog_io import catalog_session
 from core.app.encrypt import decrypt_secret, encrypt_secret
 from core.app.indexers.manager import indexer_manager
+from core.app.indexers.availability import availability
 from core.app.logger import logger
 from core.database.models import IndexerConfig, SystemConfig
 from services.ai.runtime import load_config
@@ -60,6 +61,8 @@ def save_tracker_result(engine, snapshot, success, cookie):
 # Reutiliza test_connection/login del indexador, sin sesión SQLite en red.
 # No reintenta indefinidamente; máximo una renovación. Devuelve éxito o código
 # cerrado; desconocido/configuración modificada no cuenta como conexión válida.
+# Con el tracker caído (availability) no intenta renovar la sesión: la cookie no
+# es el problema y el login solo añadiría peticiones a un servidor caído.
 # ------------------------------------------------------------
 async def check_trackers(engine, rows):
     if not rows:
@@ -73,12 +76,15 @@ async def check_trackers(engine, rows):
         cookie = decrypt_secret(row['cookie_string']) if row['cookie_string'] else ''
         ok = await instance.test_connection(cookie)
         renewed = None
-        if not ok and row['auth_type'] == 'login' and row['username'] and row['password']:
+        down = availability.is_down(row['identifier'])
+        if not ok and not down and row['auth_type'] == 'login' and row['username'] and row['password']:
             renewed = await instance.login(row['username'], decrypt_secret(row['password']))
             if renewed:
                 ok = await instance.test_connection(renewed)
         unchanged = await database_call(save_tracker_result, engine, row, ok, renewed)
         success = success and ok and unchanged
+    if not success and any(availability.is_down(row['identifier']) for row in rows):
+        return {'success': False, 'code': 'tracker_unavailable'}
     return {'success': bool(success), 'code': 'ok' if success else 'tracker_failed'}
 
 

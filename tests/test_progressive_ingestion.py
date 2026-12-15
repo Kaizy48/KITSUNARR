@@ -50,6 +50,10 @@ class ProgressiveIngestionTests(unittest.IsolatedAsyncioTestCase):
             session.commit()
         for module in (union, torznab, ui):
             self.enterContext(patch.object(module, 'engine', self.engine))
+        # Estado de disponibilidad propio: un 5xx simulado no debe pausar otras pruebas.
+        from core.app.indexers.availability import availability
+        self.availability = availability
+        self.enterContext(patch.object(availability, 'state', {}))
         self.indexer = union.UnionFansubIndexer()
         self.context = SearchContext(text=TITLE, tracker_query=TITLE)
         self.calls = []
@@ -150,6 +154,7 @@ class ProgressiveIngestionTests(unittest.IsolatedAsyncioTestCase):
     async def test_both_endpoints_commit_before_next_page_and_keep_partial(self):
         for interactive, module in ((False, torznab), (True, ui)):
             with self.subTest(interactive=interactive):
+                self.availability.state.clear()
                 self.page_count, self.fail_page = 2, 1
                 # ------------------------------------------------------------
                 # Segundo listado solo puede abrirse después del commit/wake.

@@ -1,5 +1,6 @@
 """Regresiones de raíces, evidencia de temporada y relaciones sin rastreo."""
 
+from datetime import datetime
 import json
 from pathlib import Path
 import tempfile
@@ -102,15 +103,19 @@ class SeasonRulesTests(unittest.TestCase):
         self.assertTrue(normalize_release('Anime S01-S03').needs_review)
 
     # ------------------------------------------------------------
-    # Única S01 con13vídeos permite Campione; S00 no impide episodios normales,
-    # pero ausencia de vídeos o cantidad incompatible no inventa la temporada.
+    # Única S01 con 13 vídeos acredita la temporada; S00 no impide episodios normales,
+    # pero ausencia de vídeos o cantidad incompatible no inventa la temporada. El
+    # audio externo hereda temporada descriptiva con motivo audio_*.
     # ------------------------------------------------------------
     def test_single_season_and_media_count(self):
         for known in ([1], [0, 1]):
             result = resolve_season('Campione!', '', seasons=known, episodes=episodes({1: 13, 0: 2}), files=files(13))
             self.assertEqual(result.number, 1)
-        for observed in (None, [], files(12), files(13, extension='mka')):
+        for observed in (None, [], files(12)):
             self.assertEqual(resolve_season('Campione!', '', seasons=[1], episodes=episodes({1: 13}), files=observed).number, -1)
+        # Audio externo: hereda la temporada solo para mostrarla; Torznab no lo publica.
+        audio = resolve_season('Campione!', '', seasons=[1], episodes=episodes({1: 13}), files=files(13, extension='mka'))
+        self.assertEqual((audio.number, audio.videos, audio.reason), (1, 0, 'audio_unica_temporada_y_archivos_compatibles'))
 
     # ------------------------------------------------------------
     # Dos temporadas de12no se distinguen por cantidad; ordinal/archivo/alias
@@ -143,7 +148,7 @@ class SeasonRulesTests(unittest.TestCase):
             self.assertEqual(resolve_season('Anime', '', files=ambiguous, **catalog).number, -1)
 
     # ------------------------------------------------------------
-    # GATE2no tiene equivalencia scene2en catálogo real; ReZeroPart2es parcial.
+    # Una «2nd Season» sin equivalencia scene 2 se revisa; un «Part 2» es parcial.
     # Nunca se anuncia una temporada completa por una tolerancia ciega de archivos.
     # ------------------------------------------------------------
     def test_gate_and_partial_cours_are_reviewed(self):
@@ -158,17 +163,198 @@ class SeasonRulesTests(unittest.TestCase):
                          (-1, 'parte_sin_archivos_verificables'))
 
     # ------------------------------------------------------------
-    # OP/EDse reconocen por nombre; vídeos desconocidos sobrantes y OVA/23β
-    # no se ignoran como si fuesen extras cosméticos. No mezcla S00conS01.
+    # OP/EDse reconocen por nombre; un vídeo desconocido sobrante no se ignora.
+    # Modelo híbrido: S01 completa más OVA/23β marcados acredita S01 sin contar
+    # los especiales; con S01 incompleta o título de OVA sigue siendo mixto.
     # ------------------------------------------------------------
     def test_extras_and_mixed_specials(self):
         catalog = dict(seasons=[0, 1], episodes=episodes({1: 12, 0: 2}))
         result = resolve_season('Anime S01', '', files=files(12, extras=['NCOP.mkv', 'NCED.mp4', 'sub.ass']), **catalog)
         self.assertEqual((result.number, result.extras), (1, 2))
-        for extra in ('unknown.mkv', 'Anime OVA.mkv', 'Anime 23 β.mkv'):
+        # Un vídeo sobrante sin número de la temporada se admite como extra si
+        # los numerados la cubren exactamente; más sobrantes que media temporada no.
+        result = resolve_season('Anime S01', '', files=files(12, extras=['unknown.mkv']), **catalog)
+        self.assertEqual((result.number, result.reason), (1, 'temporada_con_extras'))
+        crowded = files(12, extras=[f'unknown {letter}.mkv' for letter in 'abcdefg'])
+        result = resolve_season('Anime S01', '', files=crowded, **catalog)
+        self.assertEqual(result.number, -1)
+        self.assertTrue(result.review)
+        # «SPnn» y «NN OVA» son especiales: la temporada completa los admite como híbrido.
+        sp = files(12, extras=['Anime - 13 OVA.mkv', 'Anime - SP01.mkv', 'Anime - SP02.mkv'])
+        result = resolve_season('Anime S01', '', files=sp, **catalog)
+        self.assertEqual((result.number, result.reason), (1, 'temporada_con_especiales'))
+        for extra in ('Anime OVA.mkv', 'Anime 23 β.mkv'):
             result = resolve_season('Anime S01', '', files=files(12, extras=[extra]), **catalog)
-            self.assertEqual(result.number, -1)
+            self.assertEqual((result.number, result.reason, result.review), (1, 'temporada_con_especiales', False))
+            self.assertEqual(result.videos, 13)
+            result = resolve_season('Anime S01', '', files=files(11, extras=[extra]), **catalog)
+            self.assertEqual((result.number, result.reason), (-1, 'conflicto_o_contenido_mixto'))
+            result = resolve_season('Anime OVA', '', files=files(12, extras=[extra]), **catalog)
+            self.assertEqual((result.number, result.reason), (-1, 'conflicto_o_contenido_mixto'))
             self.assertTrue(result.review)
+        unique = resolve_season('Anime', '', files=files(12, prefix='[G] Anime - ', extras=['[G] Anime - OVA 01.mkv']), **catalog)
+        self.assertEqual((unique.number, unique.reason), (1, 'temporada_con_especiales'))
+
+    # ------------------------------------------------------------
+    # Un SxxExx con temporada positiva es episodio regular aunque su título diga
+    # «especiales». Un único 00 inicial de un pack 00–NN es un extra especial: no
+    # cuenta para la cobertura.
+    # ------------------------------------------------------------
+    def test_explicit_episodes_and_episode_zero(self):
+        catalog = dict(seasons=[0, 1, 2, 3], episodes=episodes({0: 3, 1: 13, 2: 25, 3: 25}))
+        names = [dict(path=f'MHA S03E{n:02d} – Título.mkv') for n in range(1, 26)]
+        names[13] = dict(path='MHA S03E14 – Hagan ataques especiales.mkv')
+        found = resolve_season('MHA Tercera Temporada', '', files=names, **catalog)
+        self.assertEqual((found.number, found.reason), (3, 'evidencia_contrastada'))
+        zero = [dict(path=f'MHA S2 - {n:02d} - [G].mkv') for n in range(0, 26)]
+        found = resolve_season('MHA - Temporada 2', '', files=zero, **catalog)
+        self.assertEqual((found.number, found.reason, found.videos), (2, 'temporada_con_especiales', 26))
+        self.assertEqual(resolve_season('MHA - Temporada 2', '', files=zero[:25], **catalog).number, -1)
+        # Dos versiones del 00 son extras sin número de la temporada: 01–25 la cubren entera.
+        double = zero + [dict(path='MHA S2 - 00v2 - [G].mkv')]
+        found = resolve_season('MHA - Temporada 2', '', files=double, **catalog)
+        self.assertEqual((found.number, found.reason, found.start), (2, 'temporada_con_extras', None))
+
+    # ------------------------------------------------------------
+    # Sin otra evidencia, la fecha de la ficha descarta temporadas aún no emitidas
+    # (ficha de 2023 con 12 vídeos y S2 de 2025).
+    # Con dos temporadas emitidas, sin fecha o sin fechas de catálogo se abstiene.
+    # ------------------------------------------------------------
+    def test_publication_date_limits_aired_seasons(self):
+        rows = episodes({1: 12, 2: 12})
+        for row in rows:
+            row['air_date'] = '2023-10-0%d' % (row['episode_number'] % 9 + 1) if row['season_number'] == 1 else '2025-01-10'
+        catalog = dict(seasons=[0, 1, 2], episodes=rows)
+        observed = files(12, prefix='[G] Hyakkano - ')
+        found = resolve_season('Hyakkano', '', files=observed, published=datetime(2023, 12, 24), **catalog)
+        self.assertEqual((found.number, found.reason), (1, 'unica_temporada_emitida_al_publicar'))
+        for published in (None, datetime(2025, 6, 1)):
+            self.assertEqual(resolve_season('Hyakkano', '', files=observed, published=published, **catalog).number, -1)
+        self.assertEqual(resolve_season('Hyakkano', '', files=observed[:11], published=datetime(2023, 12, 24), **catalog).number, -1)
+        rows[-1]['air_date'] = None
+        self.assertEqual(resolve_season('Hyakkano', '', files=observed, published=datetime(2023, 12, 24), **catalog).number, -1)
+
+    # ------------------------------------------------------------
+    # Año de la obra del foro (obra de 2017 con S2/S3
+    # posteriores): elige la única temporada estrenada ese año si los vídeos la
+    # cubren completa. Dos estrenos el mismo año o cobertura parcial se abstienen.
+    # ------------------------------------------------------------
+    def test_work_year_selects_unique_season(self):
+        rows = episodes({1: 12, 2: 13, 3: 12})
+        years = {1: '2017-07-%02d', 2: '2022-07-%02d', 3: '2024-01-%02d'}
+        for row in rows:
+            row['air_date'] = years[row['season_number']] % row['episode_number']
+        catalog = dict(seasons=[0, 1, 2, 3], episodes=rows)
+        observed = files(12, prefix='[G] Youkoso - ')
+        found = resolve_season('Classroom of the Elite', '', files=observed, work_year=2017, **catalog)
+        self.assertEqual((found.number, found.reason), (1, 'temporada_por_ano_de_obra'))
+        self.assertEqual(resolve_season('Classroom', '', files=observed, work_year=2024, **catalog).number, 3)
+        for year, observed_files in ((2022, observed), (2017, observed[:11]), (None, observed), (1500, observed)):
+            self.assertEqual(resolve_season('Classroom', '', files=observed_files, work_year=year, **catalog).number, -1)
+        for row in rows:
+            if row['season_number'] == 3:
+                row['air_date'] = '2017-10-%02d' % row['episode_number']
+        self.assertEqual(resolve_season('Classroom', '', files=observed, work_year=2017, **catalog).number, -1)
+
+    # ------------------------------------------------------------
+    # Partes de temporada: un pack que coincide exactamente con un bloque de emisión
+    # (marcas finaleType) acredita temporada + rango, con temporada declarada o, sin
+    # ella, si el título es el nombre exacto de la serie. «Part N» numerado desde 1 se
+    # traduce al bloque N. Sin marcas intermedias, con subtítulo propio, con números
+    # que forman otra temporada completa o con bloques ambiguos se abstiene.
+    # ------------------------------------------------------------
+    def test_season_parts_follow_finale_blocks(self):
+        rows = episodes({1: 12, 2: 24})
+        for row in rows:
+            if (row['season_number'], row['episode_number']) in ((1, 12), (2, 12), (2, 24)):
+                row['finale_type'] = 'season' if row['episode_number'] != 12 or row['season_number'] == 1 else 'midseason'
+        catalog = dict(seasons=[1, 2], episodes=rows)
+        second = [dict(path=f'[G] Anime S2 - {n:02d}.mkv') for n in range(13, 25)]
+        found = resolve_season('Anime Season 2', '', files=second, **catalog)
+        self.assertEqual((found.number, found.start, found.end, found.reason), (2, 13, 24, 'parte_de_temporada'))
+        restarted = files(12, prefix='[G] Anime S2 Part 2 - ')
+        found = resolve_season('Anime Season 2 Part 2', '', files=restarted, **catalog)
+        self.assertEqual((found.number, found.start, found.end), (2, 13, 24))
+        found = resolve_season('Anime Season 2 Part 1', '', files=files(12, prefix='[G] Anime - '), **catalog)
+        self.assertEqual((found.number, found.start, found.end), (2, 1, 12))
+        self.assertEqual(resolve_season('Anime Season 2 Part 3', '', files=restarted, **catalog).number, -1)
+        undeclared = resolve_season('Anime', '', files=second, names=['Anime'], **catalog)
+        self.assertEqual((undeclared.number, undeclared.start, undeclared.reason), (2, 13, 'parte_por_bloque_unico'))
+        self.assertEqual(resolve_season('Anime: Director Cut', '', files=second, names=['Anime'], **catalog).number, -1)
+        self.assertEqual(resolve_season('Anime', '', files=second, **catalog).number, -1)
+        # 1..12 es S1 completa: no se interpreta como primera parte de S2.
+        self.assertEqual(resolve_season('Anime', '', files=files(12), names=['Anime'], **catalog).start, None)
+        plain = dict(seasons=[1, 2], episodes=episodes({1: 12, 2: 24}))
+        # Sin bloque que lo respalde, un pack parcial con temporada solo declarada no se publica:
+        # la temporada del fansub puede no ser la de Sonarr.
+        self.assertEqual(resolve_season('Anime Season 2', '', files=second, **plain).number, -1)
+        self.assertEqual(resolve_season('Anime Season 2', '', files=second[:-1], **catalog).number, -1)
+
+    # ------------------------------------------------------------
+    # Temporada 2 del fansub cuando Sonarr emite los dos cours bajo S01: se acredita como
+    # el bloque 2 de S01 si los vídeos coinciden con él (absoluta 13..24 o reiniciada
+    # 1..12), también con «Part 2» coherente. Sin marcas, con otro número de vídeos o con
+    # una parte distinta sigue sin equivalencia.
+    # ------------------------------------------------------------
+    def test_fansub_season_maps_to_sonarr_cour(self):
+        rows = episodes({1: 24})
+        for row in rows:
+            if row['episode_number'] in (12, 24):
+                row['finale_type'] = 'midseason' if row['episode_number'] == 12 else 'series'
+        catalog = dict(seasons=[1], episodes=rows)
+        second = [dict(path=f'[G] Anime - {n:02d}.mkv') for n in range(13, 25)]
+        for observed in (second, files(12, prefix='[G] Anime - ')):
+            found = resolve_season('Anime 2nd Season', '', files=observed, **catalog)
+            self.assertEqual((found.number, found.start, found.end, found.reason),
+                             (1, 13, 24, 'temporada_del_fansub_como_parte'))
+        self.assertEqual(resolve_season('Anime 2nd Season', '', files=second[:-1], **catalog).reason,
+                         'numeracion_sin_equivalencia')
+        self.assertEqual(resolve_season('Anime 3rd Season', '', files=second, **catalog).number, -1)
+        self.assertEqual(resolve_season('Anime 2nd Season Part 3', '', files=second, **catalog).number, -1)
+        self.assertEqual(resolve_season('Anime Part 2', 'Segunda temporada.', files=second, **catalog).start, 13)
+        plain = dict(seasons=[1], episodes=episodes({1: 24}))
+        self.assertEqual(resolve_season('Anime 2nd Season', '', files=second, **plain).number, -1)
+
+    # ------------------------------------------------------------
+    # Especial de un vídeo con episodio S00 concreto: por el título distintivo del episodio
+    # (sin nombre de serie ni «Movie/OVA») en el título o el archivo, o por S00Exx explícito
+    # que exista. Títulos genéricos, varias coincidencias sin una más específica, vías que
+    # discrepan o packs de varios vídeos quedan como S00 sin episodio (no publicable).
+    # ------------------------------------------------------------
+    def test_special_episode_matches_catalog(self):
+        rows = episodes({1: 12})
+        for number, label in enumerate(('Memories in the Rain', 'Anime the Movie: The Lost Tower',
+                                        'The Lost Tower - Theater Manners', 'Movie', 'Hero Notebook'), 1):
+            rows.append(dict(season_number=0, episode_number=number, scene_season_number=0, title=label))
+        catalog = dict(seasons=[0, 1], episodes=rows, names=['Anime'])
+        found = resolve_season('Anime: Memories in the Rain', '', files=files(1, prefix='Anime OVA '), **catalog)
+        self.assertEqual((found.number, found.start, found.end, found.reason), (0, 1, 1, 'especial_con_episodio'))
+        movie = resolve_season('Anime Movie 4 - The Lost Tower', '', files=[dict(path='[G] Anime Movie.mkv')], **catalog)
+        self.assertEqual((movie.number, movie.start), (0, 2))
+        both = resolve_season('Anime Movie', '', files=[dict(path='The Lost Tower - Theater Manners.mkv')], **catalog)
+        self.assertEqual(both.start, 3)
+        self.assertEqual(resolve_season('Anime OVA', '', files=[dict(path='Anime - S00E05.mkv')], **catalog).start, 5)
+        for title, path in (('Anime Movie', 'Anime Movie.mkv'), ('Anime OVA 2', 'Anime OVA 2.mkv'),
+                            ('Anime OVA: Memories in the Rain', 'Anime S00E05.mkv'),
+                            ('Anime OVA', 'Anime S00E09.mkv')):
+            found = resolve_season(title, '', files=[dict(path=path)], **catalog)
+            self.assertEqual((found.number, found.start, found.reason), (0, None, 'especial_catalogado'))
+        pack = resolve_season('Anime: Memories in the Rain', '', files=files(2, prefix='Anime OVA '), **catalog)
+        self.assertEqual((pack.number, pack.start), (0, None))
+
+    # ------------------------------------------------------------
+    # Audio externo: sus pistas se resuelven como vídeos (una por episodio aunque haya
+    # varios idiomas) para mostrar la temporada; el motivo lleva prefijo audio_ y el
+    # recuento de vídeos es 0. Torznab no publica audio (contrato aparte).
+    # ------------------------------------------------------------
+    def test_external_audio_inherits_season_for_display(self):
+        catalog = dict(seasons=[1, 2], episodes=episodes({1: 12, 2: 12}))
+        tracks = [dict(path=f'Anime S2 - {n:02d} [{lang}].mka') for n in range(1, 13) for lang in ('lat', 'cas')]
+        found = resolve_season('Anime 2nd Season [Audio latino]', '', files=tracks + [dict(path='leeme.txt')], **catalog)
+        self.assertEqual((found.number, found.videos, found.reason[:6]), (2, 0, 'audio_'))
+        self.assertTrue(resolve_season('Anime [Audio]', '', files=tracks[:3], **catalog).number < 0)
+        regional = [dict(path=f'[G] Anime - {n:02d} [ABCD1234].{lang}.m4a') for n in range(1, 13) for lang in ('es-419', 'es-ES')]
+        self.assertEqual(resolve_season('Anime 2nd Season [Audios]', '', files=regional, **catalog).number, 2)
 
     # ------------------------------------------------------------
     # Especiales requieren catálogo; S00admite subconjunto de especiales sin
@@ -195,6 +381,38 @@ class SeasonRulesTests(unittest.TestCase):
         for observed in ({}, [dict(path=5)], files(5001)):
             with self.assertRaises(ValueError):
                 resolve_season('Anime', '', files=observed, **catalog)
+
+    # ------------------------------------------------------------
+    # Notación NxNN (1x01–1x13) acredita la temporada del
+    # archivo; resoluciones como 1920x1080 no cuentan. Sigue exigiendo la
+    # cantidad y la numeración del catálogo. Puro, sin I/O.
+    # ------------------------------------------------------------
+    def test_cross_notation_files(self):
+        catalog = dict(seasons=[0, 1, 2, 3], episodes=episodes({0: 4, 1: 13, 2: 12, 3: 16}))
+        found = resolve_season('Arifureta', '', files=files(13, prefix='Arifureta 1x'), **catalog)
+        self.assertEqual((found.number, found.reason), (1, 'evidencia_contrastada'))
+        self.assertEqual(resolve_season('Arifureta', '', files=files(12, prefix='Arifureta 1x'), **catalog).number, -1)
+        self.assertEqual(resolve_season('Arifureta', '', files=files(12, prefix='Arifureta 2x'), **catalog).number, 2)
+        resolution = [dict(path=f'Anime - {n:02d} [1920x1080].mkv') for n in range(1, 14)]
+        self.assertEqual(resolve_season('Anime', '', files=resolution, **catalog).number, -1)
+        mixed = files(1, prefix='Anime 1x') + files(1, prefix='Anime 2x')
+        self.assertTrue(resolve_season('Anime', '', files=mixed, **catalog).review)
+
+    # ------------------------------------------------------------
+    # Decoraciones técnicas entre paréntesis o corchetes no aportan episodio
+    # (`- 01 (EAC3 2.0)`). Un `[01]` como única cifra
+    # sigue contando y los duplicados reales continúan rechazándose.
+    # ------------------------------------------------------------
+    def test_decorations_do_not_fabricate_episode_numbers(self):
+        catalog = dict(seasons=[0, 1], episodes=episodes({1: 12, 0: 1}))
+        observed = [dict(path=f'[Erai-raws] Failure Frame - {n:02d}{" (EAC3 2.0)" if n < 3 else ""} [1080p][Multiple Subtitle].mkv')
+                    for n in range(1, 13)]
+        found = resolve_season('Failure Frame', '', files=observed, **catalog)
+        self.assertEqual((found.number, found.reason), (1, 'unica_temporada_y_archivos_compatibles'))
+        bracketed = [dict(path=f'[Group] Anime [{n:02d}].mkv') for n in range(1, 13)]
+        self.assertEqual(resolve_season('Anime', '', files=bracketed, **catalog).number, 1)
+        duplicated = observed[:11] + [dict(path='[Erai-raws] Failure Frame - 01v2 [1080p].mkv')]
+        self.assertEqual(resolve_season('Failure Frame', '', files=duplicated, **catalog).number, -1)
 
 
 class ForumObservationTests(unittest.TestCase):
@@ -439,3 +657,98 @@ class ForumFetchTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(observation['relations']), 2)
             self.assertEqual(get.await_count, 1)
             self.assertIsNone(await indexer.get_poster(url, 'fake-cookie', client=client, source_guid='999'))
+
+
+class LaxerCoverageTests(unittest.TestCase):
+    # ------------------------------------------------------------
+    # Un episodio «N.5» es un resumen (especial) y no rompe la parte de
+    # temporada; un arco con numeración absoluta que cae entero en una temporada se
+    # publica como rango, y el rango declarado en el título debe coincidir.
+    # ------------------------------------------------------------
+    def test_half_episode_and_absolute_arc(self):
+        rows = episodes({1: 23})
+        for row in rows:
+            row['absolute_number'] = row['episode_number']
+            if row['episode_number'] in (11, 23):
+                row['finale_type'] = 'midseason' if row['episode_number'] == 11 else 'season'
+        catalog = dict(seasons=[1], episodes=rows)
+        second = [dict(path=f'Anime - {n:02d} [1080p].mkv') for n in range(12, 24)] + [dict(path='Anime - 17.5 [1080p].mkv')]
+        found = resolve_season('Anime Part 2', '', files=second, names=['Anime'], **catalog)
+        self.assertEqual((found.number, found.start, found.end, found.reason), (1, 12, 23, 'temporada_con_especiales'))
+        long_rows = episodes({1: 30, 2: 40})
+        for row in long_rows:
+            row['absolute_number'] = row['episode_number'] + (30 if row['season_number'] == 2 else 0)
+        catalog = dict(seasons=[1, 2], episodes=long_rows)
+        arc = [dict(path=f'Anime - {n:03d} - [G].mkv') for n in range(35, 46)]
+        found = resolve_season('Anime - Arco 03 [035-045]', '', files=arc, names=['Anime'], **catalog)
+        self.assertEqual((found.number, found.start, found.end, found.reason), (2, 5, 15, 'arco_por_rango'))
+        self.assertEqual(resolve_season('Anime - Arco 03 [035-046]', '', files=arc, names=['Anime'], **catalog).number, -1)
+        self.assertEqual(resolve_season('Otra Cosa - Arco 03', '', files=arc, names=['Anime'], **catalog).number, -1)
+        crossing = [dict(path=f'Anime - {n:03d}.mkv') for n in range(25, 36)]
+        self.assertEqual(resolve_season('Anime - Arco 02', '', files=crossing, names=['Anime'], **catalog).number, -1)
+        ambiguous = [dict(path=f'Anime - {n:02d}.mkv') for n in range(1, 13)]
+        self.assertEqual(resolve_season('Anime', '', files=ambiguous, names=['Anime'], **catalog).number, -1)
+
+    # ------------------------------------------------------------
+    # Hilo raíz del árbol del foro acredita S1 (o su primer bloque) si el año
+    # de la obra coincide con el estreno de S1 y el título no declara temporada; con
+    # año lejano o ausente, o sin raíz, se abstiene.
+    # ------------------------------------------------------------
+    def test_forum_root_first_season(self):
+        rows = episodes({1: 25, 2: 12})
+        for row in rows:
+            row['air_date'] = '2022-04-09' if row['season_number'] == 1 else '2023-10-07'
+            if row['season_number'] == 1 and row['episode_number'] in (12, 25):
+                row['finale_type'] = 'midseason' if row['episode_number'] == 12 else 'season'
+        catalog = dict(seasons=[1, 2], episodes=rows)
+        found = resolve_season('Anime', '', files=files(12), forum_root=True, work_year=2022, **catalog)
+        self.assertEqual((found.number, found.start, found.end, found.reason), (1, 1, 12, 'foro_raiz_del_arbol'))
+        full = resolve_season('Anime', '', files=files(25, extras=['Anime NCOP.mkv']), forum_root=True,
+                              work_year=2022, **catalog)
+        self.assertEqual((full.number, full.start), (1, None))
+        # Un spin-off corto bajo la raíz (2 vídeos) no es un rango de S1.
+        self.assertEqual(resolve_season('Anime-tan', '', files=files(2), forum_root=True, work_year=2022,
+                                        **catalog).number, -1)
+        # Cour reiniciado sin «Parte N» más un especial: ambiguo, no se publica.
+        restarted = [dict(path=f'Anime S2 - {n:02d}.mkv') for n in range(1, 7)] + [dict(path='Anime S2 - 01.5.mkv')]
+        rows2 = episodes({1: 12, 2: 12})
+        for row in rows2:
+            if row['season_number'] == 2 and row['episode_number'] in (6, 12):
+                row['finale_type'] = 'midseason' if row['episode_number'] == 6 else 'season'
+        self.assertEqual(resolve_season('Anime Season 2', '', files=restarted, seasons=[1, 2], episodes=rows2).number, -1)
+        for root, year in ((False, 2022), (True, 2025), (True, None)):
+            self.assertEqual(resolve_season('Anime', '', files=files(12), forum_root=root, work_year=year,
+                                            **catalog).number, -1)
+        # La temporada declarada en el título manda sobre la raíz del foro.
+        declared = resolve_season('Anime 2nd Season', '', files=files(12), forum_root=True, work_year=2022, **catalog)
+        self.assertEqual((declared.number, declared.reason), (2, 'evidencia_contrastada'))
+
+    # ------------------------------------------------------------
+    # Un vídeo único sin marca de especial se publica como el episodio S00 cuyo
+    # título nombra; sin coincidencia sigue sin temporada.
+    # ------------------------------------------------------------
+    def test_single_video_named_special(self):
+        rows = episodes({1: 12, 0: 2})
+        rows[-2]['title'], rows[-1]['title'] = 'Road to Hero', 'Otra Historia Distinta'
+        catalog = dict(seasons=[0, 1], episodes=rows)
+        found = resolve_season('Anime: Road to Hero', '', files=[dict(path='Anime - Road to Hero [BD].mkv')],
+                               names=['Anime'], **catalog)
+        self.assertEqual((found.number, found.start, found.reason), (0, 1, 'especial_con_episodio'))
+        other = resolve_season('Anime: Una Película Nueva', '', files=[dict(path='Anime - Nueva [BD].mkv')],
+                               names=['Anime'], **catalog)
+        self.assertEqual(other.number, -1)
+
+    # ------------------------------------------------------------
+    # Una temporada emitida lejos del año de la obra del foro no se acredita
+    # (spin-off con su propia S01 del mismo tamaño); dentro de ±1 año sí.
+    # ------------------------------------------------------------
+    def test_work_year_far_from_season_is_rejected(self):
+        rows = episodes({1: 13, 2: 25})
+        for row in rows:
+            row['air_date'] = '2016-04-03' if row['season_number'] == 1 else '2017-04-01'
+        catalog = dict(seasons=[1, 2], episodes=rows)
+        spin = [dict(path=f'Anime.Spin.S01E{n:02d}.mkv') for n in range(1, 14)]
+        found = resolve_season('Anime: Spin', '', files=spin, work_year=2025, **catalog)
+        self.assertEqual((found.number, found.reason), (-1, 'año_de_obra_incompatible'))
+        self.assertEqual(resolve_season('Anime', '', files=spin, work_year=2017, **catalog).number, 1)
+        self.assertEqual(resolve_season('Anime', '', files=spin, **catalog).number, 1)

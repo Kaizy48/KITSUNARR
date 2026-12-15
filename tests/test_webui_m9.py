@@ -1,4 +1,4 @@
-"""Contratos M9 aislados: diagnóstico, biblioteca, rutas y UI neutral."""
+"""Contratos WebUI aislados: diagnóstico, biblioteca, rutas y UI neutral."""
 
 import shutil
 

@@ -1,4 +1,4 @@
-"""M4: catálogo/episodios/lifecycle con SQLite efímera y Sonarr simulado."""
+"""Catálogo Sonarr: episodios/lifecycle con SQLite efímera y Sonarr simulado."""
 
 import asyncio
 import json
@@ -37,7 +37,7 @@ class JsonStream(httpx.AsyncByteStream):
         self.payload = json.dumps(value).encode()
 
     # ------------------------------------------------------------
-    # Entrega un chunk al consumidor raw de M3; no requiere cierre adicional.
+    # Entrega un chunk al consumidor raw del cliente; no requiere cierre adicional.
     # ------------------------------------------------------------
     async def __aiter__(self):
         yield self.payload
@@ -57,7 +57,7 @@ def series(tvdb_id=101, sonarr_id=7, title="Serie de prueba"):
 
 # ------------------------------------------------------------
 # Episodio sintético: cero conserva especial, IDs distinguen Sonarr y TVDB.
-# Sin I/O; DTO M3 convierte después a PK local de la serie en persistencia.
+# Sin I/O; DTO convierte después a PK local de la serie en persistencia.
 # ------------------------------------------------------------
 def episode(sonarr_id=7, episode_id=70, number=0):
     return SonarrEpisode(sonarr_series_id=sonarr_id, sonarr_episode_id=episode_id,
@@ -138,7 +138,8 @@ class SonarrCatalogTests(unittest.IsolatedAsyncioTestCase):
         self.remote.get_episodes.assert_awaited_once()
 
     # ------------------------------------------------------------
-    # Temporadas por año atraviesan M3 → SQL M1 → export/import M2 sin truncarse.
+    # Temporadas por año atraviesan cliente → SQL → export/import sin truncarse.
+    # También viajan la marca finale_type del episodio y el rango cubierto de la ficha.
     # DB nueva efímera; verifica también la temporada de escena y la decisión
     # manual del torrent, sin modificar catálogo/configuración del usuario.
     # ------------------------------------------------------------
@@ -147,6 +148,7 @@ class SonarrCatalogTests(unittest.IsolatedAsyncioTestCase):
         item.seasons.append(SonarrSeason(season_number=2016))
         ep = episode()
         ep.season_number = ep.scene_season_number = 2016
+        ep.finale_type = "midseason"
         self.remote.get_series_by_tvdb_id.return_value = item
         self.remote.get_series.return_value = item
         self.remote.get_episodes.return_value = [ep]
@@ -154,7 +156,8 @@ class SonarrCatalogTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["episodes"][0]["season_number"], 2016)
         with catalog_session(self.engine, write=True) as session:
             session.add(TorrentCache(guid="UNF-year", original_title="Year", enriched_title="Year",
-                                    parsed_season=2016, series_id=row["id"], identity_source="manual"))
+                                    parsed_season=2016, series_id=row["id"], identity_source="manual",
+                                    covered_episode_start=1, covered_episode_end=12))
         raw = export_catalog(self.engine)
         with tempfile.TemporaryDirectory(prefix="kitsunarr-m4-year-") as directory:
             target = create_sqlite_engine(Path(directory) / "new.db", enforce_foreign_keys=True)
@@ -165,7 +168,10 @@ class SonarrCatalogTests(unittest.IsolatedAsyncioTestCase):
                 with Session(target) as session:
                     restored = session.exec(select(Episode)).one()
                     self.assertEqual((restored.season_number, restored.scene_season_number), (2016, 2016))
-                    self.assertEqual(session.get(TorrentCache, "UNF-year").parsed_season, 2016)
+                    self.assertEqual(restored.finale_type, "midseason")
+                    imported = session.get(TorrentCache, "UNF-year")
+                    self.assertEqual((imported.parsed_season, imported.covered_episode_start,
+                                      imported.covered_episode_end), (2016, 1, 12))
                 with target.connect() as connection:
                     self.assertEqual(connection.exec_driver_sql("PRAGMA foreign_key_check").all(), [])
             finally:
@@ -581,7 +587,7 @@ class SonarrCatalogTests(unittest.IsolatedAsyncioTestCase):
         self.remote.add.assert_not_awaited()
 
     # ------------------------------------------------------------
-    # Catálogo producido por M4 mantiene roundtrip M2 sin acreditar IDs Sonarr en
+    # Catálogo mantiene roundtrip portable sin acreditar IDs Sonarr en
     # destino. DB destino independiente y cerrada; no contactos de proveedores.
     # ------------------------------------------------------------
     async def test_portability_of_synced_catalog(self):
@@ -602,7 +608,7 @@ class SonarrCatalogTests(unittest.IsolatedAsyncioTestCase):
                 target.dispose()
 
     # ------------------------------------------------------------
-    # Integra HTTPX/M3 real con M4/SQLite: GET-only, [] de episodios y shape oficial
+    # Integra el cliente HTTPX real con catálogo/SQLite: GET-only, [] de episodios y shape oficial
     # sintético. Comprueba que nunca haya conexión SQLite prestada durante red.
     # ------------------------------------------------------------
     async def test_real_client_mock_transport_integration(self):
@@ -621,7 +627,7 @@ class SonarrCatalogTests(unittest.IsolatedAsyncioTestCase):
             row = {"id": 7, "tvdbId": 101, "title": "Anime", "seasons": [{"seasonNumber": 0}]}
             return httpx.Response(200, stream=JsonStream([row] if request.url.path.endswith("/series") else row), headers={"Content-Type": "application/json"})
         # ------------------------------------------------------------
-        # Cliente M3 crea/cierra su transporte normal con las mismas
+        # Cliente crea/cierra su transporte normal con las mismas
         # restricciones.
         # ------------------------------------------------------------
         def factory(*auth):
@@ -633,10 +639,10 @@ class SonarrCatalogTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls.count("/api/v3/series/7"), 2)
 
     # ------------------------------------------------------------
-    # Composición real crea M4 sin red y protege sus rutas con sesión. Al apagar
+    # Composición real crea el catálogo sin red y protege sus rutas con sesión. Al apagar
     # drena una consulta activa y limpia app.state aunque el HTTP no la esperase.
     # DB/clave son temporales; worker sin I/O. Comprueba también composición/cierre
-    # del runner y supervisor M5 compartidos, sin abrir conexiones de proveedores.
+    # del runner y supervisor compartidos, sin abrir conexiones de proveedores.
     # ------------------------------------------------------------
     async def test_main_lifespan_and_authentication(self):
         import main

@@ -4,6 +4,7 @@ import json
 from sqlmodel import select
 from core.database.models import Series, Season, TorrentCache
 from services.metadata.publication import compose_publication_title, canonical_display_title
+from services.metadata.season_resolution import audio_only_snapshot
 
 
 # ------------------------------------------------------------
@@ -14,6 +15,11 @@ from services.metadata.publication import compose_publication_title, canonical_d
 # por caller, sin red. Campos compatibles del DTO nunca reviven identidad vieja.
 # Canonical/display/publication se calculan desde el maestro vigente, no IA ni
 # hipótesis; conserva snapshot/manuales persistidos. No cachea textos entre lecturas.
+# covered_episodes expone el rango de una parte de temporada (o None si es completa).
+# audio_only marca el audio externo (solo pistas de audio): se muestra, nunca se publica.
+# Usa: compose_publication_title, canonical_display_title, forum_resolution.valid_evidence,
+# season_resolution.audio_only_snapshot.
+# La usan: torznab (resultados y refresco), ui/torrents y la vista de catálogo.
 # ------------------------------------------------------------
 def torrent_projection(row, session=None):
     series = session.get(Series, row.series_id) if session is not None and row.series_id else None
@@ -33,6 +39,9 @@ def torrent_projection(row, session=None):
                 title_ready = row.normalization_source == 'manual'
                 season_source = 'evidencia_invalidada'
     season = row.parsed_season if title_ready else -1
+    # Rango de una parte de temporada; solo acompaña a una temporada vigente.
+    covered = ((row.covered_episode_start, row.covered_episode_end)
+               if season >= 0 and row.covered_episode_start is not None and row.covered_episode_end is not None else None)
     canonical = series.title if linked else None
     identifier = str(series.tvdb_id) if linked else None
     return {"metadata_source": "sonarr", "tvdb_id": str(series.tvdb_id) if linked else None,
@@ -40,11 +49,13 @@ def torrent_projection(row, session=None):
             "ai_translated_title": row.normalized_title if title_ready else None,
             "ai_status": "Manual" if row.normalization_source == "manual" else "Listo" if title_ready else "Pendiente",
             "parsed_season": season,
+            "covered_episodes": list(covered) if covered else None,
+            "audio_only": audio_only_snapshot(row.file_entries_json),
             "season_source": season_source,
             "canonical_title": canonical,
-            "display_title": canonical_display_title(canonical, season),
+            "display_title": canonical_display_title(canonical, season, covered),
             "publication_title": compose_publication_title(row.original_title, row.enriched_title,
-                identifier, season, canonical=canonical),
+                identifier, season, canonical=canonical, episodes=covered),
             "tvdb_series_name_es": None,
             "tvdb_series_name_original": series.title if linked else None,
             "tvdb_first_aired": series.first_aired if linked else None,
@@ -54,9 +65,9 @@ def torrent_projection(row, session=None):
 # ------------------------------------------------------------
 # DTO de catálogo para componentes existentes; nombres originales no se marcan
 # como traducción española. No habilita descarga directa TVDB; artwork neutral
-# lo resuelven los helpers/rutas M7; poster_path conserva fallback compatible
+# lo resuelven los helpers/rutas; poster_path conserva fallback compatible
 # tracker/logo para consumidores antiguos. Temporadas conservan
-# S00/años como claves, no posiciones de array. M9 expone procedencia, pertenencia
+# S00/años como claves, no posiciones de array. Expone procedencia, pertenencia
 # y fechas sin convertir copia importada en autoridad. Solo consultas SQLite.
 # ------------------------------------------------------------
 def series_projection(session, series):

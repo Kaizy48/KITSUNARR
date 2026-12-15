@@ -162,7 +162,7 @@ class ArtworkResolver:
                     # Fetch de candidato actual con credencial de su origen;
                     # cache.get espera loader antes de pasar al próximo candidato.
                     # Revalida ID externo antes de imagen para detectar ID local
-                    # reciclado/configuración Sonarr aún no reconciliada por M4.
+                    # reciclado/configuración Sonarr aún no reconciliada por el catálogo.
                     # --------------------------------------------------------
                     async def load():
                         try:

@@ -4,7 +4,7 @@
 let searchRequestRevision = 0;
 
 /*
- * Lee consulta y ejecuta búsqueda M6; muestra resultados/progreso y aviso parcial.
+ * Lee consulta y ejecuta búsqueda; muestra resultados/progreso y aviso parcial.
  * Actualiza DOM/sessionStorage con helpers existentes, escapa errores remotos.
  * Libera intervalo/restaura botón ante fallo HTTP/JSON/red. Invalida restauración
  * anterior para no pisar una búsqueda nueva; guarda solo GUIDs, sin altas/descargas.

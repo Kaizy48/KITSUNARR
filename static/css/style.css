@@ -492,6 +492,14 @@ html[data-text-size="large"] #log-console {
     text-transform: uppercase;
 }
 
+.torrent-detail-audio {
+    top: auto;
+    right: auto;
+    bottom: 0.8rem;
+    left: 0.8rem;
+    background: linear-gradient(135deg, #0f766e, #0d9488);
+}
+
 .torrent-detail-identity-card {
     display: flex;
     align-items: center;

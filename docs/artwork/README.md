@@ -38,9 +38,8 @@ El proxy de capturas del tracker conserva allowlist, límite de lectura, validac
 raster y eliminación de cookies entre orígenes. Los fallbacks no se fijan como
 portadas definitivas en navegador.
 
-Se ha retirado la caché y cliente directo antiguos de TVDB. Las rutas y helpers
-actuales utilizan el resolvedor neutral; los IDs TVDB identifican al maestro,
-no una consulta al SDK de TVDB.
+Las rutas y helpers utilizan el resolvedor neutral; los IDs TVDB identifican al
+maestro, no una consulta al SDK de TVDB.
 
 ## Código y verificación
 

@@ -188,10 +188,46 @@ function applyFiltersAndRender() {
  */
 
 /*
- * Agrupa fichas por el contrato -1 desconocida, 0 especiales y >0 temporada.
- * Recibe el array, reemplaza el DOM de estanterías y no devuelve valor; tolera
- * datos legacy inválidos y depende de normalizeSeasonNumber,
- * createShelfElement y refreshPosterLayouts.
+ * Reparte las fichas en estanterías: el audio externo aparte (nunca se publica), S00 con
+ * episodio concreto, S00 sin episodio (no se publica), sin temporada, y cada temporada con
+ * su pack completo y sus partes agrupadas por rango cubierto (covered_episodes), ordenadas.
+ * Recibe la lista proyectada y devuelve {seasons, specials, specialsPending, audio,
+ * unidentified}; no toca el DOM. Depende de normalizeSeasonNumber. La usa: renderShelves.
+ */
+function groupTorrentsForShelves(torrents) {
+    const groups = { unidentified: [], specials: [], specialsPending: [], audio: [], seasons: [] };
+    const bySeason = new Map();
+    for (const t of torrents || []) {
+        const season = normalizeSeasonNumber(t.parsed_season);
+        const covered = Array.isArray(t.covered_episodes) && t.covered_episodes.length === 2
+            && Number.isInteger(t.covered_episodes[0]) && Number.isInteger(t.covered_episodes[1])
+            && t.covered_episodes[0] <= t.covered_episodes[1] ? t.covered_episodes : null;
+        if (t.audio_only === true) groups.audio.push(t);
+        else if (season < 0) groups.unidentified.push(t);
+        else if (season === 0) (covered ? groups.specials : groups.specialsPending).push(t);
+        else {
+            if (!bySeason.has(season)) bySeason.set(season, { season, full: [], parts: new Map() });
+            const entry = bySeason.get(season);
+            if (!covered) entry.full.push(t);
+            else {
+                const key = `${covered[0]}-${covered[1]}`;
+                if (!entry.parts.has(key)) entry.parts.set(key, { start: covered[0], end: covered[1], items: [] });
+                entry.parts.get(key).items.push(t);
+            }
+        }
+    }
+    groups.seasons = [...bySeason.values()].sort((a, b) => a.season - b.season).map(entry => ({
+        season: entry.season, full: entry.full,
+        parts: [...entry.parts.values()].sort((a, b) => a.start - b.start || a.end - b.end),
+    }));
+    return groups;
+}
+
+/*
+ * Pinta las estanterías de la serie en el orden: temporadas (con sub-estanterías de
+ * temporada completa y partes), especiales (con y sin episodio), audio externo y sin temporada. Recibe el array,
+ * reemplaza el DOM de estanterías y no devuelve valor; tolera datos legacy inválidos.
+ * Usa: groupTorrentsForShelves, createShelfElement y refreshPosterLayouts.
  */
 function renderShelves(torrents) {
     const container = document.getElementById('shelves_container');
@@ -202,47 +238,47 @@ function renderShelves(torrents) {
         return;
     }
 
-    const groups = { 'unidentified': [], 'specials': [], 'seasons': {} };
+    const groups = groupTorrentsForShelves(torrents);
+    const mono = text => `<span class="text-gray-500 text-[10px] ml-2 font-mono">${text}</span>`;
+    const note = text => `<span class="text-gray-500 text-[10px] ml-2 italic">${text}</span>`;
+    const pad = value => String(value).padStart(2, '0');
 
-    torrents.forEach(
+    groups.seasons.forEach(
         /*
-         * Recorre los elementos en renderShelves para actualizar el estado capturado; no
-         * construye otra colección ni consume el valor de retorno. Entradas: t. Depende de
-         * normalizeSeasonNumber, push.
+         * Añade la estantería de una temporada. Si tiene partes, la divide en sub-estanterías:
+         * temporada completa y Parte N por orden de rango cubierto. Entradas: entrada
+         * {season, full, parts}. Depende de createShelfElement, mono y pad.
          */
-        t => {
-        const season = normalizeSeasonNumber(t.parsed_season);
-        if (season < 0) groups.unidentified.push(t);
-        else if (season === 0) groups.specials.push(t);
-        else {
-            if (!groups.seasons[season]) groups.seasons[season] = [];
-            groups.seasons[season].push(t);
-        }
+        entry => {
+        const code = `S${pad(entry.season)}`;
+        const items = [...entry.full, ...entry.parts.flatMap(part => part.items)];
+        const blocks = entry.parts.length === 0 ? null : [
+            { titleHtml: 'Temporada completa', items: entry.full },
+            ...entry.parts.map((part, index) => ({
+                titleHtml: `Parte ${index + 1} · E${pad(part.start)}–E${pad(part.end)} ${mono(`(${code}E${pad(part.start)}-E${pad(part.end)})`)}`,
+                items: part.items,
+            })),
+        ];
+        container.appendChild(createShelfElement(`Temporada ${entry.season} ${mono(`(${code})`)}`, items, 'fa-tv', 'text-blue-400', blocks));
     });
 
-    Object.keys(groups.seasons).sort(
-        /*
-         * Compara dos elementos mediante parseInt(a) - parseInt(b) en renderShelves; devuelve el
-         * signo de orden que consume sort, no una colección nueva.
-         */
-        (a, b) => parseInt(a) - parseInt(b)).forEach(
-        /*
-         * Recorre los elementos en renderShelves para actualizar el estado capturado; no
-         * construye otra colección ni consume el valor de retorno. Entradas: seasonNum. Depende
-         * de toString, padStart, appendChild, createShelfElement.
-         */
-        seasonNum => {
-        const title = `Temporada ${seasonNum} <span class="text-gray-500 text-[10px] ml-2 font-mono">(S${seasonNum.toString().padStart(2, '0')})</span>`;
-        container.appendChild(createShelfElement(title, groups.seasons[seasonNum], 'fa-tv', 'text-blue-400'));
-    });
+    const specials = [...groups.specials, ...groups.specialsPending];
+    if (specials.length > 0) {
+        const blocks = groups.specialsPending.length === 0 ? null : [
+            { titleHtml: `Con episodio ${mono('(S00Exx)')}`, items: groups.specials },
+            { titleHtml: `Sin episodio ${note('No se publican: falta el episodio S00 concreto')}`, items: groups.specialsPending },
+        ];
+        const title = `Especiales / OVAs / Películas ${mono('(S00)')}`;
+        container.appendChild(createShelfElement(title, specials, 'fa-star', 'text-yellow-500', blocks));
+    }
 
-    if (groups.specials.length > 0) {
-        const title = `Especiales / OVAs / Películas <span class="text-gray-500 text-[10px] ml-2 font-mono">(S00)</span>`;
-        container.appendChild(createShelfElement(title, groups.specials, 'fa-star', 'text-yellow-500'));
+    if (groups.audio.length > 0) {
+        const title = `Audio externo ${note('Solo informativo: Sonarr no lo recibe')}`;
+        container.appendChild(createShelfElement(title, groups.audio, 'fa-volume-high', 'text-teal-400'));
     }
 
     if (groups.unidentified.length > 0) {
-        const title = `Sin Temporada Identificada <span class="text-gray-500 text-[10px] ml-2 italic">Requiere revisión manual</span>`;
+        const title = `Sin Temporada Identificada ${note('Requiere revisión manual')}`;
         container.appendChild(createShelfElement(title, groups.unidentified, 'fa-circle-question', 'text-red-400'));
     }
 
@@ -252,11 +288,14 @@ function renderShelves(torrents) {
 }
 /*
  * Crea una estantería con tarjetas de una temporada. Recibe título HTML interno,
- * lista, icono y color controlados por la aplicación, devuelve un nodo DOM y
- * configura navegación/selección; datos opcionales degradan a placeholders. Usa
- * buildTorrentPosterUrl para priorizar artwork TVDB local y helpers de badges.
+ * lista, icono y color controlados por la aplicación y, opcionalmente, sub-bloques
+ * [{titleHtml, items}] que se pintan como sub-estanterías dentro de la misma
+ * (temporada completa, parte 1, parte 2…); sin bloques pinta una sola rejilla.
+ * Devuelve un nodo DOM y configura navegación/selección; datos opcionales degradan a
+ * placeholders. Usa buildTorrentPosterUrl para priorizar artwork TVDB local y helpers
+ * de badges. La usa: renderShelves.
  */
-function createShelfElement(titleHtml, torrentsList, iconClass, colorClass) {
+function createShelfElement(titleHtml, torrentsList, iconClass, colorClass, blocks = null) {
     const shelfWrapper = document.createElement('div');
     shelfWrapper.className = "w-full border border-gray-800 rounded-lg bg-black/40 overflow-hidden shadow-lg mb-8";
 
@@ -269,10 +308,15 @@ function createShelfElement(titleHtml, torrentsList, iconClass, colorClass) {
         <span class="bg-black text-gray-400 text-[10px] font-bold px-2 py-1 rounded border border-gray-700">${torrentsList.length} items</span>
     `;
 
+    /*
+     * Construye una rejilla de pósters con las tarjetas de la lista recibida. Entradas: list.
+     * Devuelve el nodo; reutiliza el renderizado de tarjeta de esta estantería.
+     */
+    const buildGrid = list => {
     const grid = document.createElement('div');
     grid.className = "p-5 responsive-poster-grid";
 
-    for (const t of torrentsList) {
+    for (const t of list) {
         const card = document.createElement('div');
         card.className = "k-card group relative flex flex-col justify-between overflow-hidden shadow-lg border border-gray-800 hover:border-yellow-500/50 transition-all bg-[#0d0415] cursor-pointer";
 
@@ -318,6 +362,8 @@ function createShelfElement(titleHtml, torrentsList, iconClass, colorClass) {
         if (t.is_batch && !isFreeleech) {
             trackerBadge = `<div class="absolute top-2 left-2 bg-blue-600 text-white text-[9px] font-bold px-2 py-0.5 rounded shadow-lg z-30 uppercase tracking-wider">LOTE</div>`;
         }
+        // El audio externo prevalece: es lo primero que debe saberse de esa ficha.
+        if (t.audio_only === true) trackerBadge = audioExternalBadgeHtml(t);
 
         card.innerHTML = `
             ${trackerBadge}
@@ -363,9 +409,26 @@ function createShelfElement(titleHtml, torrentsList, iconClass, colorClass) {
         `;
         grid.appendChild(card);
     }
+    return grid;
+    };
 
     shelfWrapper.appendChild(header);
-    shelfWrapper.appendChild(grid);
+    const sections = Array.isArray(blocks) ? blocks.filter(block => block.items.length > 0) : [];
+    if (sections.length === 0) {
+        shelfWrapper.appendChild(buildGrid(torrentsList));
+        return shelfWrapper;
+    }
+    // Sub-estanterías: cada bloque lleva su rótulo (texto de la aplicación) y su rejilla.
+    for (const block of sections) {
+        const subHeader = document.createElement('div');
+        subHeader.className = "shelf-subheader px-5 pt-4 pb-0 flex items-center justify-between";
+        subHeader.innerHTML = `
+            <h4 class="text-gray-300 font-semibold text-xs uppercase tracking-wider flex items-center border-l-2 border-yellow-500/60 pl-2">${block.titleHtml}</h4>
+            <span class="text-gray-500 text-[10px] font-bold">${block.items.length} items</span>
+        `;
+        shelfWrapper.appendChild(subHeader);
+        shelfWrapper.appendChild(buildGrid(block.items));
+    }
     return shelfWrapper;
 }
 

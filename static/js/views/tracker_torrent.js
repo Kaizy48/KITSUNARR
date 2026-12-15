@@ -199,14 +199,21 @@ function formatDetailTvdbSummary(torrent) {
 
 /*
  * Objetivo: convertir la temporada nullable en la notación usada por Sonarr.
- * Recibe número/null y devuelve Sxx, Especiales o Desconocida; no tiene efectos.
- * Depende de normalizeSeasonNumber y padStart.
+ * Recibe número/null, el rango cubierto opcional [inicio, fin] y si es audio externo;
+ * * devuelve Sxx, SxxEaa-Ebb, S00Exx, Especiales o Desconocida, con «informativa»
+ * para el audio externo (Torznab no lo publica). Sin efectos.
+ * Depende de normalizeSeasonNumber y padStart. La usa: renderTorrentDetail.
  */
-function formatDetailSeason(rawSeason) {
+function formatDetailSeason(rawSeason, covered, audioOnly) {
     const season = normalizeSeasonNumber(rawSeason);
     if (season < 0) return 'Desconocida';
-    if (season === 0) return 'S00 · Especiales';
-    return `S${String(season).padStart(2, '0')}`;
+    const pad = value => String(value).padStart(2, '0');
+    const range = Array.isArray(covered) && covered.length === 2 && Number.isInteger(covered[0])
+        && Number.isInteger(covered[1]) && covered[0] <= covered[1]
+        ? (covered[0] === covered[1] ? `E${pad(covered[0])}` : `E${pad(covered[0])}-E${pad(covered[1])}`) : '';
+    let label = season === 0 ? (range ? `S00${range} · Especial` : 'S00 · Especial sin episodio') : `S${pad(season)}${range}`;
+    if (audioOnly) label += ' · informativa';
+    return label;
 }
 
 /*
@@ -260,7 +267,7 @@ async function loadTorrentDetail() {
  * cada JSON inválido se degrada por su renderer. Depende de todos los helpers de
  * render, updateTelemetryUI y buildTorrentPosterUrl, que selecciona póster de
  * temporada/serie local sin reutilizar la URL TVDB remota.
- * M9 muestra identidad/normalización con fuente manual o automática; automático
+ * Muestra identidad/normalización con fuente manual o automática; automático
  * no implica IA. Usa estados neutrales mediante KitsunarrUI cuando está cargado.
  * Nombre canónico y título exacto del RSS vienen del DTO. El snapshot queda
  * en su apartado y se usa textContent también para nombres remotos.
@@ -282,6 +289,8 @@ function renderTorrentDetail(torrent) {
     setDetailText('detail_ai_title', bestTitle);
     setDetailText('detail_tracker_title', torrent.tracker_title || torrent.original_title);
     setDetailText('detail_original_title', torrent.canonical_title || 'Sin identidad confirmada');
+    // El audio externo nunca se publica: el título queda como referencia, no como publicado.
+    setDetailText('detail_enriched_label', torrent.audio_only === true ? 'Título Torznab (no se publica: audio externo)' : 'Título publicado en Torznab');
     setDetailText('detail_enriched_title', torrent.torznab_title);
     setDetailText('detail_guid', torrent.guid);
     setDetailText('detail_source_guid', `Origen: ${torrent.source_guid || 'no registrado'}`);
@@ -289,7 +298,7 @@ function renderTorrentDetail(torrent) {
     setDetailText('detail_fansub', torrent.fansub_name || 'Fansub desconocido');
     setDetailText('detail_freshness', formatScrapeFreshness(torrent.last_scraped_at));
     setDetailText('detail_size', torrent.size_bytes ? formatBytes(torrent.size_bytes) : 'No observado');
-    setDetailText('detail_parsed_season', formatDetailSeason(torrent.parsed_season));
+    setDetailText('detail_parsed_season', formatDetailSeason(torrent.parsed_season, torrent.covered_episodes, torrent.audio_only === true));
     setDetailText('detail_seeders', formatDetailInteger(torrent.tracker_seeders));
     setDetailText('detail_leechers', formatDetailInteger(torrent.tracker_leechers));
     setDetailText('detail_freeleech', formatDetailFreeleech(torrent));
@@ -299,6 +308,8 @@ function renderTorrentDetail(torrent) {
 
     const batchBadge = document.getElementById('detail_batch_badge');
     if (batchBadge) batchBadge.classList.toggle('hidden', !torrent.is_batch);
+    const audioBadge = document.getElementById('detail_audio_badge');
+    if (audioBadge) audioBadge.classList.toggle('hidden', torrent.audio_only !== true);
 
     const backText = document.getElementById('btn_detail_back_text');
     if (backText) backText.textContent = torrent.tvdb_id ? 'Volver a Serie' : 'Volver a Caché';

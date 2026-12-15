@@ -36,6 +36,9 @@ def reference_id(href, *, base, host, path, parameter):
 # HTTP/estado global ni inferencia TVDB/temporada. Titulares y destinos se sanean.
 # Sin GUID solo descubre IDs del primer post para visitas de relaciones; la
 # ficha deberá verificarse posteriormente con details antes de persistirla.
+# Recoge también «Título original» (nombre en romaji/inglés que el foro da a la
+# obra) como `original_title`, saneado y acotado; lo usa la identificación
+# (IdentityRunner._identity_from_name) cuando la ficha está titulada en español.
 # ------------------------------------------------------------
 def forum_observation(soup, url, source_guid=None):
     post = soup.select_one('.post_body')
@@ -78,6 +81,12 @@ def forum_observation(soup, url, source_guid=None):
                 fields[field] = int(value)
     for label in post.select('strong'):
         key = label.get_text(' ', strip=True).rstrip(':').strip().casefold()
+        if key == 'título original' and 'original_title' not in fields:
+            text = re.sub(r'(?i)^\s*t[íi]tulo original\s*:\s*', '', label.parent.get_text(' ', strip=True))
+            text = ' '.join(re.sub(r'[\x00-\x1f\x7f]', '', text).split())[:300]
+            if any(c.isalnum() for c in text):
+                fields['original_title'] = text
+            continue
         if key not in ('año', 'episodios'):
             continue
         text = label.parent.get_text(' ', strip=True)

@@ -91,6 +91,24 @@ class QuerySearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('browse.php', client.get.call_args.args[0])
 
     # ------------------------------------------------------------
+    # Una fila de otra categoría (novelas, música…) se descarta en el listado
+    # aunque el título coincida; la URL pide solo las categorías de anime.
+    # ------------------------------------------------------------
+    async def test_non_anime_rows_are_rejected_before_details(self):
+        client = AsyncMock()
+        client.__aenter__.return_value = client
+        client.get.return_value = httpx.Response(200, text='page', request=httpx.Request('GET', 'https://test/'))
+        rows = [dict(guid='UNF-3_base', source_guid='3', raw_title='Rent a Girlfriend', original_title='Rent a Girlfriend',
+                     fansub='Group', category='17'),
+                dict(guid='UNF-1_base', source_guid='1', raw_title='Rent a Girlfriend S02', original_title='Rent a Girlfriend S02',
+                     fansub='Group', category='1')]
+        indexer = union.UnionFansubIndexer()
+        with patch.object(union, 'engine', self.engine), patch.object(union.httpx, 'AsyncClient', return_value=client), patch.object(indexer, '_is_authenticated_tracker_page', return_value=True), patch.object(indexer, '_parse_search_rows', return_value=rows), patch.object(indexer, '_has_next_search_page', return_value=False):
+            found = await indexer.search_for_context('Rent a girlfriend', '', budget_seconds=5, max_results=50)
+        self.assertEqual([row['guid'] for row in found], ['UNF-1_base'])
+        self.assertIn('&c13=1&c1=1&c2=1&c3=1', client.get.call_args.args[0])
+
+    # ------------------------------------------------------------
     # El mismo listado admite nombre alternativo solo en modo Sonarr. Ejercita
     # dispatcher y scraper real con SQL temporal/HTTP simulado: una consulta,
     # ningún details/AJAX y nunca alta/vínculo automático por el prefiltro.
@@ -110,7 +128,9 @@ class QuerySearchTests(unittest.IsolatedAsyncioTestCase):
                 tracker_aliases=('Kanojo Okarishimasu',)), '', asyncio.get_running_loop().time() + 5)
             self.assertEqual(literal, [])
         self.assertEqual(client.get.await_count, 2)
-        self.assertTrue(all('search=Rent+a+girlfriend' in call.args[0] for call in client.get.call_args_list))
+        phrase, literal = (call.args[0] for call in client.get.call_args_list)
+        self.assertIn('search=%22Rent+a+girlfriend%22', phrase)
+        self.assertIn('search=Rent+a+girlfriend&', literal)
         with Session(self.engine) as session:
             self.assertIsNone(session.get(TorrentCache, 'UNF-1_base').series_id)
 

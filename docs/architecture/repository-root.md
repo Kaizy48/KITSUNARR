@@ -11,11 +11,10 @@
 | `dockerfile` | Imagen Python 3.12; su ruta en minúsculas está referenciada por CI. |
 | `docker-compose.yml` | Servicio, imagen, volúmenes persistentes y puerto publicado. |
 | `.env.example` | Ejemplo sin secretos para puerto, directorio persistente y zona horaria. |
-| `.gitignore` | Excluye datos, secretos, entornos, generados y contexto privado. |
+| `.gitignore` | Excluye datos, secretos, entornos y archivos generados. |
 | `.dockerignore` | Excluye datos, secretos y otros archivos del contexto de build. |
 | `README.md` | Entrada pública del proyecto; el índice técnico la amplía. |
 | `LICENSE.txt` | Texto de licencia GNU GPL versión 3. |
-| `contexto.md` | Referencia privada de arquitectura y trabajo, excluida de Git. |
 
 ### Por qué se conserva VERSION
 
@@ -38,22 +37,18 @@ del commit. Véase [despliegue](../operations/deployment.md).
 | `services/` | Integraciones y aplicación. |
 | `templates/`, `static/` | Interfaz Jinja, estilos, scripts y recursos. |
 | `tests/` | Pruebas y fixtures sintéticos/HTML de contrato. |
-| `docs/` | Contratos por subsistema e historial de verificación separado. |
+| `docs/` | Contratos por subsistema y notas de versión. |
+| `tools/` | Herramientas de desarrollo ([barrido](../testing/barrido.md)); no se incluyen en la imagen. |
 | `.github/` | CI/build/publicación y plantilla de reporte. |
 | `data/` | SQLite, logs y arte reconstruible, fuera de Git. |
 | `secrets/` | Clave maestra, fuera de Git. |
 | `venv/`, `__pycache__/` | Dependencias y bytecode ignorados y reconstruibles. |
 | `.git/` | Metadatos del repositorio. |
-| `.agents/`, `.codex/`, `.aws/` si existen | Herramientas locales; no son módulos de la app. |
 
 `.env` es local y opcional; no versionar claves. Cambiar rutas después de importar
 engine/cifrado no cambia las instancias ya creadas.
 
 ## Limpieza conservadora
-
-Se retiró `templates/components/modal_edit.html`: ninguna vista lo incluía y sus
-handlers `closeCacheModal`/`saveCacheEdit` no tenían implementación ni consumidores.
-La edición vigente utiliza `views/edit_torrent.html` y su script.
 
 Se conservan `views/torrent_lab.html` y `views/torrent_lab.js`: la ruta antigua
 redirige a `/cache`, pero contratos de regresión aún consumen el script. Retirarlos

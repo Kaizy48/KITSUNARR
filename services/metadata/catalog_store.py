@@ -27,7 +27,7 @@ class StagedSeries:
 
 # ------------------------------------------------------------
 # Lee credenciales del singleton en sesión del caller; devuelve escalares solo
-# para backend. No hace red ni commit; valida configuración con contrato M3.
+# para backend. No hace red ni commit; valida configuración con contrato.
 # ------------------------------------------------------------
 def credentials(session):
     config = session.get(SystemConfig, 1)
@@ -195,7 +195,7 @@ def store_staged_series(session, staged, *, invalidate_catalog=False):
 
 # ------------------------------------------------------------
 # Reemplaza episodios de una única serie solo con staging completo validado por
-# M3 y EpisodeBatch. Asegura temporadas (incluye S00); DELETE/inserts/timestamp
+# de cliente y EpisodeBatch. Asegura temporadas (incluye S00); DELETE/inserts/timestamp
 # comparten transacción. Colisión de IDs/SQL revierte todo en catalog_session.
 # El caller debe acreditar existencia Sonarr antes y después incluso si [] válido.
 # Marca normalización automática pendiente tras cambiar su catálogo, sin tocar

@@ -58,7 +58,8 @@ class FileAndPublicationTests(unittest.TestCase):
 
     # ------------------------------------------------------------
     # Filtro/XML comparten decisión: rechazado no reviveS02; automáticoS01
-    # corrige títuloS02; legacy conserva rango y manual conservaS00.
+    # corrige títuloS02; legacy conserva rango y manual conservaS00. El XML omite S00 sin
+    # episodio acreditado y publica S00 con su episodio.
     # ------------------------------------------------------------
     def test_effective_season_matrix_and_xml(self):
         from api.torznab.torznab import generate_torznab_xml
@@ -72,7 +73,13 @@ class FileAndPublicationTests(unittest.TestCase):
             self.assertEqual(matches_search(item, SearchContext(season=1)), expected is None or expected == (1, 1))
             attrs = ET.fromstring(generate_torznab_xml([item], '')).findall('.//{http://torznab.com/schemas/2015/feed}attr')
             published = [int(node.get('value')) for node in attrs if node.get('name') == 'season']
-            self.assertEqual(published, [expected[0]] if expected else [])
+            # Un especial S00 sin episodio acreditado no se publica: Sonarr lo leería como todos.
+            self.assertEqual(published, [expected[0]] if expected and expected[0] != 0 else [])
+        special = dict(guid='UNF-2', original_title='Anime OVA', title='Anime', size_bytes=4096, parsed_season=0,
+                       normalization_status='ready', season_evaluated=True, covered_episodes=[4, 4])
+        attrs = ET.fromstring(generate_torznab_xml([special], '')).findall('.//{http://torznab.com/schemas/2015/feed}attr')
+        self.assertEqual([(n.get('name'), n.get('value')) for n in attrs if n.get('name') in ('season', 'episode')],
+                         [('season', '0'), ('episode', '4')])
 
     # ------------------------------------------------------------
     # Vacío autenticado alternativo no requiere tabla. Login/markup desconocido
@@ -161,6 +168,21 @@ class ForumPersistenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(apply_forum(self.engine, 'UNF-2'))
 
     # ------------------------------------------------------------
+    # La equivalencia del foro pasa el año de la obra a la resolución propia:
+    # otro fansub cuya obra es de un año lejano a la emisión de S1 no hereda S1.
+    # ------------------------------------------------------------
+    async def test_equivalence_respects_work_year(self):
+        with Session(self.engine) as session:
+            for row in session.exec(select(Episode)).all():
+                row.air_date = date(2016, 4, 3) if row.season_number == 1 else date(2017, 4, 1)
+                session.add(row)
+            session.commit()
+        self.add_row(3, forum(300, [3], others=[100], year=2025))
+        self.assertFalse(apply_forum(self.engine, 'UNF-3'))
+        self.add_row(4, forum(400, [4], others=[100], year=2016))
+        self.assertTrue(apply_forum(self.engine, 'UNF-4'))
+
+    # ------------------------------------------------------------
     # Edición del ancla invalida inmediatamente presentación; no resucita ID/S
     # al borrarla por FK. La ficha queda pendiente de revalidación independiente.
     # ------------------------------------------------------------
@@ -213,6 +235,54 @@ class ForumPersistenceTests(unittest.IsolatedAsyncioTestCase):
                     row = session.get(TorrentCache, f'UNF-{number}')
                     self.assertEqual(row.parsed_season, 1)
                     self.assertTrue(valid_evidence(session, row))
+
+    # ------------------------------------------------------------
+    # Árbol de relaciones: el ancla S01 tiene una secuela y ese hilo tiene una
+    # precuela. La secuela ocupa el bloque siguiente de Sonarr (S02 completa, o su
+    # primera parte si hay finaleType de mitad de temporada). Ramas, recuentos
+    # distintos, hilos de un episodio y anclas editadas no acreditan nada.
+    # ------------------------------------------------------------
+    async def test_sequel_tree_takes_next_sonarr_block(self):
+        def link(number, observed):
+            with Session(self.engine) as session:
+                row = session.get(TorrentCache, f'UNF-{number}')
+                row.tracker_metadata_json = json.dumps({'forum': observed})
+                session.add(row); session.commit()
+        def sequel(tid, number, *, prequels=(100,), count=12, files=12):
+            observed = forum(tid, [number], count=count)
+            observed['relations'] += [dict(kind='precuela', thread_id=n, title='Anime') for n in prequels]
+            self.add_row(number, observed, ready=True, season_files=files, number_season=-1)
+            with Session(self.engine) as session:
+                row = session.get(TorrentCache, f'UNF-{number}')
+                row.normalization_status = 'pending'
+                session.add(row); session.commit()
+        anchor = forum(100, [1], others=[200], sequel=[(500, 'Anime')])
+        link(1, anchor)
+        for number, options in ((21, dict(prequels=(100, 101))), (22, dict(count=6)), (23, dict(count=1, files=1))):
+            sequel(500, number, **options)
+            self.assertFalse(apply_forum(self.engine, f'UNF-{number}'), number)
+        sequel(500, 20)
+        self.assertTrue(apply_forum(self.engine, 'UNF-20'))
+        with Session(self.engine) as session:
+            row = session.get(TorrentCache, 'UNF-20')
+            self.assertEqual((row.parsed_season, row.covered_episode_start), (2, None))
+            self.assertEqual(session.get(TorrentForumEvidence, 'UNF-20').reason, 'foro_secuela_por_bloques')
+            self.assertTrue(valid_evidence(session, row))
+            first = session.get(TorrentCache, 'UNF-1')
+            first.tracker_metadata_json = json.dumps({'forum': forum(100, [1], others=[200], sequel=[(500, 'A'), (501, 'B')])})
+            session.add(first); session.commit()
+            self.assertFalse(valid_evidence(session, row))
+        link(1, anchor)
+        with Session(self.engine) as session:
+            session.add(Episode(series_id=1, season_number=2, episode_number=99))  # fuerza otro catálogo
+            middle = session.exec(select(Episode).where(Episode.season_number == 2, Episode.episode_number == 6)).one()
+            middle.finale_type = 'midseason'
+            session.add(middle); session.commit()
+        sequel(500, 24, count=6, files=6)
+        self.assertTrue(apply_forum(self.engine, 'UNF-24'))
+        with Session(self.engine) as session:
+            row = session.get(TorrentCache, 'UNF-24')
+            self.assertEqual((row.parsed_season, row.covered_episode_start, row.covered_episode_end), (2, 1, 6))
 
     # ------------------------------------------------------------
     # Consumidor HTTP espera commit real y limpia prioridad; terminal desconocido
@@ -402,6 +472,20 @@ class ForumPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 anchor.parsed_season = 2
                 session.add(anchor); session.commit()
             self.assertEqual(include([], 100, ['unionfansub']), [])
+
+    # ------------------------------------------------------------
+    # Con el tracker caído, la reserva de caché devuelve las fichas listas de la
+    # serie pedida por TVDB en trackers activos; sin ID no añade nada.
+    # ------------------------------------------------------------
+    async def test_torznab_cached_results_when_tracker_down(self):
+        from api.torznab import torznab
+        self.assertTrue(apply_forum(self.engine, 'UNF-2'))
+        with patch.object(torznab, 'engine', self.engine):
+            include = torznab._include_cached_results
+            self.assertEqual({row['guid'] for row in include([], 100, ['unionfansub'])}, {'UNF-1', 'UNF-2'})
+            self.assertEqual(include([], None, ['unionfansub']), [])
+            self.assertEqual(include([], 100, ['other']), [])
+            self.assertEqual(len(include([{'guid': 'UNF-1'}], 100, ['unionfansub'])), 2)
 
     # ------------------------------------------------------------
     # Renormalizar conserva hint válido; actualizar solo contadores/frescura no

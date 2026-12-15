@@ -383,7 +383,11 @@ class KitsunarrLogFormatter(logging.Formatter):
         return sanitize_log_text(super().formatException(exc_info), max_chars=8000)
 
 logger = logging.getLogger("kitsunarr")
-logger.setLevel(logging.INFO)
+# Nivel por defecto INFO: resumen por búsqueda/ficha. KITSUNARR_LOG_LEVEL=DEBUG
+# añade el detalle (cada página pedida, cada descarte del prefiltro, cada
+# comparación de identidad y cada item Torznab). Valores desconocidos → INFO.
+_requested_level = os.getenv("KITSUNARR_LOG_LEVEL", "INFO").strip().upper()
+logger.setLevel(_requested_level if _requested_level in LOG_LEVELS else logging.INFO)
 logger.propagate = False
 
 if not logger.handlers:

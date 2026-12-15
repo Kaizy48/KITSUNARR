@@ -37,7 +37,7 @@ las redes y los DNS pueden ser distintos, especialmente entre contenedores.
 
 El manager solo interpreta `propertyName` de errores de validación acotados; nunca
 publica `errorMessage` o `attemptedValue`. Mantiene la confirmación por GET y la
-política de máscaras. El preflight tiene el límite M3 de 30 s; el registro conserva
+política de máscaras. El preflight tiene un límite de 30 s; el registro conserva
 su plazo separado de 90 s. No hay reenvío automático de POST/PUT.
 
 ## qBittorrent

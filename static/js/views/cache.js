@@ -399,6 +399,7 @@ function renderCacheGrid(torrents, series) {
         let aiIcon = getAiBadge(t);
         let tvdbIcon = getTvdbBadge(t);
         let trackerBadge = isFreeleech ? `<div class="absolute top-2 left-2 bg-yellow-500 text-black text-[10px] font-black px-2 py-0.5 rounded shadow-lg z-30 tracking-wider">FREELEECH</div>` : '';
+        if (t.audio_only === true) trackerBadge = audioExternalBadgeHtml(t);
 
         const card = document.createElement('div');
         card.className = "k-card group relative flex flex-col justify-between overflow-hidden shadow-lg border border-gray-800 hover:border-yellow-500/50 transition-all bg-[#0d0415]";

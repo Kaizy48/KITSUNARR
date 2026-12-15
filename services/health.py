@@ -9,6 +9,7 @@ from sqlalchemy import func
 from sqlmodel import select
 
 from core.app.catalog_io import catalog_session
+from core.app.indexers.availability import availability
 from core.database.models import SystemConfig, AIConfig, IndexerConfig, TorrentCache
 from services.metadata.catalog import database_call
 
@@ -73,6 +74,8 @@ class HealthState:
     # Serializa lectura SQL fuera del event loop; force omite TTL solo local.
     # Copia el DTO para evitar mutaciones compartidas y no contacta proveedores.
     # Avisos de sonda breves; omite ausencias ya descritas por configuración.
+    # Añade el aviso «tracker no disponible» y su estado (desde, motivo, próxima
+    # sonda) leyendo availability en memoria, sin red ni SQL extra.
     # database_call cierra y drena la sesión incluso al cancelar la petición.
     # ------------------------------------------------------------
     async def read(self, force=False):
@@ -82,7 +85,12 @@ class HealthState:
                 self.until = time.monotonic() + 5
             result = {**deepcopy(self.cache), 'tests': deepcopy(self.tests),
                       'connection_checks': deepcopy(self.connection_checks),
-                      'checks_running': self.checks_running or self.check_requested.is_set()}
+                      'checks_running': self.checks_running or self.check_requested.is_set(),
+                      'tracker_availability': availability.snapshot()}
+            if result['tracker_availability']:
+                result['notices'].insert(0, dict(code='tracker_unavailable', severity='error',
+                    message='El tracker no responde (caída o mantenimiento). Torznab responde con las fichas en caché.',
+                    capability='tracker_search', action='Probar indexadores', href='/indexers'))
             for service, item in self.connection_checks.items():
                 if not item['success'] and item['code'] not in ('disabled', 'not_configured', 'busy', 'sonarr_url_missing', 'sonarr_key_missing'):
                     if service == 'indexer' and any(notice['code'] == 'tracker_last_error' for notice in result['notices']):

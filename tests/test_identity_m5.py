@@ -1,4 +1,4 @@
-"""Primer bloque M5: reglas puras y decisiones SQL; sin red ni datos reales."""
+"""Identidad: reglas puras y decisiones SQL; sin red ni datos reales."""
 
 from datetime import datetime, timedelta, timezone
 import json

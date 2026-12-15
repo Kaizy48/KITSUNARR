@@ -1,4 +1,4 @@
-"""Frontera raster M7: destinos tracker cerrados, sin credenciales entre hosts."""
+"""Frontera raster: destinos tracker cerrados, sin credenciales entre hosts."""
 
 from dataclasses import dataclass
 from urllib.parse import urlsplit

@@ -1,4 +1,4 @@
-"""Tablas neutrales M1 consumidas por portabilidad M2 y catálogo Sonarr M4."""
+"""Tablas neutrales consumidas por portabilidad y catálogo Sonarr."""
 
 from datetime import date, datetime
 
@@ -91,6 +91,8 @@ class Episode(SQLModel, table=True):
             "AND (tvdb_episode_id IS NULL OR tvdb_episode_id > 0)",
             name="ck_episode_ids",
         ),
+        CheckConstraint("finale_type IS NULL OR finale_type IN ('midseason', 'season', 'series')",
+                        name="ck_episode_finale_type"),
     )
     id: int | None = Field(default=None, primary_key=True)
     series_id: int
@@ -106,6 +108,8 @@ class Episode(SQLModel, table=True):
     overview: str | None = None
     overview_language: str | None = None
     air_date: date | None = None
+    # Marca finaleType de Sonarr; delimita las partes de una temporada.
+    finale_type: str | None = None
 
 
 class TorrentCandidatePool(SQLModel, table=True):
@@ -141,3 +145,12 @@ class TorrentForumEvidence(SQLModel, table=True):
     reason: str
 
 
+
+
+class ForumThread(SQLModel, table=True):
+    """Caché de hilos del foro: observación del primer post ya validada, sin HTML ni cookies."""
+    __tablename__ = 'forum_thread'
+    thread_id: int = Field(primary_key=True)
+    observation: dict = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
+    poster_url: str | None = None
+    fetched_at: datetime

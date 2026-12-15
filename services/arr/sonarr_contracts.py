@@ -5,7 +5,7 @@ from datetime import date, datetime, timezone
 from pydantic import Field
 
 from services.metadata.contracts import (
-    EpisodeData, EpisodeNumber, MetadataContract, PositiveId, SeasonData,
+    EpisodeData, EpisodeNumber, FinaleType, MetadataContract, PositiveId, SeasonData,
     SeasonNumber, SeriesData, ShortText, SeasonAliasData,
 )
 
@@ -15,8 +15,8 @@ class SonarrSeason(MetadataContract):
     poster_url: str | None = Field(default=None, max_length=2048)
 
     # ------------------------------------------------------------
-    # Convierte temporada remota en DTO M1 con PK LOCAL aportada por el caller.
-    # No consulta/persiste nada ni confunde IDs Sonarr con SQLite; valida M1.
+    # Convierte temporada remota en DTO con PK LOCAL aportada por el caller.
+    # No consulta/persiste nada ni confunde IDs Sonarr con SQLite; valida el contrato.
     # ------------------------------------------------------------
     def to_local(self, series_id: int) -> SeasonData:
         return SeasonData(series_id=series_id, **self.model_dump())
@@ -42,9 +42,10 @@ class SonarrEpisode(MetadataContract):
     title: ShortText | None = None
     overview: str | None = Field(default=None, max_length=50000)
     air_date: date | None = None
+    finale_type: FinaleType | None = None
 
     # ------------------------------------------------------------
-    # Remapea episodio al ID LOCAL resuelto por M4; no escribe ni interpreta
+    # Remapea episodio al ID LOCAL resuelto por el catálogo; no escribe ni interpreta
     # idioma. EpisodeData revalida datos y propaga ValidationError al caller.
     # ------------------------------------------------------------
     def to_local(self, series_id: int) -> EpisodeData:
@@ -98,6 +99,19 @@ def calendar_date(value):
 
 
 # ------------------------------------------------------------
+# Normaliza `finaleType` de Sonarr (midseason/season/series, sin distinguir
+# mayúsculas). Ausente, vacío o un valor que esta versión no conoce devuelve None:
+# una marca desconocida no debe abortar la sincronización ni inventar partes.
+# La usa: parse_episodes. Sin I/O.
+# ------------------------------------------------------------
+def finale_type(value):
+    if not isinstance(value, str):
+        return None
+    value = value.strip().lower()
+    return value if value in ('midseason', 'season', 'series') else None
+
+
+# ------------------------------------------------------------
 # Selecciona URL de imagen mediante el validador del cliente. Omite arte inválido
 # sin perder identidad/metadatos; no hace fetch. Colecciones malformadas fallan.
 # ------------------------------------------------------------
@@ -111,7 +125,7 @@ def cover(images, kind, validate_url):
 
 
 # ------------------------------------------------------------
-# Proyecta SeriesResource sobre contratos M1 + temporadas sin IDs locales.
+# Proyecta SeriesResource sobre contratos + temporadas sin IDs locales.
 # library exige ID Sonarr; lookup no acredita pertenencia aunque traiga ID.
 # Conserva temporadas Int32, incluidas las numeradas por año. Sanea referencias
 # con callback. Solo conserva nombre de subcarpeta previsto en el DTO temporal,
@@ -168,6 +182,7 @@ def parse_series(row: dict, *, library: bool, validate_url) -> SonarrSeries:
 # Proyecta y valida dataset de episodios del ID Sonarr solicitado, sin SQL/red.
 # Un registro inválido/ajeno/duplicado aborta todo, nunca entrega una lista parcial.
 # Conserva NULL y S00/numeración cero; el campo tvdbId es ID del EPISODIO.
+# Usa: integer, optional_id, objects, calendar_date, finale_type.
 # ------------------------------------------------------------
 def parse_episodes(rows: list, sonarr_series_id: int) -> list[SonarrEpisode]:
     result, numbers, identifiers, external = [], set(), set(), set()
@@ -182,6 +197,7 @@ def parse_episodes(rows: list, sonarr_series_id: int) -> list[SonarrEpisode]:
             scene_season_number=row.get("sceneSeasonNumber"), scene_episode_number=row.get("sceneEpisodeNumber"),
             scene_absolute_number=row.get("sceneAbsoluteEpisodeNumber"), title=row.get("title"),
             overview=row.get("overview"), air_date=calendar_date(row.get("airDate")),
+            finale_type=finale_type(row.get("finaleType")),
         )
         key = (item.season_number, item.episode_number)
         if key in numbers or item.sonarr_episode_id in identifiers or (item.tvdb_episode_id is not None and item.tvdb_episode_id in external):

@@ -126,7 +126,9 @@ async function saveIndexer() {
 }
 
 /*
- * Ejecuta un test manual de conexión para el indexador elegido.
+ * Ejecuta un test manual de conexión para el indexador elegido. Distingue el
+ * tracker caído (error tracker_unavailable de /api/ui/indexer/test) de una
+ * cookie caducada. Depende de showToast.
  */
 async function testIndexer(identifier, name) {
     const iconTd = document.getElementById(`status-icon-${identifier}`);
@@ -143,7 +145,9 @@ async function testIndexer(identifier, name) {
             showToast("Conexión exitosa. El indexador funciona.");
         } else {
             iconTd.innerHTML = `<i class="fa-solid fa-earth-americas text-red-500 mr-3 text-lg" title="Estado: Error / No Conecta"></i> ${name}`;
-            showToast("La conexión falló o la cookie ha expirado.", false);
+            showToast(data.error === 'tracker_unavailable'
+                ? "El tracker no responde (caída o mantenimiento). La sesión se conserva."
+                : "La conexión falló o la cookie ha expirado.", false);
         }
     } catch (e) {
         iconTd.innerHTML = `<i class="fa-solid fa-earth-americas text-red-500 mr-3 text-lg" title="Estado: Error Local"></i> ${name}`;

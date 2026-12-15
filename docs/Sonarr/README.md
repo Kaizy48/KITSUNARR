@@ -26,4 +26,4 @@ manuales se protegen de respuestas tardías. La galería usa catálogo local, si
 consultar Sonarr por cada tarjeta.
 
 `tests/arr/`, `test_sonarr_catalog.py` y las suites de identidad cubren estos
-contratos. Las pruebas reales fechadas describen muestras, no precisión universal.
+contratos.

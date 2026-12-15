@@ -17,9 +17,11 @@ from core.app.logger import logger
 from core.app.background import wake_worker
 from core.app.encrypt import decrypt_secret
 from core.app.indexers.manager import indexer_manager
+from core.app.indexers.availability import TrackerUnavailable
 from core.app.indexers.snapshots import merge_tracker_metadata_json
 from services.metadata.changes import inputs as identity_inputs, invalidate_inputs
 from services.metadata.presentation import torrent_projection, series_projection
+from services.metadata.season_resolution import audio_only_snapshot
 from services.metadata.publication import compose_publication_title, sonarr_parser_title
 from services.metadata.identity_store import manual_identity, prepare_identity, input_fingerprint
 from services.metadata.catalog_store import store_staged_series
@@ -326,6 +328,7 @@ class CacheEditForm(BaseModel):
 # Session asociada; proyecta campos sin doble escritura ni red.
 # Añade título publicable compartido con Torznab y nombres canónicos calculados,
 # conservando original/enriched/normalizado manual. Legacy no acredita canónico.
+# audio_only marca el audio externo (insignia en la WebUI, nunca publicado).
 # ------------------------------------------------------------
 def _enrich_torrent_for_ui(t: TorrentCache) -> dict:
     item = _model_dump(t)
@@ -333,9 +336,10 @@ def _enrich_torrent_for_ui(t: TorrentCache) -> dict:
     item.update(torrent_projection(t, object_session(t)))
     item.setdefault('canonical_title', None)
     item.setdefault('display_title', None)
+    item.setdefault('audio_only', audio_only_snapshot(t.file_entries_json))
     if 'publication_title' not in item:
         item['publication_title'] = compose_publication_title(t.original_title,
-            t.enriched_title, season=item.get('parsed_season'))
+            t.enriched_title, season=item.get('parsed_season'), episodes=item.get('covered_episodes'))
     item["tracker_description"] = t.description
     item["tracker_tags"] = t.tags
     item["has_description_override"] = t.description_override is not None
@@ -438,8 +442,8 @@ def _apply_telemetry_to_torrent(torrent: TorrentCache, telemetry: dict | None) -
 
 # ------------------------------------------------------------
 # Lee hasta 2000 fichas y proyecta identidad neutral sin doble escritura. Agrupa
-# maestros visibles y conserva fallback legacy solo si no existe decisión M5.
-# Sin red ni mutaciones; paginación completa de interfaz queda para M9.
+# maestros visibles y conserva fallback legacy solo si no existe decisión.
+# Sin red ni mutaciones; la paginación la aplica la interfaz.
 # ------------------------------------------------------------
 @router.get("/cache")
 async def get_torrent_cache():
@@ -583,6 +587,9 @@ def _save_cache_edit(db_engine, guid, data, *, snapshot=None, staged=None, inval
             apply_normalization_decision(session, guid, NormalizationDecision(
                 normalized_title=(clean_release_text(data.ai_translated_title) if data.ai_translated_title is not None else None) if "ai_translated_title" in provided else t.normalized_title,
                 parsed_season=data.parsed_season if "parsed_season" in provided else t.parsed_season,
+                # Cambiar la temporada a mano descarta el rango automático de una parte.
+                covered_episode_start=None if "parsed_season" in provided else t.covered_episode_start,
+                covered_episode_end=None if "parsed_season" in provided else t.covered_episode_end,
                 source="manual"))
             session.refresh(t)
         if "tvdb_id" in provided:
@@ -665,7 +672,7 @@ def _persist_interactive_search_results(
                 continue
             row, created, updated = upsert_search_snapshot(
                 session, result, indexer_identifier, indexer_name, base_url)
-            logger.info("[CACHE] [UI] Snapshot | guid=%s | creado=%s | actualizado=%s",
+            logger.debug("[CACHE] [UI] Snapshot | guid=%s | creado=%s | actualizado=%s",
                         row.guid, created, updated)
             item = _enrich_torrent_for_ui(row)
             rendered_results.append(item)
@@ -1294,7 +1301,7 @@ def _load_rehydrate_context(guid: str) -> tuple[Optional[dict], Optional[str]]:
 # Persiste para GUID un payload tracker válido con scraped_at y devuelve
 # (aceptado, modificado). Escribe/commit frescura y campos observados en SQLite,
 # preservando decisiones manuales/qB y valores previos. Invalida estados/candidatos
-# automáticos M5 si cambia contenido efectivo, no solo frescura; rechaza evidencia, identidad,
+# automáticos si cambia contenido efectivo, no solo frescura; rechaza evidencia, identidad,
 # fecha o tamaño inválidos y propaga errores DB. Depende de los normalizadores,
 # _resolve_source_guid_for_rehydrate, invalidate_inputs y merge_tracker_metadata_json.
 # Rehydrate explícito reabre normalización automática aun con archivos idénticos
@@ -1439,6 +1446,8 @@ async def _record_rehydrate_progress(job_id: str, counters: dict, processed: int
 # cancelación, aísla fallos por ficha y convierte fallo global o cancelación de
 # shutdown en terminal failed/cancelled. Depende del indexer y helpers de
 # lifecycle/merge; siempre cierra el cliente y libera la referencia de su Task.
+# TrackerUnavailable detiene el job entero (terminal failed con motivo propio)
+# en vez de marcar cada ficha restante como fallida.
 # ------------------------------------------------------------
 async def _run_rehydrate_job(job_id: str, wanted_guids: list[str]) -> None:
     current_task = asyncio.current_task()
@@ -1556,6 +1565,8 @@ async def _run_rehydrate_job(job_id: str, wanted_guids: list[str]) -> None:
                                         f"♻️ [CACHE] [REHYDRATE] HIT | ID={guid} | "
                                         f"cambios={'sí' if changed else 'no'} | parcial={'sí' if is_partial else 'no'}"
                                     )
+                        except TrackerUnavailable:
+                            raise
                         except Exception as exc:
                             counters["failed"] += 1
                             logger.error(f"❌ [CACHE] [REHYDRATE] Error en ficha {guid}: {exc}")
@@ -1587,6 +1598,13 @@ async def _run_rehydrate_job(job_id: str, wanted_guids: list[str]) -> None:
             extra={"category": "REHYDRATE"},
         )
         raise
+    except TrackerUnavailable:
+        await _finish_rehydrate_job(job_id, "failed", {
+            "error": "El tracker no responde; rehidratación detenida.",
+            "message": "Tracker no disponible",
+        })
+        logger.warning('Rehidratación detenida: tracker no disponible | job_id=%s', job_id,
+            extra={'category': 'REHYDRATE'})
     except Exception as exc:
         await _finish_rehydrate_job(job_id, "failed", {
             "error": "Error interno durante la rehidratación.",

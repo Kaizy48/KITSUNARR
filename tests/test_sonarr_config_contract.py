@@ -1,4 +1,4 @@
-"""M3 configuración: SQLite/secretos temporales y HTTP completamente simulado."""
+"""Configuración Sonarr: SQLite/secretos temporales y HTTP completamente simulado."""
 
 import unittest
 import tempfile

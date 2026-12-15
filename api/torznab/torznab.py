@@ -16,6 +16,7 @@ from core.app.logger import logger
 from core.app.background import wake_worker, is_worker_paused, _configured
 from core.app.encrypt import decrypt_secret
 from core.app.indexers.manager import indexer_manager
+from core.app.indexers.availability import TrackerUnavailable, availability
 from core.app.catalog_io import catalog_session
 from services.metadata.ingestion import upsert_search_snapshot
 from services.metadata.catalog import database_call
@@ -24,14 +25,20 @@ from services.metadata.publication import (
     compose_publication_title, filter_xml10_chars, parse_tracker_metadata, sonarr_parser_title, technical_blocks,
 )
 from services.metadata.season_resolution import audio_only_snapshot
-from services.metadata.search_jobs import SearchJobs, SearchBusy, search_key, page_key
+from services.metadata.search_jobs import SearchJobs, SearchBusy, WORK_SECONDS, search_key, page_key
 from services.metadata.search import (
-    SearchError, SEARCH_SECONDS, parse_search, resolve_search,
-    matches_search, search_context_indexer, release_numbers, effective_season_range,
+    SearchError, SEARCH_SECONDS, SearchContext, parse_search, resolve_search, episode_request,
+    matches_search, search_context_indexer, release_numbers, effective_season_range, covered_episode_range,
 )
 
 router = APIRouter(prefix="/api", tags=["Torznab"])
 RSS_REPLY_SECONDS = 25.0
+# Búsquedas de episodio: una por serie lanza en segundo plano la búsqueda de
+# la serie completa como mucho cada SERIES_REFRESH_SECONDS; mientras trabaja, cada
+# respuesta desde la caché espera hasta EPISODE_HOLD_SECONDS para darle margen.
+SERIES_REFRESH_SECONDS = 6 * 3600.0
+EPISODE_HOLD_SECONDS = 5.0
+_series_refresh = {}
 
 # ------------------------------------------------------------
 # Devuelve el instante UTC actual sin tzinfo para compararlo/persistirlo según
@@ -43,7 +50,7 @@ def _utcnow_naive() -> datetime:
 
 
 # ------------------------------------------------------------
-# Proyecta evidencia explícita M6 como atributos XML. No interpreta S2016 como
+# Proyecta evidencia explícita como atributos XML. No interpreta S2016 como
 # S20 ni expande rangos gigantes; un rango >64 queda sin atributo, conserva título.
 # Puro y tolerante a títulos desconocidos mediante release_numbers.
 # ------------------------------------------------------------
@@ -63,6 +70,33 @@ def _extract_episodes(title: str) -> list[int]:
     if sum(end - start + 1 for start, end in ranges) > 64:
         return []
     return sorted({value for start, end in ranges for value in range(start, end + 1)})
+
+
+# ------------------------------------------------------------
+# Episodios anunciados en los atributos Torznab de un resultado: el rango acreditado
+# de una parte de temporada (covered_episodes) si existe y es razonable (<=64);
+# si no, los que _extract_episodes lee del título original. Puro.
+# Usa: _extract_episodes, search.covered_episode_range. La usa: generate_torznab_xml.
+# ------------------------------------------------------------
+def _published_episodes(item) -> list[int]:
+    covered = covered_episode_range(item)
+    if covered is not None:
+        return list(range(covered[0], covered[1] + 1)) if covered[1] - covered[0] < 64 else []
+    return _extract_episodes(item.get('original_title') or item.get('title', ''))
+
+
+# ------------------------------------------------------------
+# Especial S00 sin episodio acreditado: `S00` suelto lo mapea Sonarr a TODOS los especiales,
+# así que la ficha se omite del XML (queda en caché y en la WebUI para revisión o IA). Solo vale
+# el episodio acreditado por el resolvedor (rango start=end) o un rango manual.
+# Usa: search.covered_episode_range. La usa: generate_torznab_xml.
+# ------------------------------------------------------------
+def _special_without_episode(item) -> bool:
+    try:
+        season = int(item.get('parsed_season'))
+    except (TypeError, ValueError):
+        return False
+    return season == 0 and covered_episode_range(item) is None
 
 
 # ------------------------------------------------------------
@@ -163,7 +197,8 @@ def _xml_cdata(value) -> str:
 # helpers de fechas/metadata/XML y tolera opcionales corruptos.
 # La temporada efectiva prevalece frente al texto original; solo snapshots sin
 # evaluación permiten fallback a rangos. Una revisión negativa no revive texto.
-# Audio-only reconocido no es un release de vídeo: se omite sin borrar la ficha.
+# Audio-only reconocido no es un release de vídeo: se omite sin borrar la ficha. Un especial
+# S00 sin episodio concreto tampoco se publica (Sonarr lo tomaría como todos los especiales).
 # No exige TVDB para publicar temporada; episodios explícitos vienen del snapshot.
 # El título y los marcadores de subtítulos se calculan con sonarr_parser_title,
 # compartido con la ficha, sin alterar el snapshot de la WebUI.
@@ -174,6 +209,8 @@ def generate_torznab_xml(torrents: list, query: str, *, offset=None, total=None)
                 if offset is not None and total is not None else "")
     for t in torrents:
         if t.get('video_eligible') is False or audio_only_snapshot(t.get('file_entries_json')):
+            continue
+        if _special_without_episode(t):
             continue
         try:
             size_bytes = int(t.get("size_bytes"))
@@ -218,7 +255,7 @@ def generate_torznab_xml(torrents: list, query: str, *, offset=None, total=None)
         for s in seasons:
             extra_attrs += f'\n            <torznab:attr name="season" value="{_xml_attr(s)}" />'
 
-        for ep in _extract_episodes(t.get('original_title') or t.get('title', '')):
+        for ep in _published_episodes(t):
             extra_attrs += f'\n            <torznab:attr name="episode" value="{_xml_attr(ep)}" />'
 
         tags = t.get('tags')
@@ -317,7 +354,7 @@ def _upsert_and_enrich_torznab_result(
             session, result, indexer_identifier, indexer_name, base_url)
         from services.metadata.query_identity import seed_query_identity
         seed_query_identity(session, db_t, search_context)
-        logger.info("[CACHE] [TORZNAB] Snapshot | guid=%s | creado=%s | actualizado=%s",
+        logger.debug("[CACHE] [TORZNAB] Snapshot | guid=%s | creado=%s | actualizado=%s",
                     db_t.guid, created, updated)
         result["original_title"] = db_t.original_title
         projected = torrent_projection(db_t, session)
@@ -338,6 +375,7 @@ def _upsert_and_enrich_torznab_result(
         result["freeleech_until"] = db_t.freeleech_until
         result["tracker_freeleech"] = db_t.tracker_freeleech
         result["parsed_season"] = projected.get("parsed_season", db_t.parsed_season)
+        result["covered_episodes"] = projected.get("covered_episodes")
         result["info_hash"] = db_t.info_hash
         result["tags"] = db_t.tags_override if db_t.tags_override is not None else db_t.tags
         result["has_tags_override"] = db_t.tags_override is not None
@@ -387,6 +425,7 @@ def _refresh_torznab_results(results):
             result['tvdb_id'] = identifier
             result['confirmed_tvdb_id'] = _safe_int(identifier) if projected.get('metadata_source') == 'sonarr' else None
             result['parsed_season'] = projected.get('parsed_season', row.parsed_season)
+            result['covered_episodes'] = projected.get('covered_episodes')
             result['normalization_source'] = row.normalization_source
             result['normalization_status'] = row.normalization_status
             result['season_evaluated'] = bool(row.normalization_updated_at or row.normalization_source == 'manual')
@@ -417,6 +456,108 @@ def _include_forum_results(results, tvdb_id, active_indexers):
             if torrent_projection(row, session).get('tvdb_id') == str(tvdb_id):
                 merged.setdefault(row.guid, {'guid': row.guid})
     return list(merged.values())
+
+# ------------------------------------------------------------
+# Respuesta de reserva con el tracker caído: añade las fichas ya identificadas
+# (ready) de la serie pedida por TVDB en los trackers activos. Solo búsquedas
+# por ID; texto libre y RSS no tienen una serie inequívoca. Sin red ni
+# escrituras; la relectura posterior (_refresh_torznab_results) y
+# matches_search aplican temporada, episodio y tamaño como en una búsqueda
+# normal. La usa torznab_endpoint cuando availability marca el tracker caído.
+# ------------------------------------------------------------
+def _include_cached_results(results, tvdb_id, active_indexers):
+    if tvdb_id is None:
+        return results
+    from core.database.models import Series
+    merged = {item['guid']: item for item in results}
+    with catalog_session(engine) as session:
+        for row in session.exec(select(TorrentCache).join(Series, Series.id == TorrentCache.series_id).where(
+                Series.tvdb_id == tvdb_id, TorrentCache.identification_status == 'ready',
+                TorrentCache.indexer.in_(active_indexers))):
+            if torrent_projection(row, session).get('tvdb_id') == str(tvdb_id):
+                merged.setdefault(row.guid, {'guid': row.guid})
+    return list(merged.values())
+
+# ------------------------------------------------------------
+# Ámbito de una petición de episodio suelto (search.episode_request). Devuelve
+# (es_episodio, tvdb para leer la caché o None). Por parámetros (ep, absoluto,
+# fecha) usa el TVDB de la petición. Con texto, resuelve la base sin la marca de
+# episodio contra la biblioteca de Sonarr (resolve_search, sin tracker): un número
+# suelto final solo cuenta como episodio si la base es una serie inequívoca y el
+# texto completo no lo es (p. ej. un título que acaba en cifra). Si los dos
+# resuelven la MISMA serie (Sonarr pide «Nombre 02» para anime), el número es
+# episodio salvo que el texto completo sea un nombre o alias de esa serie
+# (un título que acaba en número). Un catálogo no disponible deja la búsqueda igual.
+# Usa: episode_request, resolve_search, identity.title_key. La usa torznab_endpoint.
+# ------------------------------------------------------------
+async def _episode_scope(context, catalog):
+    episode, base = episode_request(context)
+    if episode and base is None:
+        return True, context.tvdb_id
+    if base is None or context.tvdb_id is not None:
+        return episode, context.tvdb_id
+    full = context.query_candidates
+    full_known = bool(full and full.obvious_id)
+    try:
+        resolved = await resolve_search(SearchContext(action='search', text=base, tracker_query=base), engine, catalog)
+    except SearchError:
+        resolved = None
+    found = getattr(resolved, 'query_candidates', None)
+    tvdb = found.obvious_id if found else None
+    if full_known and not episode:
+        if tvdb is None or tvdb != full.obvious_id:
+            return False, None
+        from services.metadata.identity import title_key
+        names = {title_key(name) for row in full.candidates if row.tvdb_id == tvdb
+                 for name in (row.title, *(row.aliases or ()))}
+        return (False, None) if title_key(context.text) in names else (True, tvdb)
+    return (episode or tvdb is not None), tvdb
+
+
+# ------------------------------------------------------------
+# Búsqueda compartida de la serie para las peticiones de episodio. La primera
+# petición de episodio de una serie sin búsqueda reciente lanza en segundo plano la
+# búsqueda de la serie completa (equivale a tvsearch con tvdbid y sin temporada) en
+# el supervisor: raspa, guarda y despierta al worker una sola vez aunque Sonarr
+# pregunte por cada episodio y cada alias. Devuelve la tarea si sigue en curso, o
+# None si hay una reciente (SERIES_REFRESH_SECONDS) o no se pudo resolver/admitir.
+# Una búsqueda de temporada real comparte el mismo trabajo (search_key ignora la
+# numeración). Un supervisor lleno libera la serie para reintentarlo más tarde.
+# Efectos: red del tracker vía supervisor, commits y logs. Usa resolve_search,
+# parse_search, search_key, _run_torznab_search. La usa torznab_endpoint.
+# ------------------------------------------------------------
+async def _shared_series_search(supervisor, tvdb, catalog, active_indexers, base_url, connection):
+    loop = asyncio.get_running_loop()
+    now = loop.time()
+    scope = (str(engine.url), base_url, str(tvdb))
+    for saved, (started, task) in tuple(_series_refresh.items()):
+        if task.done() and now - started >= SERIES_REFRESH_SECONDS:
+            del _series_refresh[saved]
+    started, task = _series_refresh.get(scope, (None, None))
+    if task is not None and not task.done():
+        return task
+    if started is not None:
+        return None
+    try:
+        series = await resolve_search(parse_search({'t': 'tvsearch', 'tvdbid': str(tvdb)}), engine, catalog)
+    except SearchError:
+        return None
+    key = search_key(series, active_indexers, (str(engine.url), base_url), connection)
+
+    # Espera el trabajo supervisado completo; si no hay hueco, permite reintentar.
+    async def run():
+        try:
+            await supervisor.collect(key, bind(_run_torznab_search, series, active_indexers, base_url),
+                                     loop.time() + WORK_SECONDS)
+        except SearchBusy:
+            _series_refresh.pop(scope, None)
+
+    task = asyncio.create_task(run(), name='kitsunarr-series-search')
+    _series_refresh[scope] = (now, task)
+    logger.info('Búsqueda de la serie lanzada por peticiones de episodio | tvdb=%s', tvdb,
+        extra={'category': 'TORZNAB'})
+    return task
+
 
 # ------------------------------------------------------------
 # Produce fichas sin conservar Request/Response. Recibe contexto/configuración
@@ -494,7 +635,7 @@ async def _collect_torznab_search(context, active_indexers, base_url, system_api
                     wake_worker('ficha confirmada o escritura drenada desde Sonarr')
                 cache_inserts += int(created)
                 cache_updates += int(updated)
-                logger.info('Ficha confirmada y worker avisado | guid=%s | creado=%s | actualizado=%s',
+                logger.debug('Ficha confirmada y worker avisado | guid=%s | creado=%s | actualizado=%s',
                     guid, created, updated, extra={'category': 'CACHE'})
                 seen_guids.add(guid)
                 if emit is not None and (_safe_int(result.get('size_bytes')) or 0) > 1:
@@ -505,10 +646,9 @@ async def _collect_torznab_search(context, active_indexers, base_url, system_api
             results = await search_context_indexer(indexer, context, cookie, deadline, on_result=consume)
             partial = partial or results.partial
 
-            logger.info(
-                f"📊 [TORZNAB] Indexador '{idx_conf['name']}' devolvió "
-                f"{len(results)} resultados para query='{effective_query or query}'."
-            )
+            logger.info('Indexador terminado | indexador=%s | consulta=%s | fichas=%s | parcial=%s',
+                idx_conf['name'], effective_query or query or 'novedades', len(results),
+                'sí' if results.partial else 'no', extra={'category': 'TORZNAB'})
 
             for result in results:
                 await consume(result)
@@ -518,6 +658,11 @@ async def _collect_torznab_search(context, active_indexers, base_url, system_api
             if persist:
                 wake_worker("búsqueda Sonarr cancelada tras posible persistencia")
             raise
+        except TrackerUnavailable:
+            failures += 1
+            partial = True
+            logger.warning('Tracker no disponible; se responderá con la caché | indexador=%s',
+                idx_conf['name'], extra={'category': 'TORZNAB'})
         except Exception as exc:
             failures += 1
             partial = True
@@ -527,10 +672,8 @@ async def _collect_torznab_search(context, active_indexers, base_url, system_api
             )
 
     if cache_inserts or cache_updates:
-        logger.info(
-            "💾 [SYSTEM] Caché de torrents actualizada desde Torznab: "
-            f"nuevas={cache_inserts}, actualizadas={cache_updates}."
-        )
+        logger.info('Caché de torrents actualizada | nuevas=%s | actualizadas=%s',
+            cache_inserts, cache_updates, extra={'category': 'CACHE'})
 
     if persist:
         wake_worker(f"búsqueda Sonarr '{effective_query or query or 'vacía'}'")
@@ -551,7 +694,7 @@ async def _run_torznab_search(context, active_indexers, base_url, emit, deadline
 
 # ------------------------------------------------------------
 # Atiende caps/search/tvsearch a partir del Request y devuelve una Response XML.
-# Valida el contexto M6 y resuelve ID mediante catálogo Sonarr, nunca por browse.
+# Valida el contexto y resuelve ID mediante catálogo Sonarr, nunca por browse.
 # Lee configuración/query en una Session corta, cierra antes de cada await y usa
 # _upsert_and_enrich_torznab_result para una transacción breve por resultado. Sus
 # efectos son red, commits, logs y wake_worker; aísla fallos por indexador, pero
@@ -564,7 +707,9 @@ async def _run_torznab_search(context, active_indexers, base_url, emit, deadline
 # espera identificación solo con margen: máximo10s, reserva5s dentro del plazo
 # normal. RSS queda excluido y mantiene validación rápida; relectura final vigente.
 # RSS sin texto/ID espera primer resultado publicable+1s de gracia, máximo25s, no
-# toda la primera página. Conserva productor/pacing/raspado y no inventa ítems.
+# toda la primera página. Con el tracker caído (availability) una búsqueda por
+# ID añade las fichas en caché de la serie y responde como parcial; sin caché
+# sigue devolviendo el error 503 para que Sonarr sepa que la búsqueda falló. Conserva productor/pacing/raspado y no inventa ítems.
 # Ese feed ahora es efímero: no escribe fichas ni candidatos, ni avisa workers;
 # conserva enlaces habituales y opciones Sonarr. Consultas resueltas por ID
 # sí son búsquedas deseadas aunque no traigan q. Sin relectura SQL del feed.
@@ -639,6 +784,7 @@ async def torznab_endpoint(request: Request):
         logger.warning("[SEARCH] Consulta por ID no ejecutada | motivo=%s", exc.code)
         return Response(content=f'<error code="900" description="{_xml_attr(str(exc))}"/>',
                         media_type="application/xml", status_code=503)
+    episode_only, cache_tvdb = await _episode_scope(context, catalog)
     effective_query = context.tracker_query
     recent_feed = (not context.text.strip() and context.tvdb_id is None
                    and not effective_query.strip())
@@ -664,7 +810,27 @@ async def torznab_endpoint(request: Request):
 
     supervisor = getattr(getattr(getattr(request, 'app', None), 'state', None), 'search_jobs', None)
     try:
-        if isinstance(supervisor, SearchJobs):
+        if episode_only:
+            # Episodio suelto: el tracker solo tiene temporadas/partes/especiales.
+            # Se responde con lo ya guardado de esa serie; la primera petición lanza una
+            # única búsqueda de la serie y, mientras trabaja, cada respuesta espera hasta
+            # EPISODE_HOLD_SECONDS. Solo se publican fichas ya identificadas (ready):
+            # nunca una versión sin identificar que después cambie con el mismo GUID.
+            task = None
+            if isinstance(supervisor, SearchJobs) and cache_tvdb is not None:
+                task = await _shared_series_search(supervisor, cache_tvdb, catalog, active_indexers,
+                                                   base_url, sonarr_connection)
+            working = task is not None and not task.done()
+            if working:
+                hold = max(0.0, min(EPISODE_HOLD_SECONDS, deadline - asyncio.get_running_loop().time() - 1))
+                await asyncio.wait({task}, timeout=hold)
+            all_results = await database_call(_include_cached_results, [], cache_tvdb,
+                [item['identifier'] for item in active_indexers])
+            partial, failed = bool(task is not None and not task.done()), False
+            logger.info('Búsqueda de episodio respondida desde la caché | tvdb=%s | fichas=%s | serie=%s',
+                cache_tvdb or 'sin identificar', len(all_results),
+                'en_curso' if partial else ('terminada' if working else 'reciente'), extra={'category': 'TORZNAB'})
+        elif isinstance(supervisor, SearchJobs):
             key = search_key(context, active_indexers, (str(engine.url), base_url), sonarr_connection)
             snapshot = await supervisor.collect(key,
                 bind(_run_torznab_search, context, active_indexers, base_url, persist=not recent_feed), deadline,
@@ -682,6 +848,12 @@ async def torznab_endpoint(request: Request):
     except SearchBusy as error:
         return Response(content=f'<error code="900" description="{_xml_attr(str(error))}"/>',
                         media_type="application/xml", status_code=503)
+    down = [item['identifier'] for item in active_indexers if availability.is_down(item['identifier'])]
+    if down and not recent_feed:
+        all_results = await database_call(_include_cached_results, all_results, context.tvdb_id, down)
+        partial = True
+        logger.info('Respuesta desde caché con el tracker caído | fichas=%s', len(all_results),
+            extra={'category': 'TORZNAB'})
     if failed and not all_results:
         return Response(content='<error code="900" description="Los indexadores no pudieron completar la búsqueda."/>',
                         media_type="application/xml", status_code=503)
@@ -716,10 +888,14 @@ async def torznab_endpoint(request: Request):
     page = valid_results[context.offset:context.offset + context.limit]
     response_id = uuid.uuid4().hex[:12]
     for result in page:
-        logger.info('Resultado Torznab emitido | respuesta=%s | guid=%s | tvdb=%s | temporada=%s | fuente=%s',
+        logger.debug('Resultado Torznab emitido | respuesta=%s | guid=%s | tvdb=%s | temporada=%s | fuente=%s',
             response_id, result['guid'], result.get('tvdb_id') or 'sin identificar',
             result.get('parsed_season', -1), result.get('season_source', 'sin evaluar'),
             extra={'category': 'TORZNAB'})
+    logger.info('Respuesta Torznab | respuesta=%s | items=%s/%s | con_tvdb=%s | con_temporada=%s | parcial=%s',
+        response_id, len(page), len(valid_results), sum(bool(row.get('tvdb_id')) for row in page),
+        sum((row.get('parsed_season') if isinstance(row.get('parsed_season'), int) else -1) >= 0 for row in page),
+        'sí' if partial else 'no', extra={'category': 'TORZNAB'})
     torznab_xml = generate_torznab_xml(page, effective_query, offset=context.offset, total=len(valid_results))
     return Response(content=torznab_xml, media_type="application/xml",
                     headers={"X-Kitsunarr-Partial": "true" if partial else "false"})

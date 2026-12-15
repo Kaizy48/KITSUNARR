@@ -31,7 +31,7 @@ NS = {'tz': 'http://torznab.com/schemas/2015/feed'}
 
 
 class CanonicalFormatTests(unittest.TestCase):
-    # El XML del ejemplo de #28 conserva temporada, audio y tamaño, quita la
+    # El XML conserva temporada, audio y tamaño, quita la
     # dimensión no estándar y convierte la etiqueta legacy de subs. Sin red/DB.
     def test_issue_28_release_filter_and_sonarr_parser_title(self):
         name = 'Darling in the FranXX'
@@ -47,7 +47,7 @@ class CanonicalFormatTests(unittest.TestCase):
         self.assertTrue(matches_search(pack, context))
         item = ET.fromstring(torznab.generate_torznab_xml([pack], '')).find('./channel/item')
         sent = item.findtext('title')
-        self.assertIn('[S01]', sent)
+        self.assertIn(name + ' S01 [tvdb-337017]', sent)
         self.assertIn('[Audio: Japanese, AAC]', sent)
         self.assertIn('[Subs: SUBESPCAST]', sent)
         self.assertIn('Blu-ray', sent)
@@ -94,8 +94,8 @@ class CanonicalFormatTests(unittest.TestCase):
             for season in (-1, None, 0, 2, 2025):
                 with self.subTest(identifier=identifier, season=season):
                     expected = PREFIX + (CANONICAL if identifier else 'Go-Toubun no Hanayome 2')
+                    expected += f' S{season:02d}' if season is not None and season >= 0 else ''
                     expected += ' [tvdb-355966]' if identifier else ''
-                    expected += f' [S{season:02d}]' if season is not None and season >= 0 else ''
                     self.assertEqual(compose_publication_title(original, source, identifier, season,
                         canonical=CANONICAL), expected + technical)
         for identifier in (False, 0, -1, 'invalid', 1.5):
@@ -103,15 +103,86 @@ class CanonicalFormatTests(unittest.TestCase):
         self.assertEqual(original, PREFIX + 'Go-Toubun no Hanayome 2')
 
     # ------------------------------------------------------------
+    # La temporada va suelta tras el nombre y antes de [tvdb-N]. Con [Snn] al
+    # final, Sonarr leería 100/365/467 o «Part 2» como episodio absoluto.
+    # Nombres y fansubs con cifras conservan su texto. Puro.
+    # ------------------------------------------------------------
+    def test_season_marker_follows_name_for_sonarr_anime_parser(self):
+        cases = (('The 100 Girlfriends Who Really, Really, Really, Really, REALLY Love You', 432050, 1),
+                 ('365 Days to the Wedding', 433584, 1), ('86 EIGHTY-SIX', 378609, 2))
+        for name, identifier, season in cases:
+            with self.subTest(name=name):
+                title = compose_publication_title('[Union Fansub | Yokosuka-467] ' + name,
+                    '[Union Fansub | Yokosuka-467] ' + name + ' [H.264, 1080p (Web)] [MKV]', identifier, season,
+                    canonical=name)
+                self.assertEqual(title, f'[Union Fansub | Yokosuka-467] {name} S{season:02d} '
+                                 f'[tvdb-{identifier}] [H.264, 1080p (Web)] [MKV]')
+                self.assertNotIn('[S0', title)
+
+    # ------------------------------------------------------------
+    # Parte de temporada: rango multiepisodio con la E repetida (`S01E13-E25`), un
+    # episodio suelto `S00E04`; un rango roto se ignora y queda la temporada. El XML
+    # anuncia los episodios del rango y la búsqueda compara el episodio pedido con él.
+    # ------------------------------------------------------------
+    def test_season_part_publication_and_search(self):
+        title = compose_publication_title(PREFIX + 'Alias', PREFIX + 'Alias [MKV]', 405920, 1,
+                                          canonical='SPY x FAMILY', episodes=(13, 25))
+        self.assertEqual(title, PREFIX + 'SPY x FAMILY S01E13-E25 [tvdb-405920] [MKV]')
+        self.assertEqual(canonical_display_title('SPY x FAMILY', 0, (4, 4)), 'SPY x FAMILY S00E04')
+        for broken in ((25, 13), (13,), ('13', 25), None):
+            self.assertEqual(canonical_display_title('Serie', 1, broken), 'Serie S01')
+        row = dict(guid='x', size_bytes=4096, original_title=PREFIX + 'Alias Part 2', title=title,
+                   parsed_season=1, covered_episodes=[13, 25], tvdb_id='405920', confirmed_tvdb_id=405920,
+                   normalization_status='ready', season_evaluated=True)
+        item = ET.fromstring(torznab.generate_torznab_xml([row], '')).find('./channel/item')
+        values = [(node.get('name'), node.get('value')) for node in item.findall('tz:attr', NS)]
+        self.assertEqual([value for key, value in values if key == 'episode'], [str(i) for i in range(13, 26)])
+        self.assertTrue(matches_search(row, SearchContext(tvdb_id=405920, season=1, episode=13)))
+        self.assertFalse(matches_search(row, SearchContext(tvdb_id=405920, season=1, episode=1)))
+        self.assertTrue(matches_search(row, SearchContext(tvdb_id=405920, season=1)))
+
+    # ------------------------------------------------------------
     # Corchetes legítimos, Unicode y delimitadores HTML/XML del nombre oficial
     # no se eliminan ni ejecutan; marcadores obsoletos se sustituyen una sola vez.
     # Sin snapshot utilizable, canónico acreditado sigue siendo publicable.
+    # ------------------------------------------------------------
+    # Bloques de vídeo sucios (rangos por resolución, varias resoluciones pegadas, DAR,
+    # `1280*720`) se reducen a `CÓDEC, NNNp (Origen)` para que Sonarr no los lea como
+    # episodios absolutos; los bloques limpios conservan la adaptación previa. Toda
+    # dimensión pasa a NNNp (también erratas) y el origen «Web» se publica como WEB-DL.
+    # ------------------------------------------------------------
+    def test_messy_video_blocks_collapse_for_sonarr(self):
+        cases = {
+            '[H.264, 001-167: 656x480167-265: 864x480266-366: 1280x720 (Web)]': '[H.264, 720p (WEB-DL)]',
+            '[H.264, 1-79: 48080-500: 1080 (Web)]': '[H.264, 1080p (WEB-DL)]',
+            '[H.264, 704x480 (DVD) (001-053) (4:3)712x480 (DVD) (054-151) (16:9)1920x1080 (BD) (Blu-ray)]':
+                '[H.264, 1080p (Blu-ray)]',
+            '[H.264, 704x480 (DAR: 704x528) (DVD)]': '[H.264, 480p (DVD)]',
+            '[H.264, 1280*720 (Blu-ray)]': '[H.264, 720p (Blu-ray)]',
+            '[H.264, 1920x1080p (Web)]': '[H.264, 1080p (WEB-DL)]',
+            '[H.264, 1920x1080 (Blu-ray)]': '[H.264, 1080p (Blu-ray)]',
+            '[H.264, 720x480 (DVD)]': '[H.264, 480p (DVD)]',
+            '[H.264, 192x1080 (Web)]': '[H.264, 1080p (WEB-DL)]',
+            '[H.264, 1920x180 (Web)]': '[H.264, 1080p (WEB-DL)]',
+            '[H.264, 1280x1720 (Web)]': '[H.264, 720p (WEB-DL)]',
+            '[H.264, 1920x816 (Blu-ray)]': '[H.264, 1080p (Blu-ray)]',
+            '[H.264, 1440x810 (Web)]': '[H.264, 720p (WEB-DL)]',
+            '[H.264, 999x999 (Web)]': '[H.264, (WEB-DL)]',
+            '[H.264, (Web)]': '[H.264, (WEB-DL)]',
+            '[HEVC, 3840x2160 (Blu-ray4K)]': '[HEVC, 2160p (Blu-ray 4K)]',
+            '[Web]': '[Web]',
+            '[Black Clover - Arco 04] [040-051]': '[Black Clover - Arco 04] [040-051]',
+        }
+        for block, expected in cases.items():
+            with self.subTest(block=block):
+                self.assertEqual(sonarr_parser_title('Anime S01 ' + block), 'Anime S01 ' + expected)
+
     # ------------------------------------------------------------
     def test_legitimate_brackets_and_generated_markers(self):
         canonical = '[Oshi no Ko] & Café ]]><script>alert(1)</script>'
         title = compose_publication_title(PREFIX + 'Alias [tvdb-999] [S99]',
             PREFIX + 'Alias [tvdb-999] [S99] [MKV]', 123, 0, canonical=canonical)
-        self.assertEqual(title, PREFIX + canonical + ' [tvdb-123] [S00] [MKV]')
+        self.assertEqual(title, PREFIX + canonical + ' S00 [tvdb-123] [MKV]')
         self.assertEqual(canonical_display_title(canonical, 0), canonical + ' S00')
         xml = torznab.generate_torznab_xml([dict(guid='x', title=title, size_bytes=4096)], '')
         self.assertEqual(ET.fromstring(xml).findtext('./channel/item/title'), title)
@@ -173,7 +244,7 @@ class CanonicalDTOTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(entered.wait(), 3)
                 during, = torznab._refresh_torznab_results([{'guid': 'a'}])
                 self.assertEqual((during['tvdb_id'], during['parsed_season']), ('101', 1))
-                self.assertIn('[S01]', torznab.generate_torznab_xml([during], 'Anime'))
+                self.assertIn(' S01 [tvdb-101]', torznab.generate_torznab_xml([during], 'Anime'))
             finally:
                 release.set()
                 await task
@@ -376,7 +447,7 @@ class CanonicalDTOTests(unittest.IsolatedAsyncioTestCase):
             second = await torznab.torznab_endpoint(SimpleNamespace(
                 query_params={'q': 'Anime', 'limit': '1', 'offset': '1'}, base_url='http://test/', app=app))
             self.assertEqual(len(calls), 1)
-            self.assertIn('Nuevo nombre principal [tvdb-355966]', ET.fromstring(second.body).findtext('./channel/item/title'))
+            self.assertIn('Nuevo nombre principal S02 [tvdb-355966]', ET.fromstring(second.body).findtext('./channel/item/title'))
             release.set()
             await task
 

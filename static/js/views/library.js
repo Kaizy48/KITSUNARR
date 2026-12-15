@@ -1,4 +1,4 @@
-/* Biblioteca M9: páginas locales o búsqueda explícita Sonarr; sin TVDB directo. */
+/* Biblioteca: páginas locales o búsqueda explícita Sonarr; sin TVDB directo. */
 (() => {
     'use strict';
     const root = document.getElementById('catalog_browser');
@@ -52,7 +52,7 @@
         if (!container.children.length) container.textContent = 'No hay series para mostrar.';
         if (typeof refreshPosterLayouts === 'function') refreshPosterLayouts();
     }
-    /* Consulta hasta 25 maestros locales o candidatos M5 y resume la cantidad.
+    /* Consulta hasta 25 maestros locales o candidatos y resume la cantidad.
        Confirma el desplazamiento solo tras recibir la página. Si otro cliente
        eliminó la última página, vuelve al inicio del mismo filtro.
        Remota limitada a ocho y anuncia overflow; no vincula torrents ni añade
@@ -106,7 +106,7 @@
     if (!remote) {
         el('catalog_sync')?.addEventListener('click',
             /*
-             * Sync explícito M4, confirmado por usuario; no añade series en Sonarr. Entradas:
+             * Sync explícito, confirmado por usuario; no añade series en Sonarr. Entradas:
              * ninguna; usa su cierre léxico. Depende de action, async, appConfirm, el, request,
              * load. Puede enviar HTTP mediante el transporte local;
              */
