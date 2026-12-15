@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import PurePosixPath
+import json
 import re
 
 from services.metadata.identity import title_key, identity_title, release_coverage_root, release_part_number
@@ -11,9 +12,15 @@ from services.metadata.normalization import normalize_release
 _VIDEO = re.compile(r'\.(?:mkv|mp4|avi|webm|m4v|ts|m2ts|ogm|mov|mpg|mpeg|wmv|flv|3gp)$', re.I)
 _AUDIO = re.compile(r'\.(?:mka|m4a|aac|ac3|eac3|dts|dtshd|flac|wav|mp3|ogg|opus|wma|aiff)$', re.I)
 _AUXILIARY = re.compile(r'\.(?:srt|ass|ssa|sub|idx|txt|nfo|sfv|md5|sha256|cue|log|jpg|jpeg|png|webp|gif)$', re.I)
-_EXTRA = re.compile(r'(?<![a-z0-9])(?:ncop\d{0,2}|nced\d{0,2}|op\d{0,2}|ed\d{0,2}|opening|ending|menu|trailer|preview)(?![a-z0-9])', re.I)
+_EXTRA = re.compile(r'(?<![a-z0-9])(?:ncop\d{0,2}|nced\d{0,2}|op\d{0,2}|ed\d{0,2}|opening|ending|menu|trailer|preview'
+                    r'|creditless|teatro|omake|recap|resumen|pv\d{0,2}|cm\d{0,2})(?![a-z0-9])', re.I)
+# Episodio intermedio de resumen («17.5», «11.5»): número decimal .5 al final del nombre.
+_HALF_EPISODE = re.compile(r'(?:^|[\s_-])[0-9]{1,3}\.5(?:v[0-9]+)?\s*$')
+# Rango de episodios declarado en el título de un arco: «[052-064]», «[060~080]».
+_TITLE_RANGE = re.compile(r'\[\s*([0-9]{1,4})\s*[-~–]\s*([0-9]{1,4})\s*\]')
 _CHECKSUM = re.compile(r'\[[a-f0-9]{7,8}\]|\([a-f0-9]{7,8}\)', re.I)
-_SPECIAL = re.compile(r'(?<!\w)(?:ova|oad|specials?|especial(?:es)?|movie|pelicula)(?!\w)|β', re.I)
+_SPECIAL = re.compile(r'(?<!\w)(?:ova|oad|specials?|especial(?:es)?|movie|pelicula)(?!\w)|β'
+                      r'|(?<![a-z0-9])sp[0-9]{1,2}(?![0-9])', re.I)
 _EPISODE = re.compile(r'(?<!\w)S([0-9]{1,4})E([0-9]{1,4})(?![0-9])', re.I)
 # Notación temporada x episodio (`1x01`). Temporada de una o dos cifras y episodio
 # de dos o tres para no confundirla con resoluciones (`1920x1080`) ni codecs.
@@ -84,6 +91,9 @@ def audio_only_snapshot(raw):
 # Ending y, con temporada positiva, ante palabras como «especial» del título del
 # episodio (barrido: My Hero Academia S03E14 «Hagan ataques especiales»).
 # Ambas notaciones aportan su temporada al conjunto devuelto.
+# Un episodio decimal «N.5» (resumen intermedio) cuenta como especial y
+# créditos limpios, «teatro», omake, recap, PV o CM como extras, y «SPnn» como especial:
+# no rompen la cobertura.
 # Entrada inválida falla; nombres devueltos permanecen intactos.
 # Usa: patrones _EPISODE, _CROSS_EPISODE, _SPECIAL y _EXTRA. La usan: resolve_season, forum_resolution.anchor_video_coverage y apply_forum.
 # ------------------------------------------------------------
@@ -109,7 +119,10 @@ def video_evidence(files):
                 semantic[:extra.start()], re.I))
         explicit_regular = any(int(m.group(1)) > 0 and int(m.group(2)) > 0
             for m in (*_EPISODE.finditer(semantic), *_CROSS_EPISODE.finditer(semantic)))
-        if extra and not numbered_episode:
+        half = _HALF_EPISODE.search(_FILE_DECORATION.sub(' ', PurePosixPath(semantic).stem).strip())
+        if half and not explicit_regular:
+            specials.append(name)
+        elif extra and not numbered_episode:
             extras.append(name)
         elif _SPECIAL.search(semantic) and not explicit_regular:
             specials.append(name)
@@ -239,6 +252,24 @@ def season_from_complete_numbering(names, normal_seasons, episodes):
                 if numbers == known and len(rows) == len(numbers):
                     complete.add(season)
     return next(iter(complete)) if len(plausible) == 1 and complete else None
+
+
+# ------------------------------------------------------------
+# Año de la obra observado en el primer post del foro (tracker_metadata_json.forum.work_year), o None
+# si falta, es inválido o el JSON no se puede leer. Sin I/O; límite de tamaño como los archivos.
+# Usa: json.loads sobre tracker_metadata_json. La usan: identity_store.normalized_decision y
+# forum_resolution.apply_forum.
+# ------------------------------------------------------------
+def forum_work_year(torrent):
+    raw = getattr(torrent, 'tracker_metadata_json', None) if torrent is not None else None
+    if not isinstance(raw, str) or len(raw) > 1024 * 1024:
+        return None
+    try:
+        forum = json.loads(raw).get('forum') or {}
+    except (ValueError, AttributeError):
+        return None
+    year = forum.get('work_year') if isinstance(forum, dict) else None
+    return year if type(year) is int else None
 
 
 # ------------------------------------------------------------
@@ -495,6 +526,87 @@ def _split_episode_zero(regular, specials):
 
 
 # ------------------------------------------------------------
+# Rango contiguo de episodios de la temporada `number` que cubren los vídeos: devuelve
+# (primer, último) episodio relativo o None. Exige al menos dos vídeos con número legible,
+# sin duplicados ni huecos, contenidos enteros en la temporada por numeración relativa
+# o, si no, por numeración absoluta de Sonarr (que se traduce a relativa y debe seguir
+# siendo contigua). Sirve para arcos; nunca cruza dos temporadas.
+# Puro, sin I/O. Usa: episode_number. La usa: _range_without_declaration.
+# ------------------------------------------------------------
+def _contiguous_range(regular, number, episodes):
+    numbers = [episode_number(name) for name in regular]
+    if len(numbers) < 2 or any(type(value) is not int for value in numbers) or len(set(numbers)) != len(numbers):
+        return None
+    numbers = sorted(numbers)
+    if numbers[-1] - numbers[0] + 1 != len(numbers):
+        return None
+    rows = [row for row in episodes if row['season_number'] == number and row['episode_number'] > 0]
+    relative = {row['episode_number'] for row in rows}
+    if set(numbers) <= relative:
+        return numbers[0], numbers[-1]
+    by_absolute = {row.get('absolute_number'): row['episode_number'] for row in rows if row.get('absolute_number')}
+    if set(numbers) <= set(by_absolute):
+        mapped = sorted(by_absolute[value] for value in numbers)
+        if mapped[-1] - mapped[0] + 1 == len(mapped):
+            return mapped[0], mapped[-1]
+    return None
+
+
+# ------------------------------------------------------------
+# Temporada completa con vídeos sobrantes: los vídeos numerados dentro de la temporada
+# `number` la cubren EXACTAMENTE (sin duplicados) y el resto no lleva número de esa
+# temporada (sin número legible o fuera de rango). Los sobrantes no pueden superar la
+# mitad de la temporada: un pack con más material ajeno que episodios no se acredita.
+# Solo se usa con temporada ya acreditada por otra evidencia. Puro, sin I/O.
+# Usa: episode_number. La usa: _regular_season.
+# ------------------------------------------------------------
+def _season_with_extras(regular, number, episodes):
+    full = {row['episode_number'] for row in episodes if row['season_number'] == number and row['episode_number'] > 0}
+    if not full:
+        return False
+    inside, leftover = [], 0
+    for name in regular:
+        found = episode_number(name)
+        if found is False:
+            return False
+        if type(found) is int and found in full:
+            inside.append(found)
+        else:
+            leftover += 1
+    return len(inside) == len(set(inside)) and set(inside) == full and 0 < leftover <= len(full) // 2
+
+
+# ------------------------------------------------------------
+# Arco o pack parcial sin temporada declarada: el título, sin su sufijo de parte/arco,
+# es exactamente el nombre de la serie o un alias, y los vídeos forman un rango contiguo
+# que solo encaja en UNA temporada normal (relativa o absoluta). Si el título declara
+# un rango «[a-b]», debe coincidir con los números de los vídeos. Una numeración 1..k
+# que encaja en varias temporadas se abstiene, y también un arco cuyos números absolutos
+# cruzan dos temporadas aunque una lectura relativa encaje en otra. Devuelve (temporada, inicio, fin) o None.
+# Puro, sin I/O. Usa: _contiguous_range, episode_number, release_coverage_root,
+# identity_title, title_key. La usa: _regular_season.
+# ------------------------------------------------------------
+def _range_without_declaration(title, regular, normal, episodes, names):
+    root = title_key(release_coverage_root(title) or _TITLE_RANGE.sub(' ', identity_title(title)).strip(' -–—:'))
+    if not root or root not in {title_key(name) for name in names if isinstance(name, str)}:
+        return None
+    numbers = [episode_number(name) for name in regular]
+    declared = _TITLE_RANGE.search(title)
+    if declared and (any(type(value) is not int for value in numbers)
+                     or (min(numbers), max(numbers)) != (int(declared[1]), int(declared[2]))):
+        return None
+    found = {(season, *covered) for season in sorted(normal)
+             if (covered := _contiguous_range(regular, season, episodes)) is not None}
+    # Números que existen como absolutos de la serie pero en varias temporadas: el arco
+    # cruza temporadas y una lectura relativa en otra temporada sería una coincidencia.
+    absolute = {row.get('absolute_number'): row['season_number'] for row in episodes
+                if row['season_number'] in normal and row['episode_number'] > 0 and row.get('absolute_number')}
+    if numbers and set(numbers) <= set(absolute) and len({absolute[value] for value in numbers}) > 1:
+        return None
+    return next(iter(found)) if len(found) == 1 else None
+
+
+# ------------------------------------------------------------
 # Resuelve UNA temporada tras identidad usando catálogo local, scopes y snapshot.
 # No hace HTTP ni SQL ni inventa S01 por recuento entre varias temporadas iguales.
 # Contradicciones, rangos y packs parciales quedan -1/revisión: el contrato
@@ -520,15 +632,22 @@ def _split_episode_zero(regular, specials):
 # (`especial_con_episodio`, rango start=end); sin ella queda S00 sin episodio, que no se publica.
 # El audio externo se resuelve igual sobre sus pistas (_audio_as_videos), con motivo `audio_*`;
 # esa temporada solo sirve para mostrarlo en la WebUI (Torznab no publica audio).
+# forum_root: el hilo del foro de la ficha es la raíz del árbol de la serie (sin
+# precuela). Sin otra evidencia, y si el título no declara temporada ni parte y el año de
+# la obra coincide con el estreno de S1, acredita S1 con las mismas guardas de archivos.
+# Un vídeo único sin marca de especial cuyo título nombra un episodio S00 concreto de
+# Sonarr se publica como ese especial (película, OVA o edición sin la palabra «película»).
+# Una temporada normal emitida lejos del año de la obra del foro se descarta (_work_year_check).
 # Usa: audio_only, _audio_as_videos, video_evidence, _split_episode_zero, _regular_season, special_episode,
+# _work_year_check,
 # normalize_release. La usan: identity_store.normalized_decision y forum_resolution (anchor_video_coverage, apply_forum).
 # ------------------------------------------------------------
 def resolve_season(title, description, *, seasons, episodes, aliases=(), files=None, hint=None, published=None,
-                   work_year=None, names=()):
+                   work_year=None, names=(), forum_root=False):
     if files is not None and audio_only(files):
         found = resolve_season(title, description, seasons=seasons, episodes=episodes, aliases=aliases,
                                files=_audio_as_videos(files), hint=hint, published=published,
-                               work_year=work_year, names=names)
+                               work_year=work_year, names=names, forum_root=forum_root)
         return SeasonResolution(found.number, 'audio_' + found.reason, found.review, 0, found.extras,
                                 found.start, found.end)
     normalized = normalize_release(title, description)
@@ -556,15 +675,43 @@ def resolve_season(title, description, *, seasons, episodes, aliases=(), files=N
                                 not valid, videos, len(extras))
     if mixed and special_release:
         return SeasonResolution(-1, 'conflicto_o_contenido_mixto', True, videos, len(extras))
+    if not mixed and len(regular) == 1 and 0 in known and counts.get(0) and not file_seasons - {0}:
+        number = special_episode(title, regular, episodes, names)
+        if number is not None:
+            return SeasonResolution(0, 'especial_con_episodio', False, videos, len(extras), number, number)
     resolved = _regular_season(title, normalized, regular, files, file_seasons, known, counts, episodes, aliases,
-                               hint, published, work_year, names)
+                               hint, published, work_year, names, forum_root)
     if mixed:
-        # Híbrido: solo una temporada normal completa (no parcial) admite especiales añadidos.
-        if resolved.number > 0 and len(regular) == counts.get(resolved.number):
-            return SeasonResolution(resolved.number, 'temporada_con_especiales', False, videos, len(extras))
+        # Híbrido: una temporada normal completa, o una parte cubierta exactamente por los
+        # vídeos regulares, admite especiales añadidos (OVA, 00, episodios N.5). La parte
+        # debe estar declarada o no empezar en 1: un cour reiniciado sin «Parte N» es ambiguo.
+        part = (resolved.start is not None and len(regular) == resolved.end - resolved.start + 1
+                and (release_part_number(title) is not None or resolved.start > 1))
+        if resolved.number > 0 and (part or resolved.start is None and len(regular) == counts.get(resolved.number)):
+            return _work_year_check(SeasonResolution(resolved.number, 'temporada_con_especiales', False, videos,
+                                                     len(extras), resolved.start, resolved.end), episodes, work_year)
         return SeasonResolution(-1, 'conflicto_o_contenido_mixto', True, videos, len(extras))
-    return SeasonResolution(resolved.number, resolved.reason, resolved.review, videos, len(extras),
-                            resolved.start, resolved.end)
+    return _work_year_check(SeasonResolution(resolved.number, resolved.reason, resolved.review, videos, len(extras),
+                                             resolved.start, resolved.end), episodes, work_year)
+
+
+# ------------------------------------------------------------
+# Contraste final con el año de la obra del foro: una temporada normal (o su
+# rango) cuyos episodios se emitieron lejos de ese año (fuera de primer año − 1 …
+# último año + 1) no es la obra de la ficha aunque los archivos encajen (un spin-off
+# con su propia S01E01-E13 que coincide en tamaño con la S1 de la serie madre). Sin
+# año o sin fechas completas en Sonarr no contradice. Pura, sin I/O.
+# Usa: _as_date. La usa: resolve_season.
+# ------------------------------------------------------------
+def _work_year_check(resolution, episodes, work_year):
+    if resolution.number <= 0 or type(work_year) is not int:
+        return resolution
+    dates = [_as_date(row.get('air_date')) for row in episodes
+             if row['season_number'] == resolution.number and row['episode_number'] > 0
+             and (resolution.start is None or resolution.start <= row['episode_number'] <= resolution.end)]
+    if not dates or None in dates or min(dates).year - 1 <= work_year <= max(dates).year + 1:
+        return resolution
+    return SeasonResolution(-1, 'año_de_obra_incompatible', True, resolution.videos, resolution.extras)
 
 
 # ------------------------------------------------------------
@@ -575,12 +722,17 @@ def resolve_season(title, description, *, seasons, episodes, aliases=(), files=N
 # Un pack parcial que coincide con un bloque de emisión de Sonarr se acredita como parte
 # de temporada con su rango (start/end), con o sin temporada declarada. Una temporada N del
 # fansub que Sonarr no tiene se acepta si equivale al bloque N de una temporada (_declared_cour).
+# Con temporada acreditada, un pack que la cubre con vídeos sobrantes (_season_with_extras)
+# también se acredita; un pack parcial sin bloque exacto sigue sin publicarse. Sin evidencia, la
+# raíz del árbol del foro (forum_root) lleva a S1 y un arco cuyo rango encaja en una sola
+# temporada (_range_without_declaration) se publica como rango.
 # Usa: alias_seasons, official_season, compatible_files, season_from_complete_numbering, _aired_seasons,
-# _season_of_year, _season_part, _declared_cour, _part_without_declaration, identity.release_coverage_root y
+# _season_of_year, _season_part, _declared_cour, _part_without_declaration, _season_with_extras,
+# _contiguous_range, _range_without_declaration, identity.release_coverage_root y
 # identity.release_part_number. La usa: resolve_season.
 # ------------------------------------------------------------
 def _regular_season(title, normalized, regular, files, file_seasons, known, counts, episodes, aliases, hint, published,
-                    work_year=None, names=()):
+                    work_year=None, names=(), forum_root=False):
     evidence = set(alias_seasons(title, aliases, known, episodes))
     if hint is not None:
         if type(hint) is not int or hint not in known:
@@ -609,6 +761,11 @@ def _regular_season(title, normalized, regular, files, file_seasons, known, coun
             covered = _season_part(regular, number, episodes, release_part_number(title))
             if covered is not None:
                 return SeasonResolution(number, 'parte_de_temporada', False, start=covered[0], end=covered[1])
+            # Un pack parcial con temporada solo declarada NO se publica como rango: la
+            # temporada del fansub puede no ser la de Sonarr y la numeración reiniciada de
+            # un cour posterior parecería su inicio.
+            if _season_with_extras(regular, number, episodes):
+                return SeasonResolution(number, 'temporada_con_extras', False)
             return SeasonResolution(-1, 'pack_parcial_o_sobrantes', True)
         if regular and counts.get(number) and not compatible_files(regular, number, episodes):
             return SeasonResolution(-1, 'archivos_incompatibles', True)
@@ -631,6 +788,16 @@ def _regular_season(title, normalized, regular, files, file_seasons, known, coun
     part = _part_without_declaration(title, regular, normal, episodes, names)
     if part is not None:
         return SeasonResolution(part[0], 'parte_por_bloque_unico', False, start=part[1], end=part[2])
+    if forum_root and 1 in normal and declared < 0 and release_part_number(title) is None and regular:
+        first = [_as_date(row.get('air_date')) for row in episodes if row['season_number'] == 1 and row['episode_number'] > 0]
+        if type(work_year) is int and first and None not in first and abs(min(first).year - work_year) <= 1:
+            found = _regular_season(title, normalized, regular, files, file_seasons, known, counts, episodes, aliases,
+                                    1, published, work_year, names)
+            if found.number == 1:
+                return SeasonResolution(1, 'foro_raiz_del_arbol', False, start=found.start, end=found.end)
+    ranged = _range_without_declaration(title, regular, normal, episodes, names)
+    if ranged is not None:
+        return SeasonResolution(ranged[0], 'arco_por_rango', False, start=ranged[1], end=ranged[2])
     return SeasonResolution(-1, 'sin_evidencia_suficiente', False)
 
 

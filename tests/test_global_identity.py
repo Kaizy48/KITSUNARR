@@ -48,6 +48,16 @@ class GlobalComparisonTests(unittest.TestCase):
         self.assertGreater(ranked[0].quality, ranked[1].quality)
 
     # ------------------------------------------------------------
+    # Un nombre repetido al principio y al final del título no penaliza la
+    # comparación; una repetición en medio del título no se recorta.
+    # ------------------------------------------------------------
+    def test_repeated_lead_name_is_ignored(self):
+        series = IdentityCandidate(tvdb_id=1, title='Della Alpha Beta')
+        self.assertEqual(progressive_identity('Alpha Beta Della Alpha Beta', [series]).tvdb_id, 1)
+        middle = IdentityCandidate(tvdb_id=2, title='Gamma Delta Epsilon 2')
+        self.assertEqual(progressive_identity('Gamma Delta Epsilon 2: Gamma Delta Zeta', [middle]).tvdb_id, 2)
+
+    # ------------------------------------------------------------
     # Aliases del mismo TVDB se agrupan y no empatan entre sí; dos identidades
     # con igual evidencia sí quedan ambiguas aunque una sea recomendada.
     # ------------------------------------------------------------

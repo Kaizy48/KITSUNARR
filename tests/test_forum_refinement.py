@@ -168,6 +168,21 @@ class ForumPersistenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(apply_forum(self.engine, 'UNF-2'))
 
     # ------------------------------------------------------------
+    # La equivalencia del foro pasa el año de la obra a la resolución propia:
+    # otro fansub cuya obra es de un año lejano a la emisión de S1 no hereda S1.
+    # ------------------------------------------------------------
+    async def test_equivalence_respects_work_year(self):
+        with Session(self.engine) as session:
+            for row in session.exec(select(Episode)).all():
+                row.air_date = date(2016, 4, 3) if row.season_number == 1 else date(2017, 4, 1)
+                session.add(row)
+            session.commit()
+        self.add_row(3, forum(300, [3], others=[100], year=2025))
+        self.assertFalse(apply_forum(self.engine, 'UNF-3'))
+        self.add_row(4, forum(400, [4], others=[100], year=2016))
+        self.assertTrue(apply_forum(self.engine, 'UNF-4'))
+
+    # ------------------------------------------------------------
     # Edición del ancla invalida inmediatamente presentación; no resucita ID/S
     # al borrarla por FK. La ficha queda pendiente de revalidación independiente.
     # ------------------------------------------------------------

@@ -13,7 +13,8 @@ from core.database.models import (TorrentCache, TorrentForumEvidence, Series, Se
 from core.database.catalog import apply_identity_decision, apply_normalization_decision
 from services.metadata.contracts import IdentityDecision, NormalizationDecision
 from services.metadata.normalization import normalize_release, release_title
-from services.metadata.season_resolution import resolve_season, alias_seasons, video_evidence, season_blocks
+from services.metadata.season_resolution import (resolve_season, alias_seasons, video_evidence, season_blocks,
+                                                 forum_work_year)
 
 
 # ------------------------------------------------------------
@@ -326,6 +327,11 @@ def anchors_for(session, row, observed, anchor_guid=None):
 # supere validación propia de archivos/cours. Guarda procedencia separada de
 # snapshot, sin copiar codecs/fansub/hash. No red; caller notifica tras commit.
 # La comprobación de precuela especial consulta únicamente hilos ya en caché.
+# La resolución propia recibe el año de la obra y los nombres de la serie como en
+# el worker: un especial heredado conserva su episodio S00 y una temporada lejos
+# del año de la obra no se hereda.
+# Usa: anchors_for, dated_first_season, sequel_block, season_resolution.resolve_season,
+# season_resolution.forum_work_year. La usan: identity_runner y forum_discovery.
 # ------------------------------------------------------------
 def apply_forum(engine, guid, *, anchor_guid=None):
     with catalog_session(engine, write=True) as session:
@@ -386,7 +392,8 @@ def apply_forum(engine, guid, *, anchor_guid=None):
                 return False
             files = files_for(row)
             result = resolve_season(title, description, seasons=catalog[1], episodes=catalog[2],
-                aliases=catalog[3], files=files, hint=hint)
+                aliases=catalog[3], files=files, hint=hint, work_year=forum_work_year(row),
+                names=[catalog[0].title, *(catalog[0].aliases or ())])
             # Sin vídeos propios no publicamos una temporada de vídeo por herencia.
             regular, _, specials, _ = video_evidence(files)
             if not regular and not specials:

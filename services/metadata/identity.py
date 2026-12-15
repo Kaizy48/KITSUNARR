@@ -347,6 +347,23 @@ def _variant_score(key, numbers, names, threshold):
 
 
 # ------------------------------------------------------------
+# Quita un bloque inicial de dos o más palabras que el título repite AL FINAL
+# («Arcana Famiglia La Storia della Arcana Famiglia» → «La Storia della Arcana
+# Famiglia»): el nombre duplicado no debe penalizar la comparación. Una repetición
+# en medio del título no cuenta. Sin repetición devuelve el título intacto.
+# Pura. La usa rank_variants.
+# ------------------------------------------------------------
+def _without_repeated_lead(title):
+    words = identity_title(title).split()
+    for size in range(len(words) // 2, 1, -1):
+        lead = [title_key(word) for word in words[:size]]
+        rest = [title_key(word) for word in words[size:]]
+        if len(rest) > size and rest[-size:] == lead:
+            return ' '.join(words[size:])
+    return title
+
+
+# ------------------------------------------------------------
 # Evalúa TODOS los prefijos contra TODOS los IDs antes de ordenar globalmente.
 # score es similitud, coverage fracción de título conservada y quality=score*
 # coverage: recortar no gana peso artificial. Umbral explícito permite descubrimiento
@@ -365,7 +382,7 @@ def _variant_score(key, numbers, names, threshold):
 def rank_variants(title, candidates, *, minimum=.8, reference_candidates=None, progressive=True, protect_exact=True):
     if minimum not in (.5, .8):
         raise ValueError('Umbral de comparación inválido.')
-    original, year = explicit_series_year(title)
+    original, year = explicit_series_year(_without_repeated_lead(title))
     variants = title_prefixes(original) if progressive else (original,)
     prepared = _comparison_candidates(candidates, title, year=year)
     references = (prepared if reference_candidates is None

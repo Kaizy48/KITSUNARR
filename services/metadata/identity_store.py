@@ -82,7 +82,7 @@ def prepare_identity(engine, guid):
 # ------------------------------------------------------------
 # «Título original» de un hilo del foro verificado (tracker_metadata_json.forum.
 # original_title), o None si falta, el hilo no está verificado o el JSON no se
-# puede leer. Sin I/O; mismo límite de tamaño que _work_year. La usa
+# puede leer. Sin I/O; mismo límite de tamaño que forum_work_year. La usa
 # prepare_identity; lo consume IdentityRunner._identity_from_name.
 # ------------------------------------------------------------
 def forum_original_title(raw):
@@ -194,9 +194,10 @@ def commit_identity(engine, snapshot, candidate_ids=(), selected_id=None, *, evi
 # Temporada derivada del foro se reutiliza solo mientras su procedencia siga
 # vigente y pasa otra vez por el mismo contraste de cobertura. La fecha de
 # publicación de la ficha acota qué temporadas ya se habían emitido, y el año
-# de la obra del foro puede señalar la única temporada estrenada ese año.
+# de la obra del foro puede señalar la única temporada estrenada ese año, y un hilo
+# raíz del árbol del foro (_forum_root) permite S1 sin otra evidencia.
 # Una parte de temporada viaja como rango covered_episode_start/end en la decisión.
-# Usa: season_resolution.resolve_season, _work_year, _forum_hint. La usan: commit_identity, commit_manual_link, preview_decision y normalization_store.
+# Usa: season_resolution.resolve_season, season_resolution.forum_work_year, _forum_hint, _forum_root. La usan: commit_identity, commit_manual_link, preview_decision y normalization_store.
 # ------------------------------------------------------------
 def normalized_decision(session, title, description, selected_id, translated=None, *, torrent=None, staged=None):
     normalized = normalize_release(title, description)
@@ -204,7 +205,7 @@ def normalized_decision(session, title, description, selected_id, translated=Non
     start = end = None
     series = staged.item.series if staged else session.get(Series, selected_id) if selected_id is not None else None
     if series is not None and series.origin != 'imported' and series.identity_verified_at is not None:
-        from services.metadata.season_resolution import resolve_season
+        from services.metadata.season_resolution import resolve_season, forum_work_year
         if staged:
             episodes = staged.episodes or ()
             seasons = {row.season_number for row in (*staged.item.seasons, *episodes)}
@@ -224,7 +225,8 @@ def normalized_decision(session, title, description, selected_id, translated=Non
         resolved = resolve_season(title, description, seasons=seasons,
             episodes=[row.model_dump() for row in episodes], aliases=[row.model_dump() for row in aliases], files=files,
             hint=_forum_hint(session, torrent), published=torrent.published_at if torrent is not None else None,
-            work_year=_work_year(torrent), names=[series.title, *(series.aliases or ())])
+            work_year=forum_work_year(torrent), names=[series.title, *(series.aliases or ())],
+            forum_root=_forum_root(torrent))
         number, review = resolved.number, resolved.review
         start, end = (resolved.start, resolved.end) if number >= 0 else (None, None)
         logger.info('Resolución de temporada | guid=%s | tvdb=%s | temporada=%s | motivo=%s | videos=%s | extras=%s | revision=%s | episodios=%s',
@@ -239,20 +241,19 @@ def normalized_decision(session, title, description, selected_id, translated=Non
 
 
 # ------------------------------------------------------------
-# Año de la obra observado en el primer post del foro (tracker_metadata_json.forum.work_year), o None
-# si falta, es inválido o el JSON no se puede leer. Sin I/O; límite de tamaño como los archivos.
-# Usa: json.loads sobre tracker_metadata_json. La usa: normalized_decision.
+# True si el hilo verificado del foro de la ficha es la raíz del árbol de su serie: no
+# tiene ninguna relación «precuela» (secuelas, otros fansubs, versiones alternativas,
+# historias paralelas u OVAs sí se admiten). Hilo ausente, no verificado o ajeno a la
+# ficha devuelve False. Sin I/O. Usa: forum_resolution.observation. La usa: normalized_decision.
 # ------------------------------------------------------------
-def _work_year(torrent):
-    raw = getattr(torrent, 'tracker_metadata_json', None) if torrent is not None else None
-    if not isinstance(raw, str) or len(raw) > 1024 * 1024:
-        return None
-    try:
-        forum = json.loads(raw).get('forum') or {}
-    except (ValueError, AttributeError):
-        return None
-    year = forum.get('work_year') if isinstance(forum, dict) else None
-    return year if type(year) is int else None
+def _forum_root(torrent):
+    if torrent is None:
+        return False
+    from services.metadata.forum_resolution import observation
+    observed = observation(torrent)
+    if not observed:
+        return False
+    return not any(isinstance(edge, dict) and edge.get('kind') == 'precuela' for edge in observed['relations'])
 
 
 # ------------------------------------------------------------
