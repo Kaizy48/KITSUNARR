@@ -184,5 +184,5 @@
 {% endblock %}
 
 {% block extra_js %}
-<script src="{{ url_for('static', path='js/views/edit_torrent.js') }}"></script>
+<script src="{{ url_for('static', path='js/views/edit_torrent.js') }}?v={{ asset_version('js/views/edit_torrent.js') }}"></script>
 {% endblock %}

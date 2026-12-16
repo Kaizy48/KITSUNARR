@@ -48,8 +48,9 @@
 {% endblock %}
 
 {% block extra_js %}
-<script src="{{ url_for('static', path='js/core/torrent_filters.js') }}"></script>
-<script src="{{ url_for('static', path='js/views/search.js') }}"></script>
+<script src="{{ url_for('static', path='js/core/torrent_filters.js') }}?v={{ asset_version('js/core/torrent_filters.js') }}"></script>
+<script src="{{ url_for('static', path='js/core/torrent_card.js') }}?v={{ asset_version('js/core/torrent_card.js') }}"></script>
+<script src="{{ url_for('static', path='js/views/search.js') }}?v={{ asset_version('js/views/search.js') }}"></script>
 {% endblock %}
 
 {% block modals %}

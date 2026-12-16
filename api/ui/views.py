@@ -90,7 +90,28 @@ async def render_torrent_detail(request: Request, guid: str):
     return templates.TemplateResponse(
         request=request,
         name="views/tracker_torrent.html",
-        context={"guid": guid}
+        context={"guid": guid, "preview": False}
+    )
+
+# ------------------------------------------------------------
+# Renderiza las últimas subidas del tracker. Recibe Request y devuelve
+# TemplateResponse de views/recent.html; los datos los pide recent.js.
+# ------------------------------------------------------------
+@router.get("/recent")
+async def render_recent(request: Request):
+    return templates.TemplateResponse(request=request, name="views/recent.html")
+
+# ------------------------------------------------------------
+# Muestra una ficha que no está en la biblioteca con la misma página de ficha en modo
+# vista previa: sin editar, borrar ni mandar al cliente. Recibe Request y guid y
+# devuelve TemplateResponse; tracker_torrent.js pide los datos.
+# ------------------------------------------------------------
+@router.get("/recent/torrent/{guid}")
+async def render_recent_detail(request: Request, guid: str):
+    return templates.TemplateResponse(
+        request=request,
+        name="views/tracker_torrent.html",
+        context={"guid": guid, "preview": True}
     )
 
 # ------------------------------------------------------------

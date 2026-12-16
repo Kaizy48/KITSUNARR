@@ -10,7 +10,7 @@ from sqlmodel import select
 from core.app.catalog_io import catalog_session
 from core.app.encrypt import decrypt_secret
 from core.app.logger import logger
-from core.database.models import SystemConfig, IndexerConfig, TorrentCache, Series, Season
+from core.database.models import SystemConfig, IndexerConfig, RecentUpload, TorrentCache, Series, Season
 from services.arr.sonarr_client import SonarrClient, SonarrError, media_cover_path
 from services.artwork.cache import ArtworkCache
 from services.artwork.images import fetch_tracker_image, tracker_url
@@ -70,6 +70,7 @@ def save_mode(engine, mode):
 # específico. Serie sin torrent usa hasta32 pósters vinculados ordenados por GUID
 # y el primero válido. Sonarr específico antes de general, nunca una temporada
 # ajena. Solo utiliza referencias Sonarr/tracker acreditadas por el snapshot.
+# Una ficha que no está en la biblioteca usa la portada guardada en las últimas subidas.
 # Cierra SQL antes HTTP y revalida el plan después.
 # ------------------------------------------------------------
 def read_plan(engine, *, guid=None, tvdb_id=None, kind='poster', season=None):
@@ -77,8 +78,11 @@ def read_plan(engine, *, guid=None, tvdb_id=None, kind='poster', season=None):
         config = session.exec(select(SystemConfig)).first()
         mode = config.artwork_mode if config and config.artwork_mode in MODES else 'cache'
         torrent = session.get(TorrentCache, guid) if guid else None
+        upload = None
         if guid and torrent is None:
-            return Plan(mode, ())
+            upload = session.exec(select(RecentUpload).where(RecentUpload.guid == guid)).first()
+            if upload is None or not upload.snapshot:
+                return Plan(mode, ())
         series = None
         if torrent is not None:
             if torrent.series_id and torrent.identification_status == 'ready':
@@ -117,6 +121,8 @@ def read_plan(engine, *, guid=None, tvdb_id=None, kind='poster', season=None):
                     seen.add(path)
                     candidates.append(Candidate('sonarr', reference, specific, series.sonarr_series_id, series.tvdb_id))
         sources = [(torrent.poster_url, torrent.indexer)] if torrent else []
+        if upload is not None:
+            sources = [(upload.snapshot.get('poster_url'), upload.identifier)]
         if torrent is None and accredited:
             sources = session.exec(select(TorrentCache.poster_url, TorrentCache.indexer).where(
                 TorrentCache.series_id == series.id, TorrentCache.identification_status == 'ready',

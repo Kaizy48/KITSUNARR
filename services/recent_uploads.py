@@ -1,8 +1,10 @@
 """Consulta periódica de las últimas subidas del tracker y alta de las que son de la biblioteca."""
 
 import asyncio
+from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 import random
+import time
 from types import SimpleNamespace
 
 import httpx
@@ -14,7 +16,7 @@ from core.app.indexers.availability import TrackerUnavailable
 from core.app.indexers.base import IndexerSearchError
 from core.app.indexers.deduplication import ficha_guard
 from core.app.indexers.manager import indexer_manager
-from core.app.indexers.pacing import wait_turn
+from core.app.indexers.pacing import WEBUI, priority, wait_turn
 from core.app.logger import logger
 from core.database.models import IndexerConfig, IndexerFeed, RecentUpload, TorrentCache
 from services.arr.sonarr_client import SonarrError
@@ -36,6 +38,8 @@ BUSY_RETRIES, BUSY_SECONDS = 3, 5
 RETRY_MINUTES = 15
 # Adelanto aleatorio máximo de cada consulta, en minutos. Nunca la retrasa.
 JITTER_MINUTES = 5
+# Páginas anteriores del listado y fichas abiertas desde la WebUI: solo en memoria.
+PAGE_SECONDS, MAX_PAGE, MAX_VIEWED = 600, 200, 100
 # Campos del snapshot que se guardan: los que consumen la ingestión y la WebUI.
 _SNAPSHOT_FIELDS = ('source_guid', 'tracker_title', 'original_title', 'title', 'fansub', 'description',
     'poster_url', 'forum_url', 'screenshots_json', 'file_entries_json', 'raw_filenames', 'tags', 'size_bytes',
@@ -70,6 +74,53 @@ def load_feeds(engine):
                 session.flush()
             feeds.append(SimpleNamespace(**feed.model_dump(), name=config.name, cookie=config.cookie_string))
     return feeds
+
+
+# ------------------------------------------------------------
+# Estado de la consulta de cada indexador activo que la admite, para la WebUI: nombre,
+# intervalo, última y próxima consulta y último error (código cerrado). Solo lectura en
+# la sesión recibida, sin credenciales. La usan la API de últimas subidas y read_health.
+# ------------------------------------------------------------
+def feed_status(session):
+    status = []
+    for config in session.exec(select(IndexerConfig).where(IndexerConfig.is_enabled != False)
+                               .order_by(IndexerConfig.identifier)).all():
+        if not config.cookie_string or not hasattr(indexer_manager.get_indexer(config.identifier), 'recent_page'):
+            continue
+        feed = session.get(IndexerFeed, config.identifier) or IndexerFeed(identifier=config.identifier)
+        status.append(dict(identifier=config.identifier, name=config.name, interval_hours=feed.interval_hours,
+            checked_at=feed.checked_at, next_check_at=feed.next_check_at, error=feed.last_error))
+    return status
+
+
+# ------------------------------------------------------------
+# Añade una ficha a la biblioteca por decisión del usuario, aunque la hubiera borrado
+# antes, y la marca como guardada si está entre las últimas subidas. Recibe el
+# indexador, el guid y la ficha leída. Transacción propia. Depende de
+# upsert_search_snapshot. La usa la API de últimas subidas.
+# ------------------------------------------------------------
+def keep_upload(engine, identifier, guid, snapshot):
+    with catalog_session(engine, write=True) as session:
+        config = session.get(IndexerConfig, identifier)
+        if config is None:
+            raise ValueError('El indexador ya no existe.')
+        if session.get(TorrentCache, guid) is None:
+            upsert_search_snapshot(session, dict(snapshot, guid=guid, scraped_from_tracker=True),
+                identifier, config.name, '')
+        for row in session.exec(select(RecentUpload).where(RecentUpload.identifier == identifier,
+                                                           RecentUpload.guid == guid)).all():
+            row.saved = True
+            session.add(row)
+
+
+# ------------------------------------------------------------
+# Ficha guardada de una de las últimas subidas, o None si no está o aún no se ha leído.
+# Devuelve (indexador, snapshot). Solo lectura. La usa RecentUploads.view.
+# ------------------------------------------------------------
+def stored_upload(engine, guid):
+    with catalog_session(engine) as session:
+        row = session.exec(select(RecentUpload).where(RecentUpload.guid == guid)).first()
+        return (row.identifier, dict(row.snapshot)) if row and row.snapshot else None
 
 
 # ------------------------------------------------------------
@@ -223,6 +274,7 @@ class RecentUploads:
         self.engine, self.runner, self.changed, self.paused = engine, runner, changed, paused
         self.complete, self.saved = complete, False
         self.task = None
+        self.pages, self.viewed, self.browsing = {}, OrderedDict(), asyncio.Lock()
 
     # ------------------------------------------------------------
     # Crea la tarea una sola vez. Debe llamarse dentro del event loop.
@@ -403,3 +455,58 @@ class RecentUploads:
         self.changed('ficha nueva de la biblioteca')
         logger.info('Última subida guardada | guid=%s | tvdb=%s', upload.guid, tvdb_id, extra={'category': 'INDEXER'})
         return True
+
+    # ------------------------------------------------------------
+    # Lee una página del listado anterior a las últimas subidas, a petición de la WebUI.
+    # Es una sola petición por indexador y la repite como mucho cada PAGE_SECONDS; las
+    # fichas no se leen. Devuelve (filas, hay_siguiente). Cede el tracker a Sonarr. Un
+    # tracker caído o una página no válida se propagan. La usa la API de últimas subidas.
+    # ------------------------------------------------------------
+    async def older(self, number):
+        rows, more = [], False
+        async with self.browsing, httpx.AsyncClient(follow_redirects=False, timeout=30.0) as client:
+            now = time.monotonic()
+            self.pages = {key: value for key, value in self.pages.items() if value[0] > now}
+            for feed in await database_call(load_feeds, self.engine):
+                key = (feed.identifier, number)
+                if key not in self.pages:
+                    with priority(WEBUI):
+                        await wait_turn()
+                        found = await indexer_manager.get_indexer(feed.identifier).recent_page(
+                            client, decrypt_secret(feed.cookie), number)
+                    self.pages[key] = (time.monotonic() + PAGE_SECONDS, *found)
+                _, found, has_next = self.pages[key]
+                rows += [dict(guid=row['guid'], title=row['original_title'], fansub=row['fansub'],
+                              indexer=feed.identifier) for row in found]
+                more = more or has_next
+        return rows, more and number < MAX_PAGE
+
+    # ------------------------------------------------------------
+    # Ficha que no está en la biblioteca, para verla en la WebUI: la guardada con las
+    # últimas subidas, la ya abierta antes o, si no hay ninguna, la lee del tracker.
+    # Las leídas aquí quedan solo en memoria (MAX_VIEWED). Devuelve (indexador, snapshot)
+    # o None si no existe. Depende de stored_upload, ficha_guard y rehydrate_torrent. La
+    # usa la API de últimas subidas.
+    # ------------------------------------------------------------
+    async def view(self, guid):
+        found = await database_call(stored_upload, self.engine, guid) or self.viewed.get(guid)
+        if found:
+            return found
+        async with self.browsing:
+            if guid in self.viewed:
+                return self.viewed[guid]
+            for feed in await database_call(load_feeds, self.engine):
+                indexer = indexer_manager.get_indexer(feed.identifier)
+                prefix, _, number = guid.partition('-')
+                if prefix != indexer.GUID_PREFIX or not (number.isascii() and number.isdecimal()):
+                    continue
+                with priority(WEBUI):
+                    await wait_turn()
+                    async with ficha_guard(self.engine, guid):
+                        payload = await indexer.rehydrate_torrent(number, decrypt_secret(feed.cookie), '')
+                if payload:
+                    self.viewed[guid] = (feed.identifier, stored_snapshot(payload))
+                    while len(self.viewed) > MAX_VIEWED:
+                        self.viewed.popitem(last=False)
+                    return self.viewed[guid]
+        return None

@@ -6,8 +6,8 @@
     <title>Kitsunarr - {% block title %}Dashboard{% endblock %}</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"/>
-    <link rel="stylesheet" href="{{ url_for('static', path='css/style.css') }}"/>
-    <link rel="stylesheet" href="{{ url_for('static', path='css/navigation.css') }}"/>
+    <link rel="stylesheet" href="{{ url_for('static', path='css/style.css') }}?v={{ asset_version('css/style.css') }}"/>
+    <link rel="stylesheet" href="{{ url_for('static', path='css/navigation.css') }}?v={{ asset_version('css/navigation.css') }}"/>
     {% block extra_css %}{% endblock %}
     <link rel="icon" type="image/png" href="{{ url_for('static', path='img/Kitsunarr-logo-32x32.png') }}" />
   </head>
@@ -31,6 +31,7 @@
         <ul class="sidebar-list space-y-1">
           <li><a href="/indexers" aria-label="Indexadores" title="Indexadores" {% if active_page == 'indexers' %}aria-current="page"{% endif %} class="sidebar-link flex items-center py-3 text-sm font-bold rounded-lg transition-all {% if active_page == 'indexers' %}bg-yellow-500 text-black shadow-[0_0_15px_rgba(255,215,0,0.4)]{% else %}text-gray-400 hover:bg-gray-800 hover:text-white{% endif %}"><i class="sidebar-icon fa-solid fa-server" aria-hidden="true"></i><span class="sidebar-label">Indexadores</span></a></li>
           <li><a href="/search" aria-label="Búsqueda Tracker" title="Búsqueda Tracker" {% if active_page == 'search' %}aria-current="page"{% endif %} class="sidebar-link flex items-center py-3 text-sm font-bold rounded-lg transition-all {% if active_page == 'search' %}bg-yellow-500 text-black shadow-[0_0_15px_rgba(255,215,0,0.4)]{% else %}text-gray-400 hover:bg-gray-800 hover:text-white{% endif %}"><i class="sidebar-icon fa-solid fa-magnifying-glass" aria-hidden="true"></i><span class="sidebar-label">Búsqueda Tracker</span></a></li>
+          <li><a href="/recent" aria-label="Últimas subidas" title="Últimas subidas" {% if active_page == 'recent' %}aria-current="page"{% endif %} class="sidebar-link flex items-center py-3 text-sm font-bold rounded-lg transition-all {% if active_page == 'recent' %}bg-yellow-500 text-black shadow-[0_0_15px_rgba(255,215,0,0.4)]{% else %}text-gray-400 hover:bg-gray-800 hover:text-white{% endif %}"><i class="sidebar-icon fa-solid fa-clock-rotate-left" aria-hidden="true"></i><span class="sidebar-label">Últimas subidas</span></a></li>
           <li><a href="/cache" aria-label="Biblioteca Fichas Torrent" title="Biblioteca Fichas Torrent" {% if active_page == 'cache' %}aria-current="page"{% endif %} class="sidebar-link flex items-center py-3 text-sm font-bold rounded-lg transition-all {% if active_page == 'cache' %}bg-yellow-500 text-black shadow-[0_0_15px_rgba(255,215,0,0.4)]{% else %}text-gray-400 hover:bg-gray-800 hover:text-white{% endif %}"><i class="sidebar-icon fa-solid fa-database" aria-hidden="true"></i><span class="sidebar-label">Biblioteca Fichas Torrent</span></a></li>
           <li><a href="/series_search" aria-label="Búsqueda de metadatos de anime" title="Búsqueda de metadatos de anime" {% if active_page == 'series_search' %}aria-current="page"{% endif %} class="sidebar-link flex items-center py-3 text-sm font-bold rounded-lg transition-all {% if active_page == 'series_search' %}bg-blue-500 text-white shadow-[0_0_15px_rgba(59,130,246,0.4)]{% else %}text-gray-400 hover:bg-gray-800 hover:text-white{% endif %}"><i class="sidebar-icon fa-solid fa-magnifying-glass-plus" aria-hidden="true"></i><span class="sidebar-label">Búsqueda de metadatos de anime</span></a></li>
           <li><a href="/library" aria-label="Biblioteca de metadatos TVDB" title="Biblioteca de metadatos TVDB" {% if active_page == 'library' %}aria-current="page"{% endif %} class="sidebar-link flex items-center py-3 text-sm font-bold rounded-lg transition-all {% if active_page == 'library' %}bg-blue-500 text-white shadow-[0_0_15px_rgba(59,130,246,0.4)]{% else %}text-gray-400 hover:bg-gray-800 hover:text-white{% endif %}"><i class="sidebar-icon fa-solid fa-folder-tree" aria-hidden="true"></i><span class="sidebar-label">Biblioteca de metadatos TVDB</span></a></li>
@@ -52,16 +53,19 @@
         <div class="app-header-actions flex items-center shrink-0">
 
           <div class="poster-size-controls flex items-center space-x-1 mr-6 bg-black/40 p-1.5 rounded-lg border border-gray-800 shadow-inner">
-              <button type="button" onclick="changeTextSize('compact')" class="w-8 h-8 flex items-center justify-center text-gray-500 hover:text-yellow-500 hover:bg-gray-800 rounded transition focus:outline-none focus:ring-2 focus:ring-yellow-500" title="Pósters Pequeños" aria-label="Usar pósters pequeños">
+              <button type="button" data-poster-size="compact" aria-pressed="false" onclick="changeTextSize('compact')" class="w-8 h-8 flex items-center justify-center text-gray-500 hover:text-yellow-500 hover:bg-gray-800 rounded transition focus:outline-none focus:ring-2 focus:ring-yellow-500" title="Pósters Pequeños" aria-label="Usar pósters pequeños">
                   <i class="fa-solid fa-table-cells text-sm" aria-hidden="true"></i>
               </button>
-              <button type="button" onclick="changeTextSize('normal')" class="w-8 h-8 flex items-center justify-center text-gray-500 hover:text-yellow-500 hover:bg-gray-800 rounded transition focus:outline-none focus:ring-2 focus:ring-yellow-500" title="Pósters Normales" aria-label="Usar pósters normales">
+              <button type="button" data-poster-size="normal" aria-pressed="false" onclick="changeTextSize('normal')" class="w-8 h-8 flex items-center justify-center text-gray-500 hover:text-yellow-500 hover:bg-gray-800 rounded transition focus:outline-none focus:ring-2 focus:ring-yellow-500" title="Pósters Normales" aria-label="Usar pósters normales">
                   <i class="fa-solid fa-table-cells-large text-base" aria-hidden="true"></i>
               </button>
-              <button type="button" onclick="changeTextSize('large')" class="w-8 h-8 flex items-center justify-center text-gray-500 hover:text-yellow-500 hover:bg-gray-800 rounded transition focus:outline-none focus:ring-2 focus:ring-yellow-500" title="Pósters Grandes" aria-label="Usar pósters grandes">
+              <button type="button" data-poster-size="large" aria-pressed="false" onclick="changeTextSize('large')" class="w-8 h-8 flex items-center justify-center text-gray-500 hover:text-yellow-500 hover:bg-gray-800 rounded transition focus:outline-none focus:ring-2 focus:ring-yellow-500" title="Pósters Grandes" aria-label="Usar pósters grandes">
                   <i class="fa-solid fa-square text-lg" aria-hidden="true"></i>
               </button>
           </div>
+          <a id="rss_indicator" href="/recent" class="notification-indicator rss-indicator" data-severity="idle" aria-label="RSS: comprobando" title="RSS">
+            <i class="fa-solid fa-square-rss" aria-hidden="true"></i>
+          </a>
           <div class="notification-anchor">
             <button id="health_toggle" type="button" class="notification-indicator" data-severity="warning" aria-expanded="false" aria-controls="health_panel" aria-label="Notificaciones: comprobando configuración" title="Notificaciones">
               <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
@@ -130,15 +134,15 @@
 
     {% block modals %}{% endblock %}
 
-    <script src="{{ url_for('static', path='js/core/globals.js') }}"></script>
-    <script src="{{ url_for('static', path='js/core/utils.js') }}"></script>
-    <script src="{{ url_for('static', path='js/core/health.js') }}"></script>
-    <script src="{{ url_for('static', path='js/core/navigation.js') }}"></script>
-    <script src="{{ url_for('static', path='vendor/marked/marked.umd.js') }}"></script>
-    <script src="{{ url_for('static', path='vendor/dompurify/purify.min.js') }}"></script>
+    <script src="{{ url_for('static', path='js/core/globals.js') }}?v={{ asset_version('js/core/globals.js') }}"></script>
+    <script src="{{ url_for('static', path='js/core/utils.js') }}?v={{ asset_version('js/core/utils.js') }}"></script>
+    <script src="{{ url_for('static', path='js/core/health.js') }}?v={{ asset_version('js/core/health.js') }}"></script>
+    <script src="{{ url_for('static', path='js/core/navigation.js') }}?v={{ asset_version('js/core/navigation.js') }}"></script>
+    <script src="{{ url_for('static', path='vendor/marked/marked.umd.js') }}?v={{ asset_version('vendor/marked/marked.umd.js') }}"></script>
+    <script src="{{ url_for('static', path='vendor/dompurify/purify.min.js') }}?v={{ asset_version('vendor/dompurify/purify.min.js') }}"></script>
     <script src="{{ url_for('static', path='js/core/updates.js') }}?v={{ asset_version('js/core/updates.js') }}"></script>
-    <script src="{{ url_for('static', path='js/core/tags.js') }}"></script>
-    <script src="{{ url_for('static', path='js/core/modals.js') }}"></script>
+    <script src="{{ url_for('static', path='js/core/tags.js') }}?v={{ asset_version('js/core/tags.js') }}"></script>
+    <script src="{{ url_for('static', path='js/core/modals.js') }}?v={{ asset_version('js/core/modals.js') }}"></script>
     {% block extra_js %}{% endblock %}
   </body>
 </html>

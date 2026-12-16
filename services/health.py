@@ -12,6 +12,7 @@ from core.app.catalog_io import catalog_session
 from core.app.indexers.availability import availability
 from core.database.models import SystemConfig, AIConfig, IndexerConfig, TorrentCache
 from services.metadata.catalog import database_call
+from services.recent_uploads import feed_status
 
 
 # ------------------------------------------------------------
@@ -19,6 +20,7 @@ from services.metadata.catalog import database_call
 # breve sin red ni escrituras. No devuelve configuración, URLs ni secretos.
 # Configurado no equivale a conexión correcta; opcionales OFF no son errores.
 # Ausencia de Sonarr/tracker es crítica; otros avisos no bloquean la navegación.
+# Incluye el estado de la consulta de últimas subidas para el indicador RSS.
 # ------------------------------------------------------------
 def read_health(engine):
     with catalog_session(engine) as session:
@@ -37,6 +39,7 @@ def read_health(engine):
                         'client': qb, 'registration': sonarr and internal and tracker,
                         'ai': ai_enabled and ai_ready,
                         'local_catalog': True}
+        feeds = feed_status(session)
         work = {}
         for name, column in (('identity', TorrentCache.identification_status),
                              ('normalization', TorrentCache.normalization_status)):
@@ -53,7 +56,7 @@ def read_health(engine):
         if condition:
             notices.append(dict(code=code, severity=severity, message=message, capability=capability,
                                 action=action, href=href))
-    return {'capabilities': capabilities, 'notices': notices, 'work': work,
+    return {'capabilities': capabilities, 'notices': notices, 'work': work, 'recent_feeds': feeds,
             'checked_at': datetime.now(timezone.utc).isoformat(), 'network_tested': False}
 
 

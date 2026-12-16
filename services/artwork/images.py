@@ -35,6 +35,7 @@ def valid_image(image):
 # ------------------------------------------------------------
 # Admite únicamente HTTPS tracker exacto sin userinfo/puerto/query/controles.
 # Query se rechaza deliberadamente: este resolvedor no es un proxy arbitrario.
+# Devuelve la misma URL, sin codificarla, para que se pueda validar más de una vez.
 # No hace DNS; hosts allowlisted son frontera de confianza del proveedor.
 # ------------------------------------------------------------
 def tracker_url(value):
@@ -44,7 +45,8 @@ def tracker_url(value):
         parts = urlsplit(value)
         if parts.scheme != 'https' or parts.hostname not in TRACKER_HOSTS or parts.username is not None or parts.password is not None or parts.port is not None:
             return None
-        return str(httpx.URL(value))
+        httpx.URL(value)
+        return value
     except (ValueError, httpx.InvalidURL):
         return None
 

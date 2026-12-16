@@ -6,7 +6,7 @@
 {% block header_title %}EVENTOS DE SISTEMA{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{{ url_for('static', path='css/events.css') }}"/>
+<link rel="stylesheet" href="{{ url_for('static', path='css/events.css') }}?v={{ asset_version('css/events.css') }}"/>
 {% endblock %}
 
 {% block content %}
@@ -79,5 +79,5 @@
 {% endblock %}
 
 {% block extra_js %}
-<script src="{{ url_for('static', path='js/views/events.js') }}"></script>
+<script src="{{ url_for('static', path='js/views/events.js') }}?v={{ asset_version('js/views/events.js') }}"></script>
 {% endblock %}

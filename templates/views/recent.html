@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+
+{% set active_page = "recent" %}
+
+{% block title %}Últimas subidas{% endblock %}
+{% block header_title %}ÚLTIMAS SUBIDAS{% endblock %}
+
+{% block content %}
+<div class="h-full flex flex-col">
+    <div id="recent_feeds" class="k-panel px-4 py-3 mb-3 text-sm text-gray-400" role="status">Cargando…</div>
+    <div class="k-panel overflow-y-auto flex-1 min-h-0 custom-scrollbar p-6">
+        <div id="recent-grid" class="responsive-poster-grid"></div>
+        <div class="text-center pt-6">
+            <button id="recent_more" type="button" class="btn-primary glow-yellow" hidden>Cargar subidas anteriores</button>
+            <p id="recent_more_help" class="text-xs text-gray-400 mt-2" hidden>Hace una petición al tracker. Las fichas se leen al abrirlas.</p>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', path='js/core/torrent_card.js') }}?v={{ asset_version('js/core/torrent_card.js') }}"></script>
+<script src="{{ url_for('static', path='js/views/recent.js') }}?v={{ asset_version('js/views/recent.js') }}"></script>
+{% endblock %}

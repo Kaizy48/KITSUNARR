@@ -94,12 +94,15 @@ function buildTvdbArtworkUrl(tvdbId, kind = 'poster', seasonNumber = null) {
 
 /*
  * Selecciona la imagen de una ficha torrent. Recibe el DTO de caché/detalle y
- * devuelve ruta por GUID para resolver origen/temporada/política en backend,
+ * devuelve ruta por GUID para resolver origen/temporada/política en backend; una ficha
+ * sin leer usa el logo y una que solo está en memoria, la ruta del proxy que da la API,
  * sin exponer URL Sonarr ni credenciales. DTO sin GUID conserva fallback legacy.
  * No hace peticiones ni muta el objeto; encodeURIComponent protege el segmento.
  */
 function buildTorrentPosterUrl(torrent) {
     const item = torrent || {};
+    if (item.unread) return '/static/img/Kitsunarr-logo-512x512.png';
+    if (/^\/api\/ui\/poster\?url=[\w%.~-]+$/.test(item.artwork_url || '')) return item.artwork_url;
     if (typeof item.guid === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/.test(item.guid)) {
         return `/api/ui/artwork/torrent/${encodeURIComponent(item.guid)}/poster`;
     }
@@ -239,10 +242,12 @@ function showToast(message, isSuccess = true) {
  * BLOQUE LAYOUT Y ACCESIBILIDAD DE POSTERS
  */
 
+// `columns` es el máximo de cada modo y `minWidth` el ancho mínimo del póster en píxeles: con
+// poco espacio caben menos columnas en lugar de encoger los pósters hasta ser ilegibles.
 const POSTER_LAYOUT_CONFIG = {
-    compact: { columns: 7, modeScale: 0.98 },
-    normal: { columns: 5, modeScale: 1.06 },
-    large: { columns: 3, modeScale: 1.18 }
+    compact: { columns: 7, minWidth: 105, modeScale: 0.98 },
+    normal: { columns: 5, minWidth: 130, modeScale: 1.06 },
+    large: { columns: 3, minWidth: 200, modeScale: 1.18 }
 };
 
 let posterLayoutRaf = null;
@@ -288,12 +293,12 @@ function applyDynamicPosterLayout() {
         if (containerWidth <= 0) return;
 
         const gap = Math.max(10, Math.min(26, Math.round(containerWidth * 0.012)));
-        const totalGap = gap * (cfg.columns - 1);
-        const posterWidth = (containerWidth - totalGap) / cfg.columns;
+        const columns = Math.max(1, Math.min(cfg.columns, Math.floor((containerWidth + gap) / (cfg.minWidth + gap))));
+        const posterWidth = (containerWidth - gap * (columns - 1)) / columns;
         const widthScale = Math.max(0.95, Math.min(1.55, posterWidth / 180));
         const fontScale = Number((cfg.modeScale * widthScale).toFixed(3));
 
-        grid.style.setProperty('--poster-columns', String(cfg.columns));
+        grid.style.setProperty('--poster-columns', String(columns));
         grid.style.setProperty('--poster-grid-gap', `${gap}px`);
         grid.style.setProperty('--poster-font-scale', `${fontScale}`);
     });
@@ -329,18 +334,18 @@ function refreshPosterLayouts() {
 }
 
 /*
- * Cambia el modo de visualización de pósters y guarda la preferencia en el navegador.
+ * Cambia el modo de visualización de pósters, guarda la preferencia en el navegador y marca
+ * el botón elegido en la cabecera. La usan los botones de base.html e initTextSize.
  */
-function changeTextSize(size, showFeedback = true) {
+function changeTextSize(size) {
     const normalizedSize = POSTER_LAYOUT_CONFIG[size] ? size : 'normal';
 
     localStorage.setItem('kitsunarr_text_size', normalizedSize);
     document.documentElement.setAttribute('data-text-size', normalizedSize);
-    schedulePosterLayoutRefresh();
-
-    if (showFeedback) {
-        showToast("Tamaño de interfaz actualizado");
+    for (const button of document.querySelectorAll('.poster-size-controls [data-poster-size]')) {
+        button.setAttribute('aria-pressed', String(button.dataset.posterSize === normalizedSize));
     }
+    schedulePosterLayoutRefresh();
 }
 
 /*
@@ -348,7 +353,7 @@ function changeTextSize(size, showFeedback = true) {
  */
 function initTextSize() {
     const savedSize = getCurrentPosterSizeMode();
-    changeTextSize(savedSize, false);
+    changeTextSize(savedSize);
 }
 
 /*
