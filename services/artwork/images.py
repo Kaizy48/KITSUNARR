@@ -52,7 +52,7 @@ def tracker_url(value):
 # ------------------------------------------------------------
 # Descarga una imagen tracker desde referencia validada, máximo tres redirects
 # al MISMO host y 12 MiB raw; no TVDB directo ni cookies a otros orígenes.
-# Referer fijo mantiene compatibilidad del tracker sin revelar ruta del usuario;
+# No envía Referer: el host de imágenes no lo necesita;
 # cookie inválida se omite. Cliente/stream cierran en error/cancelación. Image o None
 # ante fallo esperado; errores nunca incluyen URL/cookie/cuerpo remoto.
 # ------------------------------------------------------------
@@ -67,7 +67,7 @@ async def fetch_tracker_image(url, cookie='', *, transport=None):
                 trust_env=False, transport=transport) as client:
             for _ in range(4):
                 client.cookies.clear()
-                headers = {'Accept-Encoding': 'identity', 'Referer': 'https://foro.unionfansub.com/'}
+                headers = {'Accept-Encoding': 'identity'}
                 if cookie and original_host != 'static.unionfansub.com' and '\r' not in cookie and '\n' not in cookie:
                     headers['Cookie'] = cookie
                 async with client.stream('GET', current, headers=headers) as response:

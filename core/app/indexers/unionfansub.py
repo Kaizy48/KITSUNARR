@@ -1268,8 +1268,9 @@ class UnionFansubIndexer(BaseIndexer):
     # ni muta la entrada. Errores inesperados de BeautifulSoup, urllib o helpers
     # se propagan. Depende de _extract_fansub_from_list_row,
     # _build_original_title, _sanitize_remote_url, urllib.parse y GUID_PREFIX;
-    # tamaño/swarm se obtienen después desde el snapshot details. «category» es el
-    # número de categoría del enlace de la fila (None si la fila no lo trae).
+    # tamaño/swarm se obtienen después desde el snapshot details. La URL conserva
+    # solo «id»: «hit» sumaría una visita al contador público de la ficha.
+    # «category» es el número de categoría del enlace de la fila (None si la fila no lo trae).
     # ------------------------------------------------------------
     def _parse_search_rows(self, html_content: str) -> list[dict]:
         soup = BeautifulSoup(html_content, "lxml")
@@ -1293,7 +1294,7 @@ class UnionFansubIndexer(BaseIndexer):
             details_url = self._sanitize_remote_url(
                 details_link.get("href") if details_link else None,
                 allowed_hosts=frozenset({"torrent.unionfansub.com"}),
-                allowed_query_keys=frozenset({"id", "hit"}),
+                allowed_query_keys=frozenset({"id"}),
             )
             details_params = urllib.parse.parse_qs(urllib.parse.urlparse(details_url or "").query)
             torrent_id = str((details_params.get("id") or [""])[0])
@@ -1448,7 +1449,7 @@ class UnionFansubIndexer(BaseIndexer):
                 logger.debug('Ficha desde caché (sin nuevo raspado) | guid=%s', guid, extra={'category': 'INDEXER'})
             else:
                 logger.debug('Raspado iniciado | guid=%s', guid, extra={'category': 'INDEXER'})
-                details_url = item.get('details_url') or f'https://torrent.unionfansub.com/details.php?id={source_guid}&hit=1'
+                details_url = item.get('details_url') or f'https://torrent.unionfansub.com/details.php?id={source_guid}'
                 response = await self._tracker_get(client, details_url, headers=headers,
                     timeout=30.0, follow_redirects=False)
                 if response.status_code == 302:
@@ -1718,7 +1719,7 @@ class UnionFansubIndexer(BaseIndexer):
         headers = self._get_base_headers()
         headers["Cookie"] = cookie_string
         headers["Host"] = "torrent.unionfansub.com"
-        details_url = f"https://torrent.unionfansub.com/details.php?id={source_guid}&hit=1"
+        details_url = f"https://torrent.unionfansub.com/details.php?id={source_guid}"
         owns_client = client is None
         active_client = client or httpx.AsyncClient(follow_redirects=False, timeout=30.0)
 

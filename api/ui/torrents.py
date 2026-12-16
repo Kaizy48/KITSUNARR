@@ -246,7 +246,7 @@ def _load_unionfansub_image_proxy_cookie() -> str:
 # ------------------------------------------------------------
 # Construye las cabeceras de una descarga de imagen. Recibe el origen validado y
 # una cookie Union opcional, devuelve un dict nuevo y no hace I/O ni conserva
-# estado; solo añade Cookie para hosts Union y descarta valores con CR/LF. Un
+# estado; solo añade Cookie para hosts Union, sin Referer, y descarta valores con CR/LF. Un
 # origen desconocido se trata como TheTVDB sin credenciales. Depende del validador
 # que clasifica cada salto antes de llamar a esta función.
 # ------------------------------------------------------------
@@ -258,7 +258,6 @@ def _build_image_proxy_headers(source: str, union_cookie: str = "") -> dict[str,
         "Accept-Encoding": "identity",
     }
     if source == "unionfansub":
-        headers["Referer"] = "https://foro.unionfansub.com/"
         if union_cookie and "\r" not in union_cookie and "\n" not in union_cookie:
             headers["Cookie"] = union_cookie
     else:

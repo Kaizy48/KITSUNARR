@@ -109,7 +109,7 @@ class ImageProxyContractTests(unittest.IsolatedAsyncioTestCase):
 
     # ------------------------------------------------------------
     # Sirve un PNG válido desde galeria Union y devuelve None tras comprobar bytes,
-    # MIME, nosniff, Referer y cookie exclusiva del tracker. No hace red/DB ni usa
+    # MIME, nosniff, ausencia de Referer y cookie exclusiva del tracker. No hace red/DB ni usa
     # secretos reales; MockTransport y un loader parcheado aíslan el flujo. Una
     # petición/cabecera o respuesta inesperada falla mediante asserts.
     # ------------------------------------------------------------
@@ -118,14 +118,14 @@ class ImageProxyContractTests(unittest.IsolatedAsyncioTestCase):
 
         # ------------------------------------------------------------
         # Recibe la petición HTTPX allowlisted y devuelve un PNG en memoria. Registra
-        # la request y valida cookie/Referer sin red ni mutaciones externas; una
+        # la request y valida cookie y ausencia de Referer sin red ni mutaciones externas; una
         # cabecera inesperada propaga AssertionError. Depende de TEST_PNG_BYTES.
         # ------------------------------------------------------------
         def handler(request: httpx.Request) -> httpx.Response:
             observed_requests.append(request)
             self.assertEqual(request.url.host, "galeria.unionfansub.com")
             self.assertEqual(request.headers.get("cookie"), "mybbuser=test-cookie")
-            self.assertEqual(request.headers.get("referer"), "https://foro.unionfansub.com/")
+            self.assertNotIn("referer", request.headers)
             self.assertEqual(request.headers.get("accept-encoding"), "identity")
             return httpx.Response(
                 200,
