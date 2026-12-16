@@ -47,8 +47,10 @@ HOST = os.getenv("KITSUNARR_HOST", "0.0.0.0")
 # al apagar y no se inicia descarga masiva al arrancar.
 # SearchJobs posee búsquedas admitidas tras responder HTTP: al apagar se cierra
 # primero, drenando escrituras antes de detener worker/catálogo. No persiste cola.
-# ForumDiscovery posee una cola16 y consumidor único: solo OtrosFansubs, con
+# ForumDiscovery posee una cola acotada y consumidor único: solo OtrosFansubs, con
 # plazo/pacing/dedupe y evidencia local invalidable. Se cierra antes del worker.
+# RecentUploads consulta las últimas subidas según su calendario guardado; usa el
+# runner compartido, así que se cierra el primero.
 # ------------------------------------------------------------
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -94,6 +96,9 @@ async def lifespan(app: FastAPI):
     app.state.forum_discovery = ForumDiscovery(engine, changed=wake_worker, paused=is_worker_paused)
     app.state.identity_runner.forum_jobs = app.state.forum_discovery
     app.state.forum_discovery.start()
+    from services.recent_uploads import RecentUploads
+    app.state.recent_uploads = RecentUploads(engine, app.state.identity_runner, changed=wake_worker, paused=is_worker_paused)
+    app.state.recent_uploads.start()
     worker_task = asyncio.create_task(worker_loop(), name="kitsunarr-worker")
     logger.info("✅ Kitsunarr Core iniciado correctamente. Listo para recibir peticiones.")
     try:
@@ -102,10 +107,12 @@ async def lifespan(app: FastAPI):
         logger.info("🛑 Deteniendo trabajadores de fondo de Kitsunarr...")
         try:
             try:
+                await app.state.recent_uploads.close()
                 await app.state.search_jobs.close()
             finally:
                 await app.state.forum_discovery.close()
         finally:
+            app.state.recent_uploads = None
             app.state.search_jobs = None
             app.state.forum_discovery = None
             await app.state.catalog_imports.close()

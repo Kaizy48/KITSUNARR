@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from typing import Optional
-from sqlalchemy import CheckConstraint, Index
+from sqlalchemy import JSON, CheckConstraint, Column, Index
 from sqlmodel import Field, SQLModel
 
 # Registro único de las nuevas tablas; sin engine, red ni doble escritura.
@@ -91,6 +91,41 @@ class IndexerConfig(SQLModel, table=True):
     password: Optional[str] = Field(default=None)
     api_key: Optional[str] = Field(default=None)
     status: str = Field(default="ok") 
+
+
+# ------------------------------------------------------------
+# Estado de la consulta de últimas subidas de un indexador: intervalo en horas,
+# id más alto ya visto y calendario. `last_error` es un código cerrado.
+# ------------------------------------------------------------
+class IndexerFeed(SQLModel, table=True):
+    __tablename__ = "indexer_feed"
+    __table_args__ = (CheckConstraint("interval_hours BETWEEN 4 AND 24", name="ck_feed_interval"),)
+    identifier: str = Field(primary_key=True)
+    interval_hours: int = Field(default=8)
+    highest_id: Optional[int] = None
+    checked_at: Optional[datetime] = None
+    next_check_at: Optional[datetime] = None
+    failures: int = Field(default=0)
+    last_error: Optional[str] = None
+
+
+# ------------------------------------------------------------
+# Últimas subidas de cada indexador, sean o no de la biblioteca. `snapshot` es la
+# ficha leída (None si falta leerla). `saved`: None sin comparar con la biblioteca,
+# False si no es de ella y True si ya se dio de alta. Independiente de TorrentCache:
+# borrar una ficha de la biblioteca no la quita de aquí ni hace que se recree.
+# ------------------------------------------------------------
+class RecentUpload(SQLModel, table=True):
+    __tablename__ = "recent_upload"
+    identifier: str = Field(primary_key=True)
+    source_id: int = Field(primary_key=True)
+    guid: str
+    title: str
+    seen_at: datetime
+    published_at: Optional[datetime] = None
+    snapshot: Optional[dict] = Field(default=None, sa_column=Column(JSON(none_as_null=True)))
+    attempts: int = Field(default=0)
+    saved: Optional[bool] = None
 
 
 

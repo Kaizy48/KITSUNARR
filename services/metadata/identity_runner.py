@@ -295,6 +295,20 @@ class IdentityRunner:
         return found, None, translated, None
 
     # ------------------------------------------------------------
+    # Indica qué serie de la biblioteca de Sonarr corresponde a una ficha que aún no
+    # está guardada, con las mismas reglas que el worker y sin IA. Recibe un objeto
+    # con guid, title, fansub, description, files_json y forum_title; devuelve el id
+    # TVDB o None. No escribe nada. Espera el slot del runner, porque el catálogo no
+    # admite operaciones simultáneas. Errores de Sonarr/catálogo se propagan.
+    # Depende de _resolve. La usa RecentUploads.match.
+    # ------------------------------------------------------------
+    async def recognize(self, snapshot):
+        async with self._lock:
+            async with asyncio.timeout(180):
+                _, _, _, staged = await self._resolve(snapshot, None)
+        return staged.item.series.tvdb_id if staged is not None else None
+
+    # ------------------------------------------------------------
     # Nombre común de los vídeos de la ficha (file_identity_title) o None si no
     # hay lista de archivos legible. Sin I/O. La usa _resolve para pasarlo a
     # _identity_from_name como evidencia de origen «archivos».

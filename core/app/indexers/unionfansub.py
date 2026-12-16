@@ -1384,6 +1384,7 @@ class UnionFansubIndexer(BaseIndexer):
     # tamaño/swarm se obtienen después desde el snapshot details. La URL conserva
     # solo «id»: «hit» sumaría una visita al contador público de la ficha.
     # «category» es el número de categoría del enlace de la fila (None si la fila no lo trae).
+    # «pinned» marca las filas doradas (freeleech), que el tracker fija arriba del listado.
     # ------------------------------------------------------------
     def _parse_search_rows(self, html_content: str) -> list[dict]:
         soup = BeautifulSoup(html_content, "lxml")
@@ -1424,9 +1425,36 @@ class UnionFansubIndexer(BaseIndexer):
                 "raw_title": title,
                 "original_title": original_title,
                 "details_url": details_url,
+                "pinned": any("gold" in (tag.get("class") or []) for tag in (row, cols[0], cols[1])),
             })
 
         return parsed_rows
+
+    # ------------------------------------------------------------
+    # Lee una página del listado de anime sin texto de búsqueda. Recibe AsyncClient
+    # del caller, cookie y número de página; devuelve (filas, hay_siguiente) con las
+    # filas de _parse_search_rows de categorías de anime. Una redirección o una
+    # página ajena lanzan InvalidTrackerSnapshot; un tracker caído,
+    # TrackerUnavailable. Solo hace GET, sin escribir en la base de datos. Depende de
+    # _tracker_get, _raise_invalid_page y _has_next_search_page. La usa
+    # RecentUploads.listing.
+    # ------------------------------------------------------------
+    async def recent_page(self, client, cookie_string: str, page: int) -> tuple[list[dict], bool]:
+        headers = self._get_base_headers()
+        headers["Cookie"] = cookie_string
+        headers["Host"] = "torrent.unionfansub.com"
+        categories = "".join(f"&c{number}=1" for number in self.ANIME_CATEGORIES)
+        response = await self._tracker_get(client,
+            f"https://torrent.unionfansub.com/browse.php?search=&incldead=0{categories}&page={page}", headers=headers)
+        if response.status_code == 302:
+            raise InvalidTrackerSnapshot("El tracker redirigió a autenticación al abrir el listado.")
+        response.raise_for_status()
+        if not self._is_authenticated_tracker_page(response.text):
+            await self._raise_invalid_page(client, headers, response.text,
+                "El listado no contiene la estructura autenticada esperada.", rejected=TrackerQueryRejected)
+        rows = [row for row in self._parse_search_rows(response.text)
+                if row["category"] in (None, *self.ANIME_CATEGORIES)]
+        return rows, self._has_next_search_page(response.text, page)
 
     # ------------------------------------------------------------
     # Detecta enlaces a páginas posteriores del propio browse, incluidas URLs
