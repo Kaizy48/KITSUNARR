@@ -6,7 +6,8 @@ from fastapi.templating import Jinja2Templates
 from sqlmodel import Session, select
 
 from core.database.engine import engine
-from core.database.models import SystemConfig, IndexerConfig, AIConfig
+from core.database.models import (AIConfig, FEED_DEFAULT_HOURS, FEED_MAX_HOURS, FEED_MIN_HOURS, IndexerConfig,
+                                  IndexerFeed, SystemConfig)
 from core.app.encrypt import decrypt_secret
 from core.app.web_assets import asset_version
 
@@ -42,18 +43,20 @@ async def render_login(request: Request):
 # ------------------------------------------------------------
 # Renderiza la vista principal de indexadores con las conexiones configuradas por
 # el usuario. Recibe Request y devuelve TemplateResponse de views/indexers.html.
-# Lee IndexerConfig con Session y la cierra antes del render; no consulta
-# trackers.
+# Lee IndexerConfig y el intervalo de sus últimas subidas con Session y la cierra
+# antes del render; no consulta trackers.
 # ------------------------------------------------------------
 @router.get("/")
 @router.get("/indexers")
 async def render_indexers(request: Request):
     with Session(engine) as session:
         indexers = session.exec(select(IndexerConfig)).all()
+        intervals = dict(session.exec(select(IndexerFeed.identifier, IndexerFeed.interval_hours)).all())
     return templates.TemplateResponse(
         request=request,
         name="views/indexers.html",
-        context={"indexers": indexers}
+        context={"indexers": indexers, "intervals": intervals, "min_hours": FEED_MIN_HOURS,
+                 "max_hours": FEED_MAX_HOURS, "default_hours": FEED_DEFAULT_HOURS}
     )
 
 # ------------------------------------------------------------

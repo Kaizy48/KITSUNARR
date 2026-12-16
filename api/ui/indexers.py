@@ -1,81 +1,100 @@
 from fastapi import APIRouter
-from pydantic import BaseModel
-from typing import Optional
+from pydantic import BaseModel, Field
+from typing import Literal, Optional
 from sqlmodel import Session, select
 
 from core.database.engine import engine
-from core.database.models import IndexerConfig
+from core.database.models import FEED_MAX_HOURS, FEED_MIN_HOURS, IndexerConfig
+from core.app.catalog_io import catalog_session
 from core.app.logger import logger
 from core.app.encrypt import encrypt_secret, decrypt_secret
 from core.app.indexers.manager import indexer_manager
 from core.app.indexers.availability import availability
+from services.metadata.catalog import database_call
+from services.recent_uploads import set_interval
 
 router = APIRouter(prefix="/api/ui/indexer", tags=["UI Indexers"])
 
 # ------------------------------------------------------------
 # Datos de configuración de un indexador que el usuario guarda
-# desde el panel de Kitsunarr.
+# desde el panel de Kitsunarr. Las credenciales vacías conservan las guardadas;
+# `interval_hours` es cada cuánto se consultan las últimas subidas.
 # ------------------------------------------------------------
 class IndexerForm(BaseModel):
     identifier: str
     name: str
-    auth_type: str
+    auth_type: Literal['cookie', 'login']
     cookie_string: Optional[str] = None
     username: Optional[str] = None
     password: Optional[str] = None
-    api_key: Optional[str] = None
+    interval_hours: Optional[int] = Field(default=None, ge=FEED_MIN_HOURS, le=FEED_MAX_HOURS)
 
 # ------------------------------------------------------------
-# Recibe IndexerForm y devuelve resultado de alta/actualización. Resuelve
-# adaptador, autentica si corresponde, cifra cookie/clave y prueba conexión;
-# confirma estado incluso cuando el test devuelve error. Usa Session durante la
-# operación HTTP existente, cerrándola al salir; login no válido/configuración
-# ausente retorna error local y fallos inesperados se propagan.
+# Devuelve (autenticación, estado) del indexador si ya tiene sesión guardada, o None.
+# Solo lectura, en sesión propia. La usa save_indexer mediante database_call.
+# ------------------------------------------------------------
+def _saved_access(identifier):
+    with Session(engine) as session:
+        row = session.get(IndexerConfig, identifier)
+        return (row.auth_type, row.status) if row and row.cookie_string else None
+
+# ------------------------------------------------------------
+# Guarda en una transacción las credenciales ya comprobadas (cookie None conserva las
+# actuales) y el intervalo. Cifra cookie y contraseña. Devuelve si el indexador es
+# nuevo. Depende de set_interval. La usa save_indexer mediante database_call.
+# ------------------------------------------------------------
+def _store_indexer(data, cookie):
+    with catalog_session(engine, write=True) as session:
+        row = session.get(IndexerConfig, data.identifier)
+        is_new = row is None
+        if cookie:
+            row = row or IndexerConfig(identifier=data.identifier, name=data.name)
+            row.auth_type, row.cookie_string, row.status = data.auth_type, encrypt_secret(cookie), 'ok'
+            if data.auth_type == 'login':
+                row.username, row.password = data.username, encrypt_secret(data.password)
+            session.add(row)
+        if data.interval_hours is not None:
+            set_interval(session, data.identifier, data.interval_hours)
+        return is_new
+
+# ------------------------------------------------------------
+# Recibe IndexerForm y devuelve resultado de alta/actualización. Sin credenciales
+# nuevas solo cambia el intervalo, sin peticiones al tracker. Con ellas inicia sesión
+# si corresponde y prueba la conexión antes de guardar: un fallo no altera lo que ya
+# funcionaba. Distingue el tracker caído de unas credenciales incorrectas. Los fallos
+# inesperados se propagan. Usa _saved_access, el adaptador y _store_indexer.
 # ------------------------------------------------------------
 @router.post("")
 async def save_indexer(data: IndexerForm):
-    with Session(engine) as session:
-        indexer_conf = session.exec(select(IndexerConfig).where(IndexerConfig.identifier == data.identifier)).first()
-        is_new = False
-        
-        if not indexer_conf:
-            indexer_conf = IndexerConfig(name=data.name, identifier=data.identifier, auth_type=data.auth_type)
-            session.add(indexer_conf)
-            is_new = True
-            
-        indexer_instance = indexer_manager.get_indexer(data.identifier)
-        if not indexer_instance:
-            return {"success": False, "error": f"Indexador '{data.identifier}' no implementado."}
-            
-        if data.auth_type == "login":
-            if not data.username or not data.password:
-                return {"success": False, "error": "Faltan credenciales."}
+    instance = indexer_manager.get_indexer(data.identifier)
+    if not instance:
+        return {"success": False, "error": f"Indexador '{data.identifier}' no implementado."}
 
-            full_cookie = await indexer_instance.login(data.username, data.password)
-            if full_cookie:
-                indexer_conf.auth_type = "login"
-                indexer_conf.cookie_string = encrypt_secret(full_cookie)
-                indexer_conf.username = data.username
-                indexer_conf.password = encrypt_secret(data.password)
+    saved = await database_call(_saved_access, data.identifier)
+    login = data.auth_type == 'login'
+    cookie, status = None, 'ok'
+    if data.username or data.password if login else data.cookie_string:
+        if login and not (data.username and data.password):
+            return {"success": False, "error": "Faltan el usuario o la contraseña."}
+        cookie = await instance.login(data.username, data.password) if login else data.cookie_string
+        if not cookie or not await instance.test_connection(cookie):
+            if availability.is_down(data.identifier):
+                error = "El tracker no responde (caída o mantenimiento). No se ha guardado ningún cambio."
+            elif login:
+                error = ("No se pudo iniciar sesión. Revisa el usuario y la contraseña, o prueba más tarde "
+                         "si el tracker no responde. No se ha guardado ningún cambio.")
             else:
-                return {"success": False, "error": "Credenciales incorrectas o bloqueadas."}
-        else:
-            indexer_conf.auth_type = "cookie"
-            if data.cookie_string:
-                indexer_conf.cookie_string = encrypt_secret(data.cookie_string)
+                error = "La cookie es inválida. No se ha guardado ningún cambio."
+            return {"success": False, "error": error}
+    elif saved is None or saved[0] != data.auth_type:
+        return {"success": False, "error": "Faltan el usuario y la contraseña." if login else "Falta la cookie."}
+    else:
+        status = saved[1]
 
-        test_cookie = decrypt_secret(indexer_conf.cookie_string) if indexer_conf.cookie_string else ""
-        is_ok = await indexer_instance.test_connection(test_cookie)
-        indexer_conf.status = "ok" if is_ok else "error"
-        session.commit()
-        
-        if not is_ok:
-            return {"success": False, "error": "La cookie es inválida."}
-        
-        action_str = "añadido" if is_new else "actualizado"
-        logger.info(f"💾 Indexador '{data.name}' {action_str} y configurado exitosamente.")
-        
-        return {"success": True, "status": indexer_conf.status}
+    is_new = await database_call(_store_indexer, data, cookie)
+    logger.info("💾 Indexador '%s' %s | credenciales=%s | intervalo=%s h", data.name,
+        'añadido' if is_new else 'actualizado', 'nuevas' if cookie else 'conservadas', data.interval_hours or '-')
+    return {"success": True, "status": status}
 
 # ------------------------------------------------------------
 # Recibe identifier, busca IndexerConfig y elimina solo esa configuración en una

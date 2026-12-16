@@ -93,15 +93,19 @@ class IndexerConfig(SQLModel, table=True):
     status: str = Field(default="ok") 
 
 
+# Horas entre consultas de las últimas subidas: mínimo, máximo y valor por defecto.
+FEED_MIN_HOURS, FEED_MAX_HOURS, FEED_DEFAULT_HOURS = 4, 24, 8
+
+
 # ------------------------------------------------------------
 # Estado de la consulta de últimas subidas de un indexador: intervalo en horas,
 # id más alto ya visto y calendario. `last_error` es un código cerrado.
 # ------------------------------------------------------------
 class IndexerFeed(SQLModel, table=True):
     __tablename__ = "indexer_feed"
-    __table_args__ = (CheckConstraint("interval_hours BETWEEN 4 AND 24", name="ck_feed_interval"),)
+    __table_args__ = (CheckConstraint(f"interval_hours BETWEEN {FEED_MIN_HOURS} AND {FEED_MAX_HOURS}", name="ck_feed_interval"),)
     identifier: str = Field(primary_key=True)
-    interval_hours: int = Field(default=8)
+    interval_hours: int = Field(default=FEED_DEFAULT_HOURS)
     highest_id: Optional[int] = None
     checked_at: Optional[datetime] = None
     next_check_at: Optional[datetime] = None

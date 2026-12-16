@@ -155,6 +155,29 @@ def save_upload(engine, feed, upload):
 
 
 # ------------------------------------------------------------
+# Intervalo con el adelanto aleatorio de hasta JITTER_MINUTES. Pura salvo el azar. La
+# usan finish_poll y set_interval.
+# ------------------------------------------------------------
+def _wait(hours, jitter):
+    return timedelta(hours=hours) - timedelta(minutes=JITTER_MINUTES * jitter())
+
+
+# ------------------------------------------------------------
+# Cambia el intervalo de un indexador en la sesión recibida, sin confirmar ni usar red.
+# La próxima consulta se cuenta desde la última correcta, de modo que cambiarlo varias
+# veces no añade consultas. Tras un fallo se conserva el reintento ya previsto. La usa
+# la API de indexadores al guardar.
+# ------------------------------------------------------------
+def set_interval(session, identifier, hours, *, jitter=random.random):
+    feed = session.get(IndexerFeed, identifier) or IndexerFeed(identifier=identifier)
+    if feed.interval_hours != hours:
+        feed.interval_hours = hours
+        if feed.checked_at is not None and not feed.failures:
+            feed.next_check_at = feed.checked_at + _wait(hours, jitter)
+    session.add(feed)
+
+
+# ------------------------------------------------------------
 # Cierra una consulta: programa la siguiente y retira las fichas que ya no están
 # entre las RECENT_LIMIT más nuevas y no tienen trabajo pendiente. Con error, la
 # próxima es antes (RETRY_MINUTES, en aumento). Un adelanto de hasta JITTER_MINUTES
@@ -163,7 +186,7 @@ def save_upload(engine, feed, upload):
 def finish_poll(engine, identifier, error=None, *, jitter=random.random):
     with catalog_session(engine, write=True) as session:
         feed = session.get(IndexerFeed, identifier)
-        interval = timedelta(hours=feed.interval_hours) - timedelta(minutes=JITTER_MINUTES * jitter())
+        interval = _wait(feed.interval_hours, jitter)
         now = _now()
         feed.failures = feed.failures + 1 if error else 0
         feed.last_error = error

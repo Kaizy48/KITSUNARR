@@ -367,9 +367,12 @@ class EndpointSupervisorTests(unittest.IsolatedAsyncioTestCase):
 
     # ------------------------------------------------------------
     # Desconexión del handler real después del primer commit no interrumpe la
-    # segunda ficha. Se conserva garantía tanto para XML como para JSON.
+    # segunda ficha. Se conserva garantía tanto para XML como para JSON. El plazo es
+    # amplio para que la respuesta no termine antes de la desconexión.
     # ------------------------------------------------------------
     async def test_endpoint_disconnect_does_not_cancel_commits(self):
+        self.enterContext(patch.object(torznab, 'SEARCH_SECONDS', 30))
+        self.enterContext(patch.object(ui, 'WORK_SECONDS', 30))
         for interactive in (False, True):
             with self.subTest(interactive=interactive):
                 self.release.clear()

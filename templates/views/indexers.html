@@ -26,6 +26,7 @@
         <th class="p-4 font-bold">Nombre del Indexador</th>
         <th class="p-4 font-bold text-center">Protocolo</th>
         <th class="p-4 font-bold text-center">Auth</th>
+        <th class="p-4 font-bold text-center">Últimas subidas</th>
         <th class="p-4 font-bold text-center">Estado</th>
         <th class="p-4 font-bold text-right">Opciones</th>
       </tr>
@@ -33,13 +34,16 @@
     <tbody class="text-sm">
       {% for idx in indexers %}
       <tr class="border-b border-gray-800 hover:bg-[#1a0f2e] transition group">
-        <td class="p-4 font-bold text-white flex items-center" id="status-icon-{{ idx.identifier }}">
-          {% if not idx.is_enabled or idx.status != "ok" %}
-            <i class="fa-solid fa-earth-americas text-red-500 mr-3 text-lg" title="Estado: Desactivado / Error"></i>
-          {% else %}
-            <i class="fa-solid fa-earth-americas text-green-500 mr-3 text-lg" title="Estado: Operativo"></i>
-          {% endif %}
-          {{ idx.name }}
+        <td class="p-4 font-bold text-white">
+          <div class="flex items-center gap-3">
+            {% if not idx.is_enabled or idx.status != "ok" %}
+              <i id="status-icon-{{ idx.identifier }}" class="fa-solid fa-earth-americas text-red-500 text-lg" title="Estado: Desactivado / Error"></i>
+            {% else %}
+              <i id="status-icon-{{ idx.identifier }}" class="fa-solid fa-earth-americas text-green-500 text-lg" title="Estado: Operativo"></i>
+            {% endif %}
+            {% if idx.identifier == 'unionfansub' %}{% include 'components/unionfansub_logo.html' %}{% endif %}
+            <span>{{ idx.name }}</span>
+          </div>
         </td>
         
         <td class="p-4 text-center">
@@ -50,6 +54,8 @@
           <i class="fa-solid fa-key text-accent mr-1"></i> {{ idx.auth_type }}
         </td>
         
+        <td class="p-4 text-center text-gray-400">Cada {{ intervals.get(idx.identifier, default_hours) }} h</td>
+
         <td class="p-4 text-center">
             <div class="flex items-center justify-center">
                 <label class="relative inline-flex items-center cursor-pointer">
@@ -59,11 +65,11 @@
             </div>
         </td>
         
-        <td class="p-4 text-right space-x-4">
-          <button onclick="testIndexer('{{ idx.identifier }}', '{{ idx.name }}')" class="hover:text-white transition" title="Test Manual">
+        <td class="p-4 text-right space-x-4 whitespace-nowrap">
+          <button onclick="testIndexer('{{ idx.identifier }}')" class="hover:text-white transition" title="Test Manual">
             <i class="fa-solid fa-vial"></i>
           </button>
-                    <button onclick="openConfigModal('{{ idx.identifier }}', '{{ idx.name }}')" class="transition text-yellow-500 hover:text-white" title="Configurar">
+          <button onclick="openConfigModal(this)" data-identifier="{{ idx.identifier }}" data-name="{{ idx.name }}" data-auth="{{ idx.auth_type }}" data-hours="{{ intervals.get(idx.identifier, default_hours) }}" class="transition text-yellow-500 hover:text-white" title="Configurar">
             <i class="fa-solid fa-wrench"></i>
           </button>
           <button onclick="deleteIndexer('{{ idx.identifier }}')" class="transition text-red-500 hover:text-white" title="Eliminar">
@@ -80,7 +86,7 @@
 {% endblock %}
 
 {% block extra_js %}
-<script src="{{ url_for('static', path='js/views/indexers.js') }}"></script>
+<script src="{{ url_for('static', path='js/views/indexers.js') }}?v={{ asset_version('js/views/indexers.js') }}"></script>
 {% endblock %}
 
 {% block modals %}

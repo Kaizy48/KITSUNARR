@@ -21,23 +21,37 @@ function closeModals() {
 }
 
 /*
- * Abre el formulario de configuración del indexador seleccionado o del indexador ya activo.
+ * Abre el formulario del indexador que indica el botón pulsado mediante sus data-*:
+ * identifier y name siempre; auth y hours solo si ya está configurado, y entonces las
+ * credenciales vacías conservan las guardadas. Depende de switchTab y showInterval.
  */
-function openConfigModal(identifier, name) {
-    const selectorModal = document.getElementById('selectorModal');
-    if (selectorModal) selectorModal.classList.add('hidden');
-
-    if (identifier !== undefined && name !== undefined) {
-        window.currentConfiguringIndexer = identifier;
-        window.currentConfiguringIndexerName = name;
-    }
+function openConfigModal(button) {
+    closeModals();
+    const { identifier, name, auth, hours } = button.dataset;
+    window.currentConfiguringIndexer = identifier;
+    window.currentConfiguringIndexerName = name;
 
     document.getElementById('configModal').classList.remove('hidden');
-    document.getElementById('configModalTitle').innerText = `Configurar: ${window.currentConfiguringIndexerName || 'Indexador'}`;
+    document.getElementById('configModalTitle').innerText = `${auth ? 'Configurar' : 'Añadir'}: ${name}`;
+    const logo = document.getElementById('configModalLogo');
+    logo.classList.toggle('hidden', logo.dataset.identifier !== identifier);
 
-    document.getElementById('cookie_val').value = '';
-    document.getElementById('user_val').value = '';
-    document.getElementById('pass_val').value = '';
+    document.getElementById('indexerForm').reset();
+    document.getElementById('saveBtn').innerText = auth ? 'Guardar' : 'Guardar y Probar';
+    document.getElementById('keep-credentials').classList.toggle('hidden', !auth);
+    switchTab(auth || 'cookie');
+    const interval = document.getElementById('interval_hours');
+    interval.value = hours || interval.dataset.default;
+    showInterval();
+}
+
+/*
+ * Muestra en horas el intervalo elegido en el control deslizante. La usan el propio
+ * control y openConfigModal.
+ */
+function showInterval() {
+    const hours = document.getElementById('interval_hours').value;
+    document.getElementById('interval_text').value = `Cada ${hours} h`;
 }
 
 /*
@@ -69,7 +83,8 @@ function switchTab(tabId) {
 }
 
 /*
- * Guarda las credenciales del indexador y valida la conexión con el tracker.
+ * Guarda el acceso y el intervalo del indexador. El servidor prueba la conexión solo si
+ * hay credenciales nuevas. La usa el formulario de modal_indexer.html.
  */
 async function saveIndexer() {
     if (!window.currentConfiguringIndexer) return;
@@ -77,14 +92,16 @@ async function saveIndexer() {
     const authType = document.getElementById('auth_type_input').value;
     const cookieVal = document.getElementById('cookie_val').value.trim() || null;
     const userVal = document.getElementById('user_val').value.trim() || null;
-    const passVal = document.getElementById('pass_val').value.trim() || null;
+    const passVal = document.getElementById('pass_val').value || null;
+
+    const interval = Number(document.getElementById('interval_hours').value);
 
     const identifier = window.currentConfiguringIndexer;
     const name = window.currentConfiguringIndexerName;
 
     const btn = document.getElementById('saveBtn');
     const originalText = btn.innerHTML;
-    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-2"></i> Probando...';
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-2"></i> Guardando...';
     btn.disabled = true;
 
     try {
@@ -97,13 +114,15 @@ async function saveIndexer() {
                 auth_type: authType,
                 cookie_string: cookieVal,
                 username: userVal,
-                password: passVal
+                password: passVal,
+                interval_hours: interval
             })
         });
         const data = await res.json();
 
-        if (data.success && data.status === 'ok') {
-            showToast("Indexador guardado y conectado con éxito.");
+        if (data.success) {
+            showToast(cookieVal || userVal || passVal
+                ? "Indexador guardado y conectado con éxito." : "Cambios guardados.");
             closeModals();
             setTimeout(
                 /*
@@ -113,7 +132,7 @@ async function saveIndexer() {
                  */
                 () => window.location.reload(), 1000);
         } else {
-            const errorMsg = data.error ? data.error : "Error desconocido al conectar con el tracker.";
+            const errorMsg = data.error || "No se pudo guardar el indexador.";
             showToast(errorMsg, false);
             btn.innerHTML = originalText;
             btn.disabled = false;
@@ -128,12 +147,19 @@ async function saveIndexer() {
 /*
  * Ejecuta un test manual de conexión para el indexador elegido. Distingue el
  * tracker caído (error tracker_unavailable de /api/ui/indexer/test) de una
- * cookie caducada. Depende de showToast.
+ * cookie caducada. Solo cambia el icono de estado. Depende de showToast.
  */
-async function testIndexer(identifier, name) {
-    const iconTd = document.getElementById(`status-icon-${identifier}`);
+async function testIndexer(identifier) {
+    const icon = document.getElementById(`status-icon-${identifier}`);
+    /*
+     * Pinta el icono con las clases y el título recibidos. La usa solo testIndexer.
+     */
+    const paint = (classes, title) => {
+        icon.className = `fa-solid ${classes} text-lg`;
+        icon.title = title;
+    };
 
-    iconTd.innerHTML = `<i class="fa-solid fa-arrows-rotate fa-spin text-yellow-500 mr-3 text-lg"></i> ${name}`;
+    paint('fa-arrows-rotate fa-spin text-yellow-500', 'Probando conexión');
     showToast("Probando conexión con el tracker...");
 
     try {
@@ -141,16 +167,16 @@ async function testIndexer(identifier, name) {
         const data = await res.json();
 
         if (data.success && data.status === 'ok') {
-            iconTd.innerHTML = `<i class="fa-solid fa-earth-americas text-green-500 mr-3 text-lg" title="Estado: Online"></i> ${name}`;
+            paint('fa-earth-americas text-green-500', 'Estado: Online');
             showToast("Conexión exitosa. El indexador funciona.");
         } else {
-            iconTd.innerHTML = `<i class="fa-solid fa-earth-americas text-red-500 mr-3 text-lg" title="Estado: Error / No Conecta"></i> ${name}`;
+            paint('fa-earth-americas text-red-500', 'Estado: Error / No Conecta');
             showToast(data.error === 'tracker_unavailable'
                 ? "El tracker no responde (caída o mantenimiento). La sesión se conserva."
                 : "La conexión falló o la cookie ha expirado.", false);
         }
     } catch (e) {
-        iconTd.innerHTML = `<i class="fa-solid fa-earth-americas text-red-500 mr-3 text-lg" title="Estado: Error Local"></i> ${name}`;
+        paint('fa-earth-americas text-red-500', 'Estado: Error Local');
         showToast("Error de red.", false);
     }
 }
