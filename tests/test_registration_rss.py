@@ -26,11 +26,11 @@ class SonarrFeedTests(unittest.IsolatedAsyncioTestCase):
     resolve = supervisor_fixtures.EndpointSupervisorTests.resolve
 
     # ------------------------------------------------------------
-    # Tracker simulado sin resultados; `fail` lo da por caído. Cuenta las llamadas.
+    # Tracker simulado sin resultados; `down` lo da por caído. Cuenta las llamadas.
     # ------------------------------------------------------------
     async def scrape(self, *args, **kwargs):
         self.calls += 1
-        if getattr(self, 'fail', False):
+        if getattr(self, 'down', False):
             raise TrackerUnavailable('caído')
         return SearchResults()
 
@@ -138,6 +138,41 @@ class SonarrFeedTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls, 0)
 
     # ------------------------------------------------------------
+    # Si Sonarr recibe cortada una búsqueda, el RSS ofrece después todas las versiones de
+    # la temporada pedida, aunque sean antiguas, y solo de esa. Caduca a su plazo y
+    # espera a la búsqueda completa. Una respuesta entera no deja nada pendiente.
+    # ------------------------------------------------------------
+    async def test_cut_search_is_completed_by_the_feed(self):
+        self.library(1, searched=False)
+        self.store(self.ready(1, 900), self.ready(2, 800), self.ready(3, 900, parsed_season=2))
+        self.down = True
+        request = SimpleNamespace(query_params=dict(t='tvsearch', tvdbid='100', season='1'), base_url='http://test/', app=self.app)
+        await torznab.torznab_endpoint(request)
+        self.assertEqual(await self.feed(), ['KITSUNARR-RSS'])
+        self.down, self.app.state.sonarr_catalog = False, None
+        await torznab.complete_recent_series(self.app, {})
+        self.assertEqual(await self.feed(), ['UNF-2', 'UNF-1'])
+        with Session(self.engine) as session:
+            row = session.get(SeriesSearch, ('unionfansub', 100))
+            self.assertEqual(row.owed_seasons, [1])
+            row.owed_until = datetime(2026, 1, 1)
+            session.add(row)
+            session.commit()
+        self.assertEqual(await self.feed(), ['KITSUNARR-RSS'])
+        await torznab.torznab_endpoint(request)
+        self.assertEqual(await self.feed(), ['KITSUNARR-RSS'])
+
+    # ------------------------------------------------------------
+    # Temporadas anotadas según lo pedido: la indicada, o la serie entera (-1) si no hay
+    # ninguna, como en los episodios de anime por número.
+    # ------------------------------------------------------------
+    async def test_owed_seasons_follow_the_request(self):
+        for params, expected in ((dict(season='2', ep='1'), [2]), (dict(season='1'), [1, 2]), (dict(q='15'), [-1, 1, 2])):
+            torznab._owe_to_sonarr(torznab.parse_search(dict(t='tvsearch', tvdbid='100', **params)), 100, ['unionfansub'])
+            with Session(self.engine) as session:
+                self.assertEqual(session.get(SeriesSearch, ('unionfansub', 100)).owed_seasons, expected, params)
+
+    # ------------------------------------------------------------
     # Solo se buscan las series con novedades que faltan; al terminar quedan anotadas.
     # Un fallo no las anota y no se repite hasta pasada la espera.
     # ------------------------------------------------------------
@@ -145,10 +180,10 @@ class SonarrFeedTests(unittest.IsolatedAsyncioTestCase):
         self.library(1, 2, searched=False)
         self.store(self.ready(1, 1), self.ready(2, 900, series_id=2))
         self.app.state.sonarr_catalog = None
-        self.fail, tried = True, {}
+        self.down, tried = True, {}
         await torznab.complete_recent_series(self.app, tried)
         self.assertEqual(await self.feed(), ['KITSUNARR-RSS'])
-        self.fail, calls = False, self.calls
+        self.down, calls = False, self.calls
         await torznab.complete_recent_series(self.app, tried)
         self.assertEqual(self.calls, calls)
         await torznab.complete_recent_series(self.app, {})

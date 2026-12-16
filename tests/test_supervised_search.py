@@ -406,6 +406,26 @@ class EndpointSupervisorTests(unittest.IsolatedAsyncioTestCase):
         # Terminada y reciente: más episodios no vuelven al tracker.
         third = await self.request(t='tvsearch', tvdbid='101', season='1', ep='5')
         self.assertEqual((third.headers['x-kitsunarr-partial'], self.calls), ('false', 1))
+        # Tampoco después de reiniciar: la búsqueda completa queda guardada.
+        torznab._series_refresh.clear()
+        await self.request(t='tvsearch', tvdbid='101', season='1', ep='6')
+        self.assertEqual(self.calls, 1)
+
+    # ------------------------------------------------------------
+    # Una búsqueda de serie fallida no se repite con cada episodio, pero sí pasada la
+    # espera de reintento, sin aguardar al plazo de una búsqueda completa.
+    # ------------------------------------------------------------
+    async def test_failed_series_search_is_retried(self):
+        self.enterContext(patch.dict(torznab._series_refresh, clear=True))
+        self.remote_fails = True
+        self.release.set()
+        for episode in ('1', '2'):
+            await self.request(t='tvsearch', tvdbid='101', season='1', ep=episode)
+            await asyncio.gather(*(task for _, task in torznab._series_refresh.values()))
+        self.assertEqual(self.calls, 1)
+        with patch.object(torznab, 'COMPLETE_RETRY_SECONDS', 0):
+            await self.request(t='tvsearch', tvdbid='101', season='1', ep='3')
+        self.assertEqual(self.calls, 2)
 
     # ------------------------------------------------------------
     # Dos peticiones de la misma temporada comparten productor. Página posterior

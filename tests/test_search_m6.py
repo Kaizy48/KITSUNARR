@@ -248,6 +248,21 @@ class SearchIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await torznab._episode_scope(context, None), (False, None))
 
     # ------------------------------------------------------------
+    # Con el catálogo ocupado al primer intento, «Nombre 02» se reconoce al reintentar y
+    # no llega al tracker como si fuera un título.
+    # ------------------------------------------------------------
+    async def test_busy_catalog_is_retried_for_episodes(self):
+        answers = [None, None, SimpleNamespace(obvious_id=7)]
+
+        # Resolución simulada: sin candidatos mientras el catálogo está ocupado.
+        async def resolve(context, *args):
+            return SimpleNamespace(query_candidates=answers.pop(0))
+        with patch.object(torznab, 'resolve_search', side_effect=resolve), patch.object(torznab, 'CATALOG_RETRY_SECONDS', 0):
+            context = parse_search({'t': 'search', 'q': 'Hero Academy 02'})
+            self.assertEqual(await torznab._episode_scope(context, object()), (True, 7))
+        self.assertEqual(answers, [])
+
+    # ------------------------------------------------------------
     # Fallo total no se presenta como feed vacío válido; categorías ajenas no
     # consumen tracker. Mensaje remoto potencialmente sensible no se publica.
     # ------------------------------------------------------------

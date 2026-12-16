@@ -40,6 +40,8 @@ RSS_ITEMS = 100
 RSS_DAYS = 30
 # Espera máxima del RSS a que se identifiquen las fichas recién guardadas.
 RSS_SETTLE = timedelta(hours=1)
+# Tiempo durante el que el RSS ofrece lo que Sonarr pidió y recibió incompleto.
+RSS_OWED = timedelta(days=1)
 # Espera antes de repetir la búsqueda completa de una serie que no pudo terminar.
 COMPLETE_RETRY_SECONDS = 3600.0
 # Búsquedas de episodio: una por serie lanza en segundo plano la búsqueda de
@@ -47,6 +49,8 @@ COMPLETE_RETRY_SECONDS = 3600.0
 # respuesta desde la caché espera hasta EPISODE_HOLD_SECONDS para darle margen.
 SERIES_REFRESH_SECONDS = 6 * 3600.0
 EPISODE_HOLD_SECONDS = 5.0
+# Reintentos para reconocer la serie de un episodio con el catálogo ocupado, y pausa.
+CATALOG_RETRIES, CATALOG_RETRY_SECONDS = 5, 1.0
 _series_refresh = {}
 
 # ------------------------------------------------------------
@@ -474,14 +478,46 @@ def _recent_series(session, active_indexers):
 
 # ------------------------------------------------------------
 # Series ya buscadas enteras en todos los indexadores recibidos, como conjunto de
-# TVDB. Solo lectura. La usan _sonarr_feed y complete_recent_series.
+# TVDB; `since` exige que terminara después de ese instante. Solo lectura. La usan
+# _sonarr_feed, complete_recent_series y _shared_series_search.
 # ------------------------------------------------------------
-def _searched_series(session, active_indexers):
+def _searched_series(session, active_indexers, since=None):
     found = {}
     for identifier, tvdb in session.exec(select(SeriesSearch.identifier, SeriesSearch.tvdb_id)
-                                         .where(SeriesSearch.identifier.in_(active_indexers))):
+                                         .where(SeriesSearch.identifier.in_(active_indexers),
+                                                SeriesSearch.completed_at >= (since or datetime.min))):
         found.setdefault(tvdb, set()).add(identifier)
     return {tvdb for tvdb, identifiers in found.items() if identifiers >= set(active_indexers)}
+
+
+# ------------------------------------------------------------
+# Temporadas que Sonarr pidió y recibió incompletas, aún en plazo: {tvdb: conjunto},
+# con -1 si pidió la serie entera. Solo lectura. La usan _sonarr_feed y
+# complete_recent_series.
+# ------------------------------------------------------------
+def _owed_seasons(session, active_indexers):
+    owed = {}
+    for tvdb, seasons in session.exec(select(SeriesSearch.tvdb_id, SeriesSearch.owed_seasons).where(
+            SeriesSearch.identifier.in_(active_indexers), SeriesSearch.owed_until >= _utcnow_naive())):
+        owed.setdefault(tvdb, set()).update(seasons or ())
+    return owed
+
+
+# ------------------------------------------------------------
+# Anota que Sonarr recibió una respuesta incompleta, para ofrecerle por RSS lo que
+# llegue tarde: la temporada pedida o, si no indica ninguna, la serie entera. Sonarr pide
+# los episodios de anime por un número que no permite saber su temporada. Recibe el
+# contexto, el TVDB y los indexadores. Transacción propia. La usa torznab_endpoint.
+# ------------------------------------------------------------
+def _owe_to_sonarr(context, tvdb, active_indexers):
+    seasons = {-1 if context.season is None else context.season}
+    with catalog_session(engine, write=True) as session:
+        now = _utcnow_naive()
+        for identifier in active_indexers:
+            row = session.get(SeriesSearch, (identifier, tvdb)) or SeriesSearch(identifier=identifier, tvdb_id=tvdb)
+            known = set(row.owed_seasons or ()) if row.owed_until and row.owed_until >= now else set()
+            row.owed_seasons, row.owed_until = sorted(known | seasons), now + RSS_OWED
+            session.add(row)
 
 
 # ------------------------------------------------------------
@@ -489,11 +525,13 @@ def _searched_series(session, active_indexers):
 # recibe junto, así que cada ficha confirmada de los últimos RSS_DAYS días sale con
 # todas las que compiten con ella, también las antiguas. Una serie espera a tener su
 # búsqueda completa, y todo el RSS a que se identifiquen las fichas recién llegadas
-# (como mucho RSS_SETTLE): una versión mejor podría estar entre ellas. Los grupos,
-# de más nuevo a más antiguo, nunca se cortan para caber en RSS_ITEMS.
+# (como mucho RSS_SETTLE): una versión mejor podría estar entre ellas. Primero van las
+# temporadas que una búsqueda de Sonarr recibió incompletas y después las novedades, de
+# más nueva a más antigua; los grupos nunca se cortan para caber en RSS_ITEMS.
 # Sin novedades devuelve solo una entrada informativa que no es una descarga, porque
 # Sonarr rechaza un indexador cuyo RSS llega vacío. Solo lectura. Depende de
-# _refresh_torznab_results y _competes. La usa torznab_endpoint con database_call.
+# _refresh_torznab_results, _owed_seasons y _competes. La usa torznab_endpoint con
+# database_call.
 # ------------------------------------------------------------
 def _sonarr_feed(active_indexers):
     now = _utcnow_naive()
@@ -503,8 +541,11 @@ def _sonarr_feed(active_indexers):
             or_(TorrentCache.identification_status == 'pending', TorrentCache.normalization_status == 'pending'))
             .limit(1)).first()
         searched = _searched_series(session, active_indexers)
-        series = [] if settling else [number for number, tvdb in _recent_series(session, active_indexers).items()
-                                      if tvdb in searched]
+        owed = _owed_seasons(session, active_indexers)
+        found = _recent_series(session, active_indexers)
+        found.update(session.exec(select(Series.id, Series.tvdb_id).where(
+            Series.in_sonarr_library == True, Series.tvdb_id.in_(list(owed)))).all() if owed else [])
+        series = [] if settling else [number for number, tvdb in found.items() if tvdb in searched]
         guids = session.exec(select(TorrentCache.guid).where(TorrentCache.series_id.in_(series),
             TorrentCache.indexer.in_(active_indexers), TorrentCache.identification_status == 'ready',
             TorrentCache.normalization_status == 'ready', TorrentCache.parsed_season >= 0)
@@ -512,9 +553,10 @@ def _sonarr_feed(active_indexers):
     rows = [row for row in _refresh_torznab_results([{'guid': guid} for guid in guids])
             if row['confirmed_tvdb_id'] and row['video_eligible'] and (row['size_bytes'] or 0) > 1
             and not _special_without_episode(row)]
+    late = [row for row in rows if owed.get(row['confirmed_tvdb_id'], set()) & {-1, row['parsed_season']}]
     feed = {}
-    for new in rows:
-        if new['published_at'] is None or new['published_at'] < oldest or new['guid'] in feed:
+    for new in late + [row for row in rows if row['published_at'] and row['published_at'] >= oldest]:
+        if new['guid'] in feed:
             continue
         group = {row['guid']: row for row in rows
                  if row['confirmed_tvdb_id'] == new['confirmed_tvdb_id'] and _competes(new, row)}
@@ -577,7 +619,9 @@ def _include_cached_results(results, tvdb_id, active_indexers):
 # texto completo no lo es (p. ej. un título que acaba en cifra). Si los dos
 # resuelven la MISMA serie (Sonarr pide «Nombre 02» para anime), el número es
 # episodio salvo que el texto completo sea un nombre o alias de esa serie
-# (un título que acaba en número). Un catálogo no disponible deja la búsqueda igual.
+# (un título que acaba en número). Con el catálogo ocupado (p. ej. identificando
+# fichas) lo reintenta CATALOG_RETRIES veces; si sigue sin responder, la búsqueda
+# queda igual.
 # Usa: episode_request, resolve_search, identity.title_key. La usa torznab_endpoint.
 # ------------------------------------------------------------
 async def _episode_scope(context, catalog):
@@ -588,11 +632,15 @@ async def _episode_scope(context, catalog):
         return episode, context.tvdb_id
     full = context.query_candidates
     full_known = bool(full and full.obvious_id)
-    try:
-        resolved = await resolve_search(SearchContext(action='search', text=base, tracker_query=base), engine, catalog)
-    except SearchError:
-        resolved = None
-    found = getattr(resolved, 'query_candidates', None)
+    for attempt in range(CATALOG_RETRIES + 1):
+        try:
+            resolved = await resolve_search(SearchContext(action='search', text=base, tracker_query=base), engine, catalog)
+        except SearchError:
+            resolved = None
+        found = getattr(resolved, 'query_candidates', None)
+        if found is not None or catalog is None or attempt == CATALOG_RETRIES:
+            break
+        await asyncio.sleep(CATALOG_RETRY_SECONDS)
     tvdb = found.obvious_id if found else None
     if full_known and not episode:
         if tvdb is None or tvdb != full.obvious_id:
@@ -605,12 +653,24 @@ async def _episode_scope(context, catalog):
 
 
 # ------------------------------------------------------------
+# Indica si la serie se buscó entera hace menos de SERIES_REFRESH_SECONDS. Abre su
+# propia sesión. La usa _shared_series_search mediante database_call.
+# ------------------------------------------------------------
+def _searched_recently(tvdb, active_indexers):
+    with catalog_session(engine) as session:
+        return tvdb in _searched_series(session, active_indexers,
+                                        _utcnow_naive() - timedelta(seconds=SERIES_REFRESH_SECONDS))
+
+
+# ------------------------------------------------------------
 # Búsqueda compartida de la serie para las peticiones de episodio. La primera
 # petición de episodio de una serie sin búsqueda reciente lanza en segundo plano la
 # búsqueda de la serie completa (equivale a tvsearch con tvdbid y sin temporada) en
 # el supervisor: raspa, guarda y despierta al worker una sola vez aunque Sonarr
 # pregunte por cada episodio y cada alias. Devuelve la tarea si sigue en curso, o
-# None si hay una reciente (SERIES_REFRESH_SECONDS) o no se pudo resolver/admitir.
+# None si hay una completa reciente (SERIES_REFRESH_SECONDS, guardada en la base de
+# datos), si la anterior falló hace menos de COMPLETE_RETRY_SECONDS o si no se pudo
+# resolver/admitir.
 # Una búsqueda de temporada real comparte el mismo trabajo (search_key ignora la
 # numeración). Un supervisor lleno libera la serie para reintentarlo más tarde.
 # Efectos: red del tracker vía supervisor, commits y logs. Usa resolve_search,
@@ -621,12 +681,12 @@ async def _shared_series_search(supervisor, tvdb, catalog, active_indexers, base
     now = loop.time()
     scope = (str(engine.url), base_url, str(tvdb))
     for saved, (started, task) in tuple(_series_refresh.items()):
-        if task.done() and now - started >= SERIES_REFRESH_SECONDS:
+        if task.done() and now - started >= COMPLETE_RETRY_SECONDS:
             del _series_refresh[saved]
     started, task = _series_refresh.get(scope, (None, None))
     if task is not None and not task.done():
         return task
-    if started is not None:
+    if started is not None or await database_call(_searched_recently, tvdb, [item['identifier'] for item in active_indexers]):
         return None
     try:
         series = await resolve_search(parse_search({'t': 'tvsearch', 'tvdbid': str(tvdb)}), engine, catalog)
@@ -769,7 +829,9 @@ async def _run_torznab_search(context, active_indexers, base_url, emit, deadline
 def _mark_series_searched(tvdb, identifiers):
     with catalog_session(engine, write=True) as session:
         for identifier in identifiers:
-            session.merge(SeriesSearch(identifier=identifier, tvdb_id=int(tvdb), completed_at=_utcnow_naive()))
+            row = session.get(SeriesSearch, (identifier, int(tvdb))) or SeriesSearch(identifier=identifier, tvdb_id=int(tvdb))
+            row.completed_at = _utcnow_naive()
+            session.add(row)
 
 
 # ------------------------------------------------------------
@@ -787,9 +849,9 @@ def _search_settings():
 
 
 # ------------------------------------------------------------
-# Busca enteras, de una en una y como trabajo de fondo, las series con novedades que
-# aún no lo están; hasta entonces el RSS no las ofrece. Recibe la app y `tried`
-# ({tvdb: instante}), memoria del llamador que espacia los reintentos. Usa los huecos
+# Busca enteras, de una en una y como trabajo de fondo, las series con novedades o con
+# una búsqueda de Sonarr incompleta que aún no lo están; hasta entonces el RSS no las
+# ofrece. Recibe la app y `tried` ({tvdb: instante}), memoria del llamador que espacia los reintentos. Usa los huecos
 # de la WebUI en SearchJobs para no ocupar los de Sonarr. Un catálogo o supervisor
 # ocupado se reintenta más tarde. Efectos: red del tracker, fichas guardadas y logs.
 # Depende de resolve_search y _run_torznab_search. La usa RecentUploads.run.
@@ -800,7 +862,8 @@ async def complete_recent_series(app, tried):
     # Lee las series pendientes en una sesión corta. La usa solo esta función.
     def pending():
         with catalog_session(engine) as session:
-            return sorted(set(_recent_series(session, identifiers).values()) - _searched_series(session, identifiers))
+            return sorted((set(_recent_series(session, identifiers).values()) | set(_owed_seasons(session, identifiers)))
+                          - _searched_series(session, identifiers))
     loop = asyncio.get_running_loop()
     for tvdb in await database_call(pending) if identifiers else []:
         if is_worker_paused():
@@ -808,7 +871,7 @@ async def complete_recent_series(app, tried):
         if loop.time() - tried.get(tvdb, -COMPLETE_RETRY_SECONDS) < COMPLETE_RETRY_SECONDS:
             continue
         tried[tvdb] = loop.time()
-        logger.info('Búsqueda completa de una serie con novedades | tvdb=%s', tvdb, extra={'category': 'INDEXER'})
+        logger.info('Búsqueda completa de una serie pendiente | tvdb=%s', tvdb, extra={'category': 'INDEXER'})
         try:
             context = await resolve_search(parse_search({'t': 'tvsearch', 'tvdbid': str(tvdb)}), engine, app.state.sonarr_catalog)
             await app.state.search_jobs.collect(search_key(context, active_indexers, (str(engine.url), ''), connection),
@@ -953,6 +1016,9 @@ async def torznab_endpoint(request: Request):
         partial = True
         logger.info('Respuesta desde caché con el tracker caído | fichas=%s', len(all_results),
             extra={'category': 'TORZNAB'})
+    asked = context.tvdb_id or cache_tvdb
+    if partial and asked:
+        await database_call(_owe_to_sonarr, context, asked, [item['identifier'] for item in active_indexers])
     if failed and not all_results:
         return Response(content='<error code="900" description="Los indexadores no pudieron completar la búsqueda."/>',
                         media_type="application/xml", status_code=503)

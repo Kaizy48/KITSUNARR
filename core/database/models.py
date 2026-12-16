@@ -131,13 +131,17 @@ class RecentUpload(SQLModel, table=True):
 # ------------------------------------------------------------
 # Series cuya búsqueda completa en un indexador terminó sin cortes. Mientras falte,
 # la biblioteca puede no tener las mejores versiones y el RSS no ofrece la serie.
-# Después, las últimas subidas mantienen la serie al día.
+# Después, las últimas subidas mantienen la serie al día. `owed_seasons` son las
+# temporadas que Sonarr pidió y recibió incompletas ([-1] si pidió toda la serie): el
+# RSS las ofrece hasta `owed_until` aunque no sean novedad.
 # ------------------------------------------------------------
 class SeriesSearch(SQLModel, table=True):
     __tablename__ = "series_search"
     identifier: str = Field(primary_key=True)
     tvdb_id: int = Field(primary_key=True)
-    completed_at: datetime
+    completed_at: Optional[datetime] = None
+    owed_seasons: Optional[list] = Field(default=None, sa_column=Column(JSON(none_as_null=True)))
+    owed_until: Optional[datetime] = None
 
 
 
