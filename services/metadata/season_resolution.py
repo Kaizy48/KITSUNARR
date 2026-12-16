@@ -273,6 +273,26 @@ def forum_work_year(torrent):
 
 
 # ------------------------------------------------------------
+# (año, minutos) de la obra de un hilo verificado que declara un solo episodio, o None. Los
+# minutos son None si el hilo no los da. Con más episodios, año y duración no describen un
+# especial concreto. Recibe tracker_metadata_json; sin I/O, con límite de tamaño.
+# La usan: identity_store (normalized_decision y prepare_identity), forum_resolution.apply_forum
+# y RecentUploads.match.
+# ------------------------------------------------------------
+def forum_single_work(raw):
+    if not isinstance(raw, str) or len(raw) > 1024 * 1024:
+        return None
+    try:
+        forum = json.loads(raw).get('forum')
+    except (ValueError, AttributeError):
+        return None
+    if not isinstance(forum, dict) or forum.get('verified') is not True or forum.get('episode_count') != 1:
+        return None
+    year, minutes = forum.get('work_year'), forum.get('episode_minutes')
+    return (year, minutes if type(minutes) is int else None) if type(year) is int else None
+
+
+# ------------------------------------------------------------
 # Fecha (date) de un valor de catálogo/snapshot: date, datetime o texto ISO.
 # Devuelve None si falta o es ilegible; nunca inventa una fecha. Puro.
 # La usan: _aired_seasons y _season_of_year.
@@ -410,6 +430,8 @@ def _declared_cour(regular, number, known, episodes):
 # del episodio S00 antes de compararlo (películas, OVA, especiales, artículos).
 _SPECIAL_FILLER = frozenset(('the', 'movie', 'film', 'gekijouban', 'gekijoban', 'ova', 'oad', 'special',
                              'specials', 'especial', 'pelicula', 'la', 'el'))
+# Resúmenes y programas previos: comparten año y duración con un OVA sin serlo.
+_RECAP = re.compile(r'(?<!\w)(?:recap|summary|digest|omnibus|resumen|pre-?air)(?!\w)', re.I)
 # Palabras que, solas o con un número, describen cualquier episodio y no uno concreto.
 _EPISODE_WORDS = frozenset(('episode', 'episodio', 'ep', 'capitulo', 'part', 'parte', 'vol', 'volume', 'volumen'))
 
@@ -443,23 +465,25 @@ def _special_core(value, name_keys):
 
 # ------------------------------------------------------------
 # Episodio S00 concreto de un especial de un solo vídeo, por coincidencia segura con el
-# catálogo de Sonarr. Dos vías deterministas: (1) el archivo trae S00Exx y ese episodio existe;
+# catálogo de Sonarr. Dos vías directas: (1) el archivo trae S00Exx y ese episodio existe;
 # (2) la parte distintiva del título de un único episodio S00 aparece, con límites de palabra,
 # en el título de la ficha o en el nombre del vídeo. Si varias coinciden se queda la más
-# específica (la que contiene a las demás); si las vías discrepan o queda más de una, None:
-# el especial no se publica como S00 entero y queda para revisión (IA o manual).
-# Usa: _special_core, title_key, identity_title, _EPISODE, _CHECKSUM. La usan: resolve_season y
+# específica (la que contiene a las demás). Sin ninguna, `work` (año y duración del hilo)
+# puede señalar un único episodio; si hay varios títulos posibles, solo decide entre ellos.
+# Si las vías discrepan o queda más de una, None: el especial no se publica como S00 entero
+# y queda para revisión (IA o manual).
+# Usa: _special_core, special_by_work, title_key, identity_title, _EPISODE, _CHECKSUM. La usan: resolve_season y
 # special_pack.
 # ------------------------------------------------------------
-def special_episode(title, videos, episodes, names=()):
+def special_episode(title, videos, episodes, names=(), work=None):
     if len(videos) != 1:
         return None
     specials = {row['episode_number']: row.get('title') for row in episodes
                 if row['season_number'] == 0 and row['episode_number'] > 0}
     if not specials:
         return None
-    explicit = {int(m.group(2)) for m in _EPISODE.finditer(videos[0]) if int(m.group(1)) == 0}
-    explicit = next(iter(explicit)) if len(explicit) == 1 and next(iter(explicit)) in specials else None
+    declared = {int(m.group(2)) for m in _EPISODE.finditer(videos[0]) if int(m.group(1)) == 0}
+    explicit = next(iter(declared)) if len(declared) == 1 and next(iter(declared)) in specials else None
     name_keys = sorted({key for key in (_safe_key(name) for name in names) if key}, key=len, reverse=True)
     texts = [_safe_key(identity_title(title) or ''), _safe_key(_CHECKSUM.sub(' ', PurePosixPath(videos[0]).stem))]
     texts = [f' {text} ' for text in texts if text]
@@ -474,8 +498,46 @@ def special_episode(title, videos, episodes, names=()):
     if explicit is not None and by_title is not None and explicit != by_title:
         return None
     if explicit is None and by_title is None:
-        return None
+        found = special_by_work(work, episodes) if work and not declared else None
+        return found if not specific or found in specific else None
     return explicit if explicit is not None else by_title
+
+
+# ------------------------------------------------------------
+# True si dos duraciones en minutos son la misma obra: hasta 3 minutos o un 15 % de diferencia
+# (créditos, redondeos). Pura. La usa: special_by_work.
+# ------------------------------------------------------------
+def _same_length(left, right):
+    return abs(left - right) <= max(3, right * .15)
+
+
+# ------------------------------------------------------------
+# Episodio S00 que corresponde a una obra de un solo episodio por año y duración, o None.
+# `work` es (año, minutos o None). Con un único especial en la serie basta el mismo año, si
+# las duraciones conocidas no se contradicen. Con varios, solo uno puede tener esa duración y
+# un año igual o contiguo, y su año debe coincidir exactamente: el foro y Sonarr a veces
+# fechan distinto y un vecino igual de largo lo haría dudoso. Un especial sin fecha o sin
+# duración no se puede descartar, así que también bloquea. Un resumen nunca se elige.
+# Pura. Usa: _as_date, _same_length, _RECAP. La usan: special_episode y
+# CatalogService.prepare_series.
+# ------------------------------------------------------------
+def special_by_work(work, episodes):
+    year, minutes = work
+    rows = [row for row in episodes if row['season_number'] == 0 and row['episode_number'] > 0]
+    if type(year) is not int or len(rows) > 1 and minutes is None:
+        return None
+    near = []
+    for row in rows:
+        aired, length = _as_date(row.get('air_date')), row.get('runtime')
+        if (aired is None or abs(aired.year - year) <= 1) and (
+                None in (length, minutes) or _same_length(minutes, length)):
+            near.append((row, aired, length))
+    if len(near) != 1:
+        return None
+    row, aired, length = near[0]
+    if aired is None or aired.year != year or len(rows) > 1 and length is None or _RECAP.search(row.get('title') or ''):
+        return None
+    return row['episode_number']
 
 
 # ------------------------------------------------------------
@@ -656,6 +718,9 @@ def _range_without_declaration(title, regular, normal, episodes, names):
 # start/end; la publicación la presenta como SxxEaa-Ebb, nunca como pack completo.
 # Un especial de un solo vídeo con coincidencia segura en el catálogo S00 lleva su episodio
 # (`especial_con_episodio`, rango start=end); sin ella queda S00 sin episodio, que no se publica.
+# single_work (año y duración de un hilo de una sola obra, forum_single_work) identifica ese
+# episodio si el título no basta. Un especial heredado del foro (hint 0) solo vale para un
+# vídeo: varios vídeos sin marca de especial son un arco o una temporada.
 # Un pack de especiales cuyos vídeos identifican episodios S00 seguidos lleva ese rango
 # (`especiales_con_rango`); sin marca de especial, solo si todos los archivos traen S00Exx.
 # El audio externo se resuelve igual sobre sus pistas (_audio_as_videos), con motivo `audio_*`;
@@ -671,11 +736,11 @@ def _range_without_declaration(title, regular, normal, episodes, names):
 # normalize_release. La usan: identity_store.normalized_decision y forum_resolution (anchor_video_coverage, apply_forum).
 # ------------------------------------------------------------
 def resolve_season(title, description, *, seasons, episodes, aliases=(), files=None, hint=None, published=None,
-                   work_year=None, names=(), forum_root=False):
+                   work_year=None, names=(), forum_root=False, single_work=None):
     if files is not None and audio_only(files):
         found = resolve_season(title, description, seasons=seasons, episodes=episodes, aliases=aliases,
                                files=_audio_as_videos(files), hint=hint, published=published,
-                               work_year=work_year, names=names, forum_root=forum_root)
+                               work_year=work_year, names=names, forum_root=forum_root, single_work=single_work)
         return SeasonResolution(found.number, 'audio_' + found.reason, found.review, 0, found.extras,
                                 found.start, found.end)
     normalized = normalize_release(title, description)
@@ -692,6 +757,10 @@ def resolve_season(title, description, *, seasons, episodes, aliases=(), files=N
         return SeasonResolution(-1, 'conflicto_o_contenido_mixto', True, videos, len(extras))
     special_release = bool(_SPECIAL.search(title) or re.match(r'^\s*(?:OVA|OAD|pel[ií]cula)\b', description, re.I))
     mixed = bool(regular and specials)
+    if hint == 0 and not special_release and not specials:
+        if len(regular) != 1:
+            return SeasonResolution(-1, 'foro_especial_sin_equivalencia', True, videos, len(extras))
+        special_release = True
     if (0 in known and file_seasons <= {0} and normalized.decision.parsed_season in (-1, 0) and hint in (None, 0)):
         pack = special_pack([*regular, *specials], episodes, names,
                             by_title=not mixed and bool(special_release or specials))
@@ -701,7 +770,7 @@ def resolve_season(title, description, *, seasons, episodes, aliases=(), files=N
         valid = (0 in known and bool(counts.get(0)) and file_seasons <= {0}
                  and normalized.decision.parsed_season in (-1, 0) and hint in (None, 0))
         if valid:
-            number = special_episode(title, [*regular, *specials], episodes, names)
+            number = special_episode(title, [*regular, *specials], episodes, names, single_work)
             if number is not None:
                 return SeasonResolution(0, 'especial_con_episodio', False, videos, len(extras), number, number)
         return SeasonResolution(0 if valid else -1, 'especial_catalogado' if valid else 'especial_sin_equivalencia',

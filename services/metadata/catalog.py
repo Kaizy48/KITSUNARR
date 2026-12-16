@@ -436,10 +436,12 @@ class SonarrCatalog:
     # Prepara maestro y episodios por ID externo sin materializar nada. Captura
     # baseline SQLite y conexión para invalidar resultados tardíos al escribir.
     # required_season y special_title prueban numeración bajo biblioteca Sonarr.
+    # special_work (año, minutos) acredita un especial cuyo título Sonarr escribe de otra
+    # forma: exige las dos evidencias y un solo episodio S00 (season_resolution.special_by_work).
     # Con expected_connection, el worker exige catálogo/episodios no vacíos.
     # ------------------------------------------------------------
     async def prepare_series(self, tvdb_id, *, episodes=True, expected_connection=None,
-                             required_season=None, special_title=None):
+                             required_season=None, special_title=None, special_work=None):
         tvdb_id = request_id(tvdb_id)
         if required_season is not None and (type(required_season) is not int or not 1 <= required_season <= 999):
             raise ValueError('Temporada de contraste inválida.')
@@ -457,8 +459,10 @@ class SonarrCatalog:
                 return None
             if special_title is not None:
                 from services.metadata.specials import matching_specials
-                if not matching_specials(special_title, [item.series.title, *item.series.aliases],
-                        [ep.model_dump() for ep in batch or ()]):
+                from services.metadata.season_resolution import special_by_work
+                rows = [ep.model_dump() for ep in batch or ()]
+                if (not matching_specials(special_title, [item.series.title, *item.series.aliases], rows)
+                        and (not special_work or None in special_work or special_by_work(special_work, rows) is None)):
                     return None
             return store.StagedSeries(item, batch, baseline.get(tvdb_id), token)
 

@@ -28,6 +28,24 @@ def reference_id(href, *, base, host, path, parameter):
     except (ValueError, UnicodeError):
         return None
 
+# «Duración: 24 min», «24 min. por episodio», «24 min/ep», «1 h 35 min», «95 minutos», «2 h».
+_DURATION = re.compile(r'(?:(?P<hours>[0-9]{1,2})\s*h(?:oras?|rs?|r)?\b\.?\s*(?:y\s+)?)?'
+                       r'(?:(?P<minutes>[0-9]{1,3})\s*(?:m|min|mins|minutos?)\b\.?)?'
+                       r'\s*(?:(?:/|por|x|cada)\s*(?:ep|cap|episodio|capitulo|capítulo|ova)\b\.?)?', re.I)
+
+
+# ------------------------------------------------------------
+# Minutos declarados en el campo «Duración» del hilo, o None si el texto no es una única
+# duración legible (rangos, listas o notas no se interpretan). Pura. Depende de _DURATION.
+# La usa: forum_observation.
+# ------------------------------------------------------------
+def declared_minutes(text):
+    match = _DURATION.fullmatch(' '.join(text.split())[:60]) if isinstance(text, str) else None
+    if match is None or match['hours'] is None and match['minutes'] is None:
+        return None
+    total = int(match['hours'] or 0) * 60 + int(match['minutes'] or 0)
+    return total if 1 <= total <= 600 else None
+
 
 # ------------------------------------------------------------
 # Lee SOLO primer post de soup ya validado. Exige que su bloque torrent incluya
@@ -39,6 +57,8 @@ def reference_id(href, *, base, host, path, parameter):
 # Recoge también «Título original» (nombre en romaji/inglés que el foro da a la
 # obra) como `original_title`, saneado y acotado; lo usa la identificación
 # (IdentityRunner._identity_from_name) cuando la ficha está titulada en español.
+# «Duración» se guarda en minutos como `episode_minutes` si es una sola duración legible;
+# la usa season_resolution.resolve_season para reconocer especiales.
 # ------------------------------------------------------------
 def forum_observation(soup, url, source_guid=None):
     post = soup.select_one('.post_body')
@@ -86,6 +106,11 @@ def forum_observation(soup, url, source_guid=None):
             text = ' '.join(re.sub(r'[\x00-\x1f\x7f]', '', text).split())[:300]
             if any(c.isalnum() for c in text):
                 fields['original_title'] = text
+            continue
+        if key == 'duración':
+            minutes = declared_minutes(re.sub(r'(?i)^\s*duraci[oó]n\s*:\s*', '', label.parent.get_text(' ', strip=True)))
+            if minutes is not None:
+                fields['episode_minutes'] = minutes
             continue
         if key not in ('año', 'episodios'):
             continue

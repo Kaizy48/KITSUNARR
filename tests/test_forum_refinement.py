@@ -16,7 +16,7 @@ from core.app.indexers.forum import forum_observation
 from core.app.indexers.unionfansub import UnionFansubIndexer
 from core.database.connection import create_sqlite_engine
 from core.database.models import (TorrentCache, Series, Season, Episode, SeriesSeasonAlias,
-                                  TorrentForumEvidence, SystemConfig)
+                                  TorrentForumEvidence, SystemConfig, SpecialRuntime)
 from services.metadata.forum_resolution import apply_forum, valid_evidence
 from services.metadata.metadata_wait import MetadataProgress
 from services.metadata.presentation import torrent_projection
@@ -107,6 +107,20 @@ class FileAndPublicationTests(unittest.TestCase):
         data = forum_observation(BeautifulSoup(html, 'lxml'), 'https://foro.unionfansub.com/showthread.php?tid=100', '1')
         self.assertEqual((data['work_year'], data['episode_count']), (2025, 12))
 
+    # ------------------------------------------------------------
+    # La duración se guarda en minutos en sus formas habituales; rangos, notas o textos
+    # sin unidad no se interpretan y el resto de la observación se conserva.
+    # ------------------------------------------------------------
+    def test_forum_declared_minutes(self):
+        for text, expected in (('24 min', 24), ('24 min. por episodio', 24), ('24 min/ep', 24), ('1 h 35 min', 95),
+                               ('1 hora y 47 minutos', 107), ('2 h', 120), ('3-5 min', None), ('24', None),
+                               ('24 min (OVA 30 min)', None), ('0 min', None), ('', None)):
+            html = f'''<div class="post_body"><a href="https://torrent.unionfansub.com/details.php?id=1">Torrent</a>
+            <div><strong>Duración: </strong>{text}</div><span class="produccion">2025</span></div>'''
+            data = forum_observation(BeautifulSoup(html, 'lxml'), 'https://foro.unionfansub.com/showthread.php?tid=100', '1')
+            with self.subTest(text=text):
+                self.assertEqual((data.get('episode_minutes'), data['work_year']), (expected, 2025))
+
 
 class ForumPersistenceTests(unittest.IsolatedAsyncioTestCase):
     # ------------------------------------------------------------
@@ -181,6 +195,37 @@ class ForumPersistenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(apply_forum(self.engine, 'UNF-3'))
         self.add_row(4, forum(400, [4], others=[100], year=2016))
         self.assertTrue(apply_forum(self.engine, 'UNF-4'))
+
+    # ------------------------------------------------------------
+    # Un especial no se hereda entre torrents de un mismo hilo, y una herencia guardada así
+    # deja de valer. Desde el hilo de otro fansub sí, pero solo para un vídeo.
+    # ------------------------------------------------------------
+    async def test_special_is_not_inherited_inside_thread(self):
+        with Session(self.engine) as session:
+            session.add(Season(series_id=1, season_number=0)); session.commit()
+            session.add_all([Episode(series_id=1, season_number=0, episode_number=n, title=title, air_date=date(year, 6, 1))
+                             for n, title, year in ((1, 'First Snow Night', 2019), (2, 'Summer Beach Trip', 2022))])
+            session.add_all([SpecialRuntime(series_id=1, episode_number=n, minutes=90) for n in (1, 2)])
+            session.commit()
+        self.add_row(5, forum(500, [5, 6, 7]), ready=True, season_files=1, number_season=0)
+        self.add_row(6, forum(500, [5, 6, 7]), season_files=1)
+        self.add_row(7, forum(500, [5, 6, 7]), season_files=6)
+        self.add_row(8, forum(600, [8], others=[500]) | {'work_year': 2022, 'episode_count': 1, 'episode_minutes': 92},
+                     season_files=1)
+        self.add_row(9, forum(700, [9], others=[500]), season_files=6)
+        with Session(self.engine) as session:
+            row = session.get(TorrentCache, 'UNF-5')
+            row.original_title = 'Anime OVA'
+            session.add(row); session.commit()
+        self.assertEqual([apply_forum(self.engine, f'UNF-{n}') for n in (6, 7, 8, 9)], [False, False, True, False])
+        with Session(self.engine) as session:
+            row = session.get(TorrentCache, 'UNF-8')
+            self.assertEqual((row.series_id, row.parsed_season, row.covered_episode_start), (1, 0, 2))
+            self.assertTrue(valid_evidence(session, row))
+            evidence = session.get(TorrentForumEvidence, 'UNF-8')
+            evidence.reason = 'mismo_hilo'
+            session.add(evidence); session.commit()
+            self.assertFalse(valid_evidence(session, row))
 
     # ------------------------------------------------------------
     # Edición del ancla invalida inmediatamente presentación; no resucita ID/S

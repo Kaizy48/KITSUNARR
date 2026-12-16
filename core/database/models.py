@@ -6,7 +6,7 @@ from sqlmodel import Field, SQLModel
 # Registro único de las nuevas tablas; sin engine, red ni doble escritura.
 from core.database.catalog_models import (
     Episode, Season, Series, SeriesSeasonAlias, TorrentSeriesCandidate, TorrentCandidatePool,
-    TorrentForumEvidence, ForumThread,
+    TorrentForumEvidence, ForumThread, SpecialRuntime,
 )
 
 

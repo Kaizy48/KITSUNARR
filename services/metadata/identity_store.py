@@ -37,6 +37,7 @@ class IdentitySnapshot:
     fansub: str | None = None
     files_json: str | None = field(repr=False, default=None)
     forum_title: str | None = field(repr=False, default=None)
+    single_work: tuple | None = field(repr=False, default=None)
 
 
 # ------------------------------------------------------------
@@ -63,10 +64,12 @@ def input_fingerprint(row):
 # transiciones: el runner decidirá elegibilidad, terminales y trabajo automático.
 # Captura configuración IA para descartar respuestas tras cambios de proveedor/prompt.
 # Copia el JSON de archivos (sin abrirlos) para la evidencia de título de vídeos
-# y el «Título original» del foro (forum_original_title) como nombre alternativo.
-# Usa: input_fingerprint, forum_original_title. La usa: IdentityRunner._one.
+# y el «Título original» del foro (forum_original_title) como nombre alternativo, además del
+# año y la duración de un hilo de una sola obra (forum_single_work).
+# Usa: input_fingerprint, forum_original_title, forum_single_work. La usa: IdentityRunner._one.
 # ------------------------------------------------------------
 def prepare_identity(engine, guid):
+    from services.metadata.season_resolution import forum_single_work
     with catalog_session(engine) as session:
         row = session.get(TorrentCache, guid)
         if row is None:
@@ -76,7 +79,8 @@ def prepare_identity(engine, guid):
                                 row.original_title or row.tracker_title or "",
                                 row.description_override if row.description_override is not None else (row.description or ""),
                                 row.identity_source == "manual", config_token(session.get(AIConfig, 1)), row.fansub_name,
-                                row.file_entries_json, forum_original_title(row.tracker_metadata_json))
+                                row.file_entries_json, forum_original_title(row.tracker_metadata_json),
+                                forum_single_work(row.tracker_metadata_json))
 
 
 # ------------------------------------------------------------
@@ -197,7 +201,8 @@ def commit_identity(engine, snapshot, candidate_ids=(), selected_id=None, *, evi
 # de la obra del foro puede señalar la única temporada estrenada ese año, y un hilo
 # raíz del árbol del foro (_forum_root) permite S1 sin otra evidencia.
 # Una parte de temporada viaja como rango covered_episode_start/end en la decisión.
-# Usa: season_resolution.resolve_season, season_resolution.forum_work_year, _forum_hint, _forum_root. La usan: commit_identity, commit_manual_link, preview_decision y normalization_store.
+# Usa: season_resolution.resolve_season, forum_work_year y forum_single_work,
+# catalog_store.with_special_minutes, _forum_hint, _forum_root. La usan: commit_identity, commit_manual_link, preview_decision y normalization_store.
 # ------------------------------------------------------------
 def normalized_decision(session, title, description, selected_id, translated=None, *, torrent=None, staged=None):
     normalized = normalize_release(title, description)
@@ -205,7 +210,8 @@ def normalized_decision(session, title, description, selected_id, translated=Non
     start = end = None
     series = staged.item.series if staged else session.get(Series, selected_id) if selected_id is not None else None
     if series is not None and series.origin != 'imported' and series.identity_verified_at is not None:
-        from services.metadata.season_resolution import resolve_season, forum_work_year
+        from services.metadata.season_resolution import resolve_season, forum_work_year, forum_single_work
+        from services.metadata.catalog_store import with_special_minutes
         if staged:
             episodes = staged.episodes or ()
             seasons = {row.season_number for row in (*staged.item.seasons, *episodes)}
@@ -216,6 +222,9 @@ def normalized_decision(session, title, description, selected_id, translated=Non
             aliases = session.exec(select(SeriesSeasonAlias).where(SeriesSeasonAlias.series_id == selected_id).limit(201)).all()
         if len(episodes) > 20000 or len(aliases) > 200:
             raise ValueError('Catálogo fuera de límites.')
+        episodes = [row.model_dump() for row in episodes]
+        if not staged:
+            with_special_minutes(session, selected_id, episodes)
         files = None
         if torrent is not None and torrent.file_entries_json is not None:
             if len(torrent.file_entries_json) > 2 * 1024 * 1024:
@@ -223,10 +232,11 @@ def normalized_decision(session, title, description, selected_id, translated=Non
             from core.app.catalog_format import strict_loads
             files = strict_loads(torrent.file_entries_json.encode('utf-8'))
         resolved = resolve_season(title, description, seasons=seasons,
-            episodes=[row.model_dump() for row in episodes], aliases=[row.model_dump() for row in aliases], files=files,
+            episodes=episodes, aliases=[row.model_dump() for row in aliases], files=files,
             hint=_forum_hint(session, torrent), published=torrent.published_at if torrent is not None else None,
             work_year=forum_work_year(torrent), names=[series.title, *(series.aliases or ())],
-            forum_root=_forum_root(torrent))
+            forum_root=_forum_root(torrent),
+            single_work=forum_single_work(torrent.tracker_metadata_json) if torrent is not None else None)
         number, review = resolved.number, resolved.review
         start, end = (resolved.start, resolved.end) if number >= 0 else (None, None)
         logger.info('Resolución de temporada | guid=%s | tvdb=%s | temporada=%s | motivo=%s | videos=%s | extras=%s | revision=%s | episodios=%s',

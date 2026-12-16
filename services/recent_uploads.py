@@ -22,6 +22,7 @@ from core.database.models import IndexerConfig, IndexerFeed, RecentUpload, Torre
 from services.arr.sonarr_client import SonarrError
 from services.metadata.catalog import CatalogError, database_call
 from services.metadata.identity_store import forum_original_title
+from services.metadata.season_resolution import forum_single_work
 from services.metadata.ingestion import snapshot_datetime, upsert_search_snapshot
 
 # Fichas que se conservan por indexador: las de una página del listado.
@@ -435,7 +436,7 @@ class RecentUploads:
         snapshot = SimpleNamespace(guid=upload.guid, title=data.get('original_title') or upload.title,
             fansub=data.get('fansub'), description=data.get('description') or '',
             files_json=data.get('file_entries_json'), forum_title=forum_original_title(
-                data.get('tracker_metadata_json')))
+                data.get('tracker_metadata_json')), single_work=forum_single_work(data.get('tracker_metadata_json')))
         for attempt in range(BUSY_RETRIES):
             try:
                 tvdb_id = await self.runner.recognize(snapshot)

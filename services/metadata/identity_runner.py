@@ -185,7 +185,8 @@ class IdentityRunner:
     # existente; no infiere parsed_season. Candidatos completos de referencia
     # evitan sustituir una secuela exacta por su base tras descartarla.
     # Sin elección determinista, un subtítulo bajo un padre exacto puede
-    # contrastarse contra S00 de Sonarr. Solo una coincidencia de padre acredita;
+    # contrastarse contra S00 de Sonarr, por título o por año y duración del hilo. Solo
+    # una coincidencia de padre acredita;
     # no añade temporadas ni mezcla SteinsGate0 con SteinsGate.
     # Si el título no encaja con nadie (no por empate), un nombre alternativo puede
     # acreditar identidad con coincidencia EXACTA (_identity_from_name): primero el
@@ -247,7 +248,7 @@ class IdentityRunner:
                         if special_subtitle(title, [parent.title, *parent.aliases]) is None:
                             continue
                         evidence = await self.catalog.prepare_series(parent.tvdb_id, expected_connection=found.connection,
-                            special_title=title)
+                            special_title=title, special_work=getattr(snapshot, 'single_work', None))
                         if evidence is not None and compatible_series_title(title, candidate_from_sonarr(evidence.item)):
                             specials.append((parent.tvdb_id, evidence))
                     if len(specials) == 1:
@@ -297,7 +298,7 @@ class IdentityRunner:
     # ------------------------------------------------------------
     # Indica qué serie de la biblioteca de Sonarr corresponde a una ficha que aún no
     # está guardada, con las mismas reglas que el worker y sin IA. Recibe un objeto
-    # con guid, title, fansub, description, files_json y forum_title; devuelve el id
+    # con guid, title, fansub, description, files_json, forum_title y single_work; devuelve el id
     # TVDB o None. No escribe nada. Espera el slot del runner, porque el catálogo no
     # admite operaciones simultáneas. Errores de Sonarr/catálogo se propagan.
     # Depende de _resolve. La usa RecentUploads.match.
