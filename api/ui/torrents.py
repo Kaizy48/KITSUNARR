@@ -27,7 +27,7 @@ from services.metadata.publication import compose_publication_title, sonarr_pars
 from services.metadata.identity_store import manual_identity, prepare_identity, input_fingerprint
 from services.metadata.catalog_store import store_staged_series
 from services.arr.sonarr_client import SonarrError, request_id
-from services.metadata.contracts import NormalizationDecision
+from services.metadata.contracts import EpisodeNumber, NormalizationDecision
 from services.metadata.normalization import clean_release_text
 from services.metadata.ingestion import upsert_search_snapshot
 from services.metadata.catalog import CatalogError, database_call
@@ -38,7 +38,7 @@ from services.metadata.search import (
 )
 from core.database.catalog import apply_normalization_decision
 from core.app.catalog_io import catalog_session
-from core.database.models import Series, TorrentSeriesCandidate, TorrentCandidatePool
+from core.database.models import Episode, Series, TorrentSeriesCandidate, TorrentCandidatePool
 from sqlalchemy.orm import object_session
 from sqlalchemy import delete
 from services.torrent.qbittorrent import (
@@ -314,6 +314,7 @@ class CacheEditForm(BaseModel):
     reset_description_override: bool = False
     tvdb_id: Optional[str] = PydanticField(default=None, pattern=r'^[0-9]{1,10}$')
     parsed_season: Annotated[StrictInt, PydanticField(ge=-1, le=2**31 - 1)] = -1
+    covered_episodes: Optional[tuple[EpisodeNumber, EpisodeNumber]] = None
     is_batch: bool = False
     tags: Optional[str] = None
     reset_tags_override: bool = False
@@ -555,6 +556,7 @@ def _needs_series_for_edit(db_engine, external):
 # Guarda valores manuales y vínculo en una transacción. Si hubo red, comprueba
 # que el torrent sigue en la revisión inicial antes de materializar el maestro.
 # No abre HTTP; los resets mantienen propiedad tracker y un fallo revierte todo.
+# El rango de episodios acompaña a la temporada enviada: sin él, es la temporada completa.
 # ------------------------------------------------------------
 def _save_cache_edit(db_engine, guid, data, *, snapshot=None, staged=None, invalidate_catalog=False):
     with catalog_session(db_engine, write=True) as session:
@@ -584,13 +586,17 @@ def _save_cache_edit(db_engine, guid, data, *, snapshot=None, staged=None, inval
         invalidate_inputs(session, t, before)
         session.add(t)
         session.flush()
+        covered = ((data.covered_episodes or (None, None)) if "parsed_season" in provided
+                   else (t.covered_episode_start, t.covered_episode_end))
+        if covered[0] is not None and (covered[0] > covered[1] or "parsed_season" in provided and data.parsed_season < 0):
+            raise ValueError("Los episodios necesitan una temporada y un orden de menor a mayor.")
         if "ai_translated_title" in provided or "parsed_season" in provided:
             apply_normalization_decision(session, guid, NormalizationDecision(
                 normalized_title=(clean_release_text(data.ai_translated_title) if data.ai_translated_title is not None else None) if "ai_translated_title" in provided else t.normalized_title,
                 parsed_season=data.parsed_season if "parsed_season" in provided else t.parsed_season,
-                # Cambiar la temporada a mano descarta el rango automático de una parte.
-                covered_episode_start=None if "parsed_season" in provided else t.covered_episode_start,
-                covered_episode_end=None if "parsed_season" in provided else t.covered_episode_end,
+                # La temporada enviada lleva su propio rango; sin él se descarta el anterior.
+                covered_episode_start=covered[0],
+                covered_episode_end=covered[1],
                 source="manual"))
             session.refresh(t)
         if "tvdb_id" in provided:
@@ -598,6 +604,11 @@ def _save_cache_edit(db_engine, guid, data, *, snapshot=None, staged=None, inval
             selected = str(current.tvdb_id) if current else None
             if data.tvdb_id != selected or t.identity_source != "manual" or staged is not None:
                 manual_identity(session, t, data.tvdb_id)
+        if data.covered_episodes and t.series_id:
+            known = set(session.exec(select(Episode.episode_number).where(
+                Episode.series_id == t.series_id, Episode.season_number == data.parsed_season)).all())
+            if known and not set(data.covered_episodes) <= known:
+                raise ValueError("Ese episodio no existe en la temporada elegida de Sonarr.")
     return True
 
 

@@ -343,6 +343,32 @@ class SeasonRulesTests(unittest.TestCase):
         self.assertEqual((pack.number, pack.start), (0, None))
 
     # ------------------------------------------------------------
+    # Un pack de especiales lleva rango solo si cada archivo identifica su episodio S00, sin
+    # repetidos ni huecos, por S00Exx o por título; sin marca de especial hace falta S00Exx.
+    # Una temporada declarada o de archivos normales no se convierte en especiales.
+    # ------------------------------------------------------------
+    def test_special_pack_needs_every_episode(self):
+        rows = episodes({1: 3})
+        for number, label in enumerate(('First Snow Night', 'Summer Beach Trip', 'Episode 3', 'Last Winter Dream'), 1):
+            rows.append(dict(season_number=0, episode_number=number, scene_season_number=0, title=label))
+        catalog = dict(seasons=[0, 1], episodes=rows, names=['Anime'])
+        solve = lambda title, *names: resolve_season(title, '', files=[dict(path=name) for name in names], **catalog)
+        for found in (solve('Anime', 'Anime - S00E02.mkv', 'Anime - S00E01.mkv'),
+                      solve('Anime', 'Anime - S00E01.mkv', 'Anime - S00E02 - OVA.mkv'),
+                      solve('Anime OVA', 'Anime - First Snow Night.mkv', 'Anime - Summer Beach Trip.mkv'),
+                      solve('Anime Especiales', 'Anime - First Snow Night.mkv', 'Anime - S00E02.mkv')):
+            self.assertEqual((found.number, found.start, found.end, found.reason), (0, 1, 2, 'especiales_con_rango'))
+        for names in (('Anime - S00E01.mkv', 'Anime - S00E03.mkv'), ('Anime - S00E01.mkv', 'Anime - S00E09.mkv'),
+                      ('Anime - S00E01 [720p].mkv', 'Anime - S00E01 [1080p].mkv'),
+                      ('Anime OVA - First Snow Night.mkv', 'Anime OVA - 2.mkv'),
+                      ('Anime OVA - Summer Beach Trip.mkv', 'Anime OVA - Episode 3.mkv')):
+            with self.subTest(names=names):
+                self.assertIsNone(solve('Anime', *names).start)
+        self.assertIsNone(solve('Anime', 'Anime - First Snow Night.mkv', 'Anime - Summer Beach Trip.mkv').start)
+        self.assertNotEqual(solve('Anime S01', 'Anime - S00E01.mkv', 'Anime - S00E02.mkv').number, 0)
+        self.assertEqual(solve('Anime', *(f'Anime - S01E0{n}.mkv' for n in (1, 2, 3))).number, 1)
+
+    # ------------------------------------------------------------
     # Audio externo: sus pistas se resuelven como vídeos (una por episodio aunque haya
     # varios idiomas) para mostrar la temporada; el motivo lleva prefijo audio_ y el
     # recuento de vídeos es 0. Torznab no publica audio (contrato aparte).

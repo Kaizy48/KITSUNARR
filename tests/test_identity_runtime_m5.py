@@ -22,7 +22,7 @@ from api.torznab import torznab
 from core.app import background
 from core.app.catalog_io import catalog_session
 from core.database.connection import create_sqlite_engine
-from core.database.models import AIConfig, AIModel, Series, Season, SystemConfig, TorrentCache, TorrentSeriesCandidate
+from core.database.models import AIConfig, AIModel, Episode, Series, Season, SystemConfig, TorrentCache, TorrentSeriesCandidate
 from services.ai.identity import IdentityAIError, identify_cloud
 from services.ai.runtime import IdentityAI, reserve_quota, quota_snapshot
 from services.arr.sonarr_client import SonarrError
@@ -282,6 +282,42 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         await self.runner.process(["a"])
         self.assertIsNotNone(self.row()["series_id"])
         self.assertEqual((self.row()["normalization_source"], self.row()["normalized_title"]), ("manual", "Decisión personal"))
+
+    # ------------------------------------------------------------
+    # El rango elegido a mano se guarda con su temporada, sale en el título y sobrevive al
+    # worker; enviar la temporada sin rango lo quita, y editar otros campos no lo toca.
+    # Un rango invertido, sin temporada o ajeno al catálogo no guarda nada.
+    # ------------------------------------------------------------
+    async def test_manual_episode_range(self):
+        await self.runner.process(["a"])
+        with Session(self.engine) as session:
+            session.add_all(Episode(series_id=self.row()["series_id"], season_number=0, episode_number=number,
+                                    title=f"Especial {number}") for number in (81, 82))
+            session.commit()
+
+        # ------------------------------------------------------------
+        # Guarda los cambios por la API y devuelve su respuesta.
+        # ------------------------------------------------------------
+        async def save(**values):
+            return (await self.client.put("/api/ui/cache/a", json={"ai_translated_title": "Título", **values})).json()
+
+        covered = lambda: (self.row()["parsed_season"], self.row()["covered_episode_start"], self.row()["covered_episode_end"])
+        self.assertTrue((await save(tvdb_id="101", parsed_season=0, covered_episodes=[81, 82]))["success"])
+        await self.runner.process(["a"])
+        self.assertEqual(covered(), (0, 81, 82))
+        detail = (await self.client.get("/api/ui/cache/torrent/a")).json()["torrent"]
+        self.assertIn("S00E81-E82", detail["publication_title"])
+        self.assertEqual(detail["covered_episodes"], [81, 82])
+        self.assertTrue((await save(tvdb_id="101"))["success"])
+        self.assertEqual(covered(), (0, 81, 82))
+        for season, episodes, message in ((0, [82, 81], "menor a mayor"), (-1, [81, 81], "temporada"),
+                                          (0, [81, 99], "no existe")):
+            result = await save(tvdb_id="101", parsed_season=season, covered_episodes=episodes)
+            self.assertFalse(result["success"])
+            self.assertIn(message, result["error"])
+        self.assertEqual(covered(), (0, 81, 82))
+        self.assertTrue((await save(tvdb_id="101", parsed_season=0))["success"])
+        self.assertEqual(covered(), (0, None, None))
 
     # ------------------------------------------------------------
     # ID no acreditado no aplica ni parte de una edición. Candidatos neutrales

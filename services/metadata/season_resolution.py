@@ -410,12 +410,15 @@ def _declared_cour(regular, number, known, episodes):
 # del episodio S00 antes de compararlo (películas, OVA, especiales, artículos).
 _SPECIAL_FILLER = frozenset(('the', 'movie', 'film', 'gekijouban', 'gekijoban', 'ova', 'oad', 'special',
                              'specials', 'especial', 'pelicula', 'la', 'el'))
+# Palabras que, solas o con un número, describen cualquier episodio y no uno concreto.
+_EPISODE_WORDS = frozenset(('episode', 'episodio', 'ep', 'capitulo', 'part', 'parte', 'vol', 'volume', 'volumen'))
 
 
 # ------------------------------------------------------------
 # Parte distintiva del título de un episodio S00: clave normalizada sin el nombre de la serie
 # (o alias) al inicio ni palabras genéricas iniciales. Solo vale si conserva al menos dos
-# palabras y ocho caracteres; si no, devuelve None (demasiado genérica para identificar).
+# palabras y ocho caracteres, y alguna que no sea un número ni «episodio» o similar; si no,
+# devuelve None (demasiado genérica para identificar).
 # Puro. Usa: title_key. La usa: special_episode.
 # ------------------------------------------------------------
 def _special_core(value, name_keys):
@@ -433,7 +436,9 @@ def _special_core(value, name_keys):
         while words and words[0] in _SPECIAL_FILLER:
             words, changed = words[1:], True
         key = ' '.join(words)
-    return key if len(key.split()) >= 2 and len(key) >= 8 else None
+    words = key.split()
+    distinctive = any(not word.isdecimal() and word not in _EPISODE_WORDS for word in words)
+    return key if len(words) >= 2 and len(key) >= 8 and distinctive else None
 
 
 # ------------------------------------------------------------
@@ -443,7 +448,8 @@ def _special_core(value, name_keys):
 # en el título de la ficha o en el nombre del vídeo. Si varias coinciden se queda la más
 # específica (la que contiene a las demás); si las vías discrepan o queda más de una, None:
 # el especial no se publica como S00 entero y queda para revisión (IA o manual).
-# Usa: _special_core, title_key, identity_title, _EPISODE, _CHECKSUM. La usa: resolve_season.
+# Usa: _special_core, title_key, identity_title, _EPISODE, _CHECKSUM. La usan: resolve_season y
+# special_pack.
 # ------------------------------------------------------------
 def special_episode(title, videos, episodes, names=()):
     if len(videos) != 1:
@@ -470,6 +476,26 @@ def special_episode(title, videos, episodes, names=()):
     if explicit is None and by_title is None:
         return None
     return explicit if explicit is not None else by_title
+
+
+# ------------------------------------------------------------
+# Rango S00 (inicio, fin) de un pack de especiales, o None. Cada vídeo debe identificar por sí
+# solo su episodio (special_episode con el nombre del archivo, no con el título de la ficha),
+# sin repetidos ni huecos: un rango con huecos anunciaría a Sonarr episodios que no están.
+# `by_title` False exige S00Exx en todos los archivos. Pura. Depende de special_episode,
+# _EPISODE y _CHECKSUM. La usa: resolve_season.
+# ------------------------------------------------------------
+def special_pack(videos, episodes, names=(), *, by_title=True):
+    if len(videos) < 2:
+        return None
+    if not by_title and not all(any(int(m.group(1)) == 0 for m in _EPISODE.finditer(_CHECKSUM.sub(' ', name)))
+                                for name in videos):
+        return None
+    numbers = [special_episode('', [name], episodes, names) for name in videos]
+    if None in numbers or len(set(numbers)) != len(numbers):
+        return None
+    start, end = min(numbers), max(numbers)
+    return (start, end) if end - start + 1 == len(numbers) else None
 
 
 # ------------------------------------------------------------
@@ -630,6 +656,8 @@ def _range_without_declaration(title, regular, normal, episodes, names):
 # start/end; la publicación la presenta como SxxEaa-Ebb, nunca como pack completo.
 # Un especial de un solo vídeo con coincidencia segura en el catálogo S00 lleva su episodio
 # (`especial_con_episodio`, rango start=end); sin ella queda S00 sin episodio, que no se publica.
+# Un pack de especiales cuyos vídeos identifican episodios S00 seguidos lleva ese rango
+# (`especiales_con_rango`); sin marca de especial, solo si todos los archivos traen S00Exx.
 # El audio externo se resuelve igual sobre sus pistas (_audio_as_videos), con motivo `audio_*`;
 # esa temporada solo sirve para mostrarlo en la WebUI (Torznab no publica audio).
 # forum_root: el hilo del foro de la ficha es la raíz del árbol de la serie (sin
@@ -638,7 +666,7 @@ def _range_without_declaration(title, regular, normal, episodes, names):
 # Un vídeo único sin marca de especial cuyo título nombra un episodio S00 concreto de
 # Sonarr se publica como ese especial (película, OVA o edición sin la palabra «película»).
 # Una temporada normal emitida lejos del año de la obra del foro se descarta (_work_year_check).
-# Usa: audio_only, _audio_as_videos, video_evidence, _split_episode_zero, _regular_season, special_episode,
+# Usa: audio_only, _audio_as_videos, video_evidence, _split_episode_zero, _regular_season, special_episode, special_pack,
 # _work_year_check,
 # normalize_release. La usan: identity_store.normalized_decision y forum_resolution (anchor_video_coverage, apply_forum).
 # ------------------------------------------------------------
@@ -664,6 +692,11 @@ def resolve_season(title, description, *, seasons, episodes, aliases=(), files=N
         return SeasonResolution(-1, 'conflicto_o_contenido_mixto', True, videos, len(extras))
     special_release = bool(_SPECIAL.search(title) or re.match(r'^\s*(?:OVA|OAD|pel[ií]cula)\b', description, re.I))
     mixed = bool(regular and specials)
+    if (0 in known and file_seasons <= {0} and normalized.decision.parsed_season in (-1, 0) and hint in (None, 0)):
+        pack = special_pack([*regular, *specials], episodes, names,
+                            by_title=not mixed and bool(special_release or specials))
+        if pack is not None:
+            return SeasonResolution(0, 'especiales_con_rango', False, videos, len(extras), *pack)
     if not mixed and (special_release or specials):
         valid = (0 in known and bool(counts.get(0)) and file_seasons <= {0}
                  and normalized.decision.parsed_season in (-1, 0) and hint in (None, 0))

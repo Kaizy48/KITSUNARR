@@ -197,5 +197,25 @@ class StaticVersionTests(unittest.TestCase):
                         self.assertIn('asset_version(', tag)
 
 
+class FrontendRoutesTests(unittest.TestCase):
+    # ------------------------------------------------------------
+    # Toda ruta /api/ui que pide un JS existe en la API; las partes variables valen por
+    # cualquier segmento y las que se completan al concatenar no se miran. Solo lectura del
+    # código y del esquema de rutas.
+    # ------------------------------------------------------------
+    def test_every_requested_route_exists(self):
+        from api.ui.router import router
+        app = FastAPI()
+        app.include_router(router)
+        known = {re.sub(r'\{[^}]+\}', '*', path) for path in app.openapi()['paths']}
+        for path in sorted((ROOT / 'static/js').rglob('*.js')):
+            for literal in re.findall(r'fetch\(\s*(`/api/ui/[^`]+|[\'"]/api/ui/[^\'"]+)[`\'"](?!\s*\+)', path.read_text('utf-8')):
+                url = re.sub(r'\$\{[^}]*\}', '*', literal[1:]).split('?')[0]
+                pattern = re.compile('/'.join('[^/]+' if part == '*' else f'(?:{re.escape(part)}|[*])'
+                                              for part in url.split('/')))
+                with self.subTest(script=path.name, url=url):
+                    self.assertTrue(any(pattern.fullmatch(route) for route in known))
+
+
 if __name__ == '__main__':
     unittest.main()
