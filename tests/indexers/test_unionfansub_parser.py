@@ -494,8 +494,8 @@ class UnionFansubHTTPContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(payload)
         self.assertEqual(requested_paths, [
             "/details.php",
-            "/filelist.php",
             "/showthread.php",
+            "/filelist.php",
         ])
         self.assertEqual(payload["size_bytes"], 5_209_240_670)
         self.assertEqual(len(payload["file_entries"]), 12)
@@ -688,8 +688,8 @@ class UnionFansubHTTPContractTests(unittest.IsolatedAsyncioTestCase):
         fake_client.aclose.assert_awaited_once()
         self.assertEqual(requested_paths, [
             "/details.php",
-            "/filelist.php",
             "/showthread.php",
+            "/filelist.php",
         ])
 
     # ------------------------------------------------------------

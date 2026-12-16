@@ -516,11 +516,15 @@ class UnionFansubIndexer(BaseIndexer):
     # Convierte un tamaño humano del tracker a bytes binarios mediante
     # Decimal. Recibe texto con B/KB/MB/GB/TB o variantes IEC, no hace
     # I/O y devuelve None si no hay una medida válida; cero solo se
-    # devuelve cuando fue observado explícitamente como cero.
+    # devuelve cuando fue observado explícitamente como cero. Un separador
+    # único es decimal («1,50 GB»); con los dos, el último es el decimal y el
+    # otro agrupa miles («1.005,77 MB»); repetido, agrupa miles. Depende de re y
+    # Decimal; la usan _parse_size_field y _parse_file_rows.
     # ------------------------------------------------------------
     def _parse_size_to_bytes(self, size_str: str) -> Optional[int]:
         match = re.search(
-            r"(?<![\d.,])(\d+(?:[\.,]\d+)?)\s*(B|BYTES?|KIB|MIB|GIB|TIB|KB|MB|GB|TB)\b",
+            r"(?<![\d.,])(\d{1,3}(?:\.\d{3})+,\d+|\d{1,3}(?:,\d{3})+\.\d+"
+            r"|\d{1,3}(?:\.\d{3}){2,}|\d{1,3}(?:,\d{3}){2,}|\d+(?:[\.,]\d+)?)\s*(B|BYTES?|KIB|MIB|GIB|TIB|KB|MB|GB|TB)\b",
             (size_str or "").upper(),
             re.IGNORECASE,
         )
@@ -541,7 +545,14 @@ class UnionFansubIndexer(BaseIndexer):
             "TIB": 1024 ** 4,
         }
         try:
-            amount = Decimal(match.group(1).replace(",", "."))
+            number = match.group(1)
+            decimal_at = max(number.rfind("."), number.rfind(","))
+            if decimal_at >= 0:
+                separator = number[decimal_at]
+                whole = re.sub(r"[.,]", "", number[:decimal_at])
+                fraction = number[decimal_at + 1:]
+                number = whole + fraction if number.count(separator) > 1 else f"{whole}.{fraction}"
+            amount = Decimal(number)
             if amount < 0:
                 return None
             return int(amount * factors[match.group(2).upper()])
@@ -626,25 +637,26 @@ class UnionFansubIndexer(BaseIndexer):
         return tuple(screenshots), warnings
 
     # ------------------------------------------------------------
-    # Lee el contenedor HTML recibido y devuelve (tupla de TrackerFileEntry o
-    # None, indicador de truncado), conservando ruta, orden y tamaño nullable.
-    # No muta el DOM ni hace red, DB o logging; deduplica en memoria y detecta
-    # la entrada 5001. Errores de nodos incompatibles y
-    # InvalidTrackerSnapshot/errores de construcción se propagan. Depende de
-    # selectores BS4, _parse_size_to_bytes y TrackerFileEntry; su caller decide
-    # si una colección puede marcarse observada.
+    # Lee filas <tr> y devuelve (tupla de TrackerFileEntry o None, indicador de
+    # truncado), conservando ruta, orden y tamaño nullable. No muta el DOM ni
+    # hace red, DB o logging; deduplica en memoria y detecta la entrada 5001. El
+    # foro escribe los nombres con espacios duros: se guardan como espacios normales.
+    # Errores de nodos incompatibles y de construcción del DTO se propagan.
+    # Depende de _parse_size_to_bytes y TrackerFileEntry; la usan
+    # _parse_file_entries_container (tracker) y _parse_forum_file_lists (hilo),
+    # para que ambas fuentes den la misma ruta y tamaño.
     # ------------------------------------------------------------
-    def _parse_file_entries_container(
+    def _parse_file_rows(
         self,
-        container: Any,
+        rows: Any,
     ) -> tuple[Optional[tuple[TrackerFileEntry, ...]], bool]:
         entries = []
         seen_paths = set()
-        for row in container.find_all("tr"):
+        for row in rows:
             cols = row.find_all("td", recursive=False)
             if len(cols) < 2 or "colhead" in cols[0].get("class", []):
                 continue
-            path = cols[0].get_text(" ", strip=True)
+            path = cols[0].get_text(" ", strip=True).replace("\xa0", " ")
             if not path or path in seen_paths:
                 continue
             seen_paths.add(path)
@@ -653,6 +665,95 @@ class UnionFansubIndexer(BaseIndexer):
             if len(entries) > 5000:
                 return tuple(entries[:5000]), True
         return (tuple(entries) if entries else None), False
+
+    # ------------------------------------------------------------
+    # Lee el contenedor HTML recibido y devuelve el resultado de
+    # _parse_file_rows sobre todas sus filas. No muta el DOM ni hace I/O; los
+    # errores de esa función se propagan. La usan _parse_filelist_response y
+    # _parse_ficha_snapshot, que deciden si la colección se marca observada.
+    # ------------------------------------------------------------
+    def _parse_file_entries_container(
+        self,
+        container: Any,
+    ) -> tuple[Optional[tuple[TrackerFileEntry, ...]], bool]:
+        return self._parse_file_rows(container.find_all("tr"))
+
+    # ------------------------------------------------------------
+    # Extrae del primer post de un hilo los archivos de cada torrent. Recibe la
+    # página ya validada y su URL; devuelve {id: [{path, size_bytes}]} listo para
+    # JSON, vacío si no hay tabla `filelist`. Con un torrent toda la tabla es
+    # suya; con varios, cada cabecera <th> abre el grupo del torrent cuyo enlace
+    # tiene ese mismo texto. Un texto compartido por dos torrents, repetido o sin
+    # enlace no se asigna, y más de 5000 archivos en el hilo descartan todo. No
+    # hace I/O ni muta el DOM. Depende de reference_id y _parse_file_rows; la usa
+    # get_poster y la consume _forum_file_entries.
+    # ------------------------------------------------------------
+    def _parse_forum_file_lists(self, soup: Any, url: str) -> dict[str, list[dict[str, Any]]]:
+        from core.app.indexers.forum import reference_id
+        post = soup.select_one(".post_body")
+        table = post.select_one("table#filelist") if post is not None else None
+        if table is None:
+            return {}
+        owners: dict[str, set[int]] = {}
+        torrent_ids = set()
+        for link in post.select("a[href]"):
+            torrent_id = reference_id(link.get("href"), base=url, host="torrent.unionfansub.com",
+                                      path="/details.php", parameter="id")
+            if torrent_id is not None:
+                torrent_ids.add(torrent_id)
+                owners.setdefault(" ".join(link.get_text(" ", strip=True).split()), set()).add(torrent_id)
+
+        groups: list[tuple[Optional[str], list[Any]]] = [(None, [])]
+        for row in table.find_all("tr"):
+            if row.find("th") is not None and row.find("td") is None:
+                groups.append((" ".join(row.get_text(" ", strip=True).split()), []))
+            else:
+                groups[-1][1].append(row)
+        groups = [(title, rows) for title, rows in groups if rows]
+
+        if len(torrent_ids) == 1 and len(groups) == 1:
+            assigned = {next(iter(torrent_ids)): groups[0][1]}
+        else:
+            assigned, repeated = {}, set()
+            for title, rows in groups:
+                owner = owners.get(title or "", set())
+                if len(owner) != 1:
+                    continue
+                torrent_id = next(iter(owner))
+                if torrent_id in assigned:
+                    repeated.add(torrent_id)
+                assigned[torrent_id] = rows
+            for torrent_id in repeated:
+                del assigned[torrent_id]
+
+        result, total = {}, 0
+        for torrent_id, rows in assigned.items():
+            entries, was_truncated = self._parse_file_rows(rows)
+            total += len(entries or ())
+            if was_truncated or total > 5000:
+                return {}
+            if entries:
+                result[str(torrent_id)] = [entry.to_dict() for entry in entries]
+        return result
+
+    # ------------------------------------------------------------
+    # Convierte los archivos observados en el hilo para una ficha en una tupla de
+    # TrackerFileEntry. Recibe la lista guardada y el número de archivos que
+    # anuncia la ficha; devuelve None si falta cualquiera de los dos, si no
+    # coinciden o si el dato guardado no es válido, y entonces el caller recurre a
+    # filelist.php. Función pura. La usa _complete_optional_snapshot_resources.
+    # ------------------------------------------------------------
+    def _forum_file_entries(
+        self,
+        listed: Any,
+        expected_file_count: Optional[int],
+    ) -> Optional[tuple[TrackerFileEntry, ...]]:
+        if not isinstance(listed, list) or not listed or len(listed) != expected_file_count:
+            return None
+        try:
+            return tuple(TrackerFileEntry(path=item["path"], size_bytes=item["size_bytes"]) for item in listed)
+        except (InvalidTrackerSnapshot, KeyError, TypeError):
+            return None
 
     # ------------------------------------------------------------
     # Valida el HTML AJAX y el contador esperado opcional, y devuelve
@@ -1034,6 +1135,10 @@ class UnionFansubIndexer(BaseIndexer):
     # no recorre destinos ni convierte relaciones narrativas en identificaciones.
     # forum_cache prestada pertenece al job acotado; evita repetir un hilo para
     # sus torrents audio/vídeo y solo reutiliza observaciones con pertenencia.
+    # Los archivos salen de la ficha; si no los trae, del hilo cuando su recuento
+    # coincide con el anunciado (_forum_file_entries), y solo si falta se pide
+    # filelist.php. Con lista en ambos, prevalece la ficha y la diferencia se
+    # registra. La lista del hilo no se copia a tracker_metadata.
     # ------------------------------------------------------------
     async def _complete_optional_snapshot_resources(
         self,
@@ -1053,6 +1158,33 @@ class UnionFansubIndexer(BaseIndexer):
             observed_fields.add('tracker_metadata')
 
         expected_file_count = snapshot.tracker_metadata.get("file_count")
+        if snapshot.forum_url:
+            observation = {}
+            poster_url = await self.get_poster(snapshot.forum_url, cookie_string, client=client,
+                source_guid=snapshot.source_guid, observation=observation, forum_cache=forum_cache)
+            forum_files = self._forum_file_entries(
+                (observation.pop('files', None) or {}).get(snapshot.source_guid), expected_file_count)
+            if file_entries is None and forum_files is not None:
+                file_entries = forum_files
+                observed_fields.add("file_entries")
+            elif forum_files is not None and {item.path for item in forum_files} != {item.path for item in file_entries}:
+                logger.warning('La lista de archivos del hilo difiere de la ficha; se conserva la ficha | guid=UNF-%s',
+                    snapshot.source_guid, extra={'category': 'INDEXER'})
+            if observation.get('verified') is True:
+                tracker_metadata['forum'] = observation
+                forum_url = observation['url']
+                observed_fields.add('tracker_metadata')
+                logger.debug('Relaciones del foro observadas | guid=UNF-%s | relaciones=%s | torrents=%s',
+                    snapshot.source_guid, len(observation['relations']), len(observation['torrent_ids']), extra={'category': 'INDEXER'})
+            elif observation.get('verified') is False:
+                forum_url = None
+                tracker_metadata['forum'] = dict(version=1, verified=False, relations=[], torrent_ids=[])
+                observed_fields.update(('forum_url', 'tracker_metadata'))
+            if poster_url is not None:
+                observed_fields.add("poster_url")
+            else:
+                warnings.append("La ficha del foro no aportó una portada válida.")
+
         if file_entries is None:
             filelist_url = (
                 f"https://torrent.unionfansub.com/filelist.php?"
@@ -1083,25 +1215,6 @@ class UnionFansubIndexer(BaseIndexer):
                         warnings.append(filelist_warning)
             except httpx.HTTPError as exc:
                 warnings.append(f"No se pudo obtener el filelist: {type(exc).__name__}.")
-
-        if snapshot.forum_url:
-            observation = {}
-            poster_url = await self.get_poster(snapshot.forum_url, cookie_string, client=client,
-                source_guid=snapshot.source_guid, observation=observation, forum_cache=forum_cache)
-            if observation.get('verified') is True:
-                tracker_metadata['forum'] = observation
-                forum_url = observation['url']
-                observed_fields.add('tracker_metadata')
-                logger.debug('Relaciones del foro observadas | guid=UNF-%s | relaciones=%s | torrents=%s',
-                    snapshot.source_guid, len(observation['relations']), len(observation['torrent_ids']), extra={'category': 'INDEXER'})
-            elif observation.get('verified') is False:
-                forum_url = None
-                tracker_metadata['forum'] = dict(version=1, verified=False, relations=[], torrent_ids=[])
-                observed_fields.update(('forum_url', 'tracker_metadata'))
-            if poster_url is not None:
-                observed_fields.add("poster_url")
-            else:
-                warnings.append("La ficha del foro no aportó una portada válida.")
 
         return replace(
             snapshot,
@@ -1795,7 +1908,8 @@ class UnionFansubIndexer(BaseIndexer):
     # permite descubrir IDs desde un hilo enlazado antes de validar sus details.
     # Antes de descargar consulta la tabla forum_thread (forum_cache.load_thread):
     # un hilo reciente que ya contiene la ficha pedida se reutiliza sin red. Tras
-    # una observación válida la guarda (store_thread). Un fallo de esa caché no
+    # una observación válida la guarda (store_thread) con los archivos de cada
+    # torrent en `files` (_parse_forum_file_lists). Un fallo de esa caché no
     # impide la descarga normal. Depende también de forum_cache y database_call.
     # ------------------------------------------------------------
     async def get_poster(
@@ -1902,6 +2016,7 @@ class UnionFansubIndexer(BaseIndexer):
                     logger.warning('Ficha de foro sin correspondencia con torrent | guid=UNF-%s',
                         source_guid, extra={'category': 'INDEXER'})
                     return None
+                observed['files'] = self._parse_forum_file_lists(soup, safe_forum_url)
                 if observation is not None:
                     observation.update(observed)
                 if forum_cache is not None and len(forum_cache) < 32:
