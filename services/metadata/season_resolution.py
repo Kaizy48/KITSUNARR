@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from os.path import commonprefix
 from pathlib import PurePosixPath
 import json
 import re
@@ -563,7 +564,7 @@ def special_pack(videos, episodes, names=(), *, by_title=True):
 # ------------------------------------------------------------
 # title_key tolerante: texto fuera de contrato o no textual devuelve cadena vacía en lugar de
 # fallar, para comparar nombres observados sin abortar la resolución. Puro.
-# Usa: title_key. La usa: special_episode.
+# Usa: title_key. La usan: special_episode y season_spans.
 # ------------------------------------------------------------
 def _safe_key(value):
     try:
@@ -662,6 +663,97 @@ def _season_with_extras(regular, number, episodes):
         else:
             leftover += 1
     return len(inside) == len(set(inside)) and set(inside) == full and 0 < leftover <= len(full) // 2
+
+
+# Número de episodio al principio del resto de un nombre, con un capítulo doble («149-150»,
+# «026 - 027») o medio («135,5») opcional.
+_SERIAL = re.compile(r'\s*(?P<first>[0-9]{1,4})(?:v[0-9]+)?(?:(?P<half>[.,]5)|[\s_~&+-]*[_~&+-][\s_~&+-]*(?P<second>[0-9]{1,4}))?(?![0-9])')
+
+
+# ------------------------------------------------------------
+# Números de episodio de una serie de archivos, leídos justo detrás del texto que comparten
+# todos los regulares: así un número del título del episodio no se confunde con el suyo. Un
+# vídeo clasificado como extra o especial por una palabra de su título cuenta si sigue el
+# mismo patrón. Un capítulo doble aporta los dos; uno medio (resumen) se ignora. Devuelve la
+# lista, o None si algún regular no sigue el patrón. Pura. Depende de _SERIAL y _CHECKSUM.
+# La usa: season_spans.
+# ------------------------------------------------------------
+def _serial_numbers(regular, others=()):
+    stems = [_CHECKSUM.sub('', PurePosixPath(name).stem) for name in regular]
+    prefix = commonprefix(stems).rstrip('0123456789')
+    if len(stems) < 2 or not prefix.strip():
+        return None
+    numbers = []
+    for index, stem in enumerate([*stems, *(_CHECKSUM.sub('', PurePosixPath(name).stem) for name in others)]):
+        match = _SERIAL.match(stem[len(prefix):]) if stem.startswith(prefix) else None
+        if match is None:
+            if index < len(stems):
+                return None
+            continue
+        if match['half']:
+            continue
+        first, second = int(match['first']), int(match['second'] or 0)
+        numbers += [first, second] if second == first + 1 else [first]
+    return numbers
+
+
+# ------------------------------------------------------------
+# Temporadas normales que cubre un torrent que cruza varias, como [(temporada, inicio, fin)]
+# en orden, o None si no las cruza o no es seguro. Cada vídeo regular da su episodio por
+# SxxEyy o, si ninguno lo trae, por el número absoluto de Sonarr; en ese caso el título debe
+# ser el de la serie (con un arco o rango como mucho) y coincidir con el rango declarado, y
+# una numeración desde 1 que también cabría en una sola temporada no decide. Sin
+# repetidos ni huecos dentro de cada temporada y sin saltarse ninguna intermedia.
+# Solo describe la ficha en la WebUI: no acredita temporada ni cambia lo que recibe Sonarr. Pura.
+# Usa: video_evidence, _serial_numbers, release_coverage_root, identity_title, _safe_key,
+# _TITLE_RANGE, _EPISODE, _CROSS_EPISODE. La usa: presentation.attach_season_spans.
+# ------------------------------------------------------------
+def season_spans(title, files, episodes, names=()):
+    if not files or audio_only(files):
+        return None
+    videos, extras, specials, _ = video_evidence(files)
+    rows = [row for row in episodes if row['season_number'] > 0 and row['episode_number'] > 0]
+    known = {(row['season_number'], row['episode_number']) for row in rows}
+    marks = [{(int(m.group(1)), int(m.group(2))) for pattern in (_EPISODE, _CROSS_EPISODE)
+              for m in pattern.finditer(_CHECKSUM.sub('', name))} for name in videos]
+    if len(videos) < 2:
+        return None
+    if any(marks):
+        if any(len(found) != 1 for found in marks):
+            return None
+        covered = [next(iter(found)) for found in marks]
+    else:
+        root = _safe_key(release_coverage_root(title) or identity_title(_TITLE_RANGE.sub(' ', title)).strip(' -–—:'))
+        if not root or root not in {_safe_key(name) for name in names}:
+            return None
+        numbers = _serial_numbers(videos, [*extras, *specials])
+        if not numbers:
+            return None
+        declared = _TITLE_RANGE.search(title)
+        if declared and (min(numbers), max(numbers)) != (int(declared[1]), int(declared[2])):
+            return None
+        if min(numbers) == 1 and any(all((season, value) in known for value in numbers)
+                                     for season in {season for season, _ in known}):
+            return None
+        absolute = {}
+        for row in rows:
+            if row.get('absolute_number'):
+                absolute.setdefault(row['absolute_number'], []).append((row['season_number'], row['episode_number']))
+        if any(len(absolute.get(value, ())) != 1 for value in numbers):
+            return None
+        covered = [absolute[value][0] for value in numbers]
+    if len(set(covered)) != len(covered) or not set(covered) <= known:
+        return None
+    seasons = sorted({season for season, _ in covered})
+    if len(seasons) < 2 or any(seasons[0] < season < seasons[-1] for season, _ in known if season not in seasons):
+        return None
+    spans = []
+    for season in seasons:
+        inside = [number for found, number in covered if found == season]
+        if max(inside) - min(inside) + 1 != len(inside):
+            return None
+        spans.append((season, min(inside), max(inside)))
+    return spans
 
 
 # ------------------------------------------------------------

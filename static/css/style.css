@@ -500,6 +500,12 @@ html[data-text-size="large"] #log-console {
     background: linear-gradient(135deg, #0f766e, #0d9488);
 }
 
+.torrent-detail-spans {
+    right: auto;
+    left: 0.8rem;
+    background: linear-gradient(135deg, #4338ca, #6366f1);
+}
+
 .torrent-detail-identity-card {
     display: flex;
     align-items: center;

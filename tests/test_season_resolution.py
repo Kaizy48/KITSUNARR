@@ -20,7 +20,7 @@ from services.metadata.catalog_store import store_series, replace_episodes, spec
 from services.metadata.identity import IdentityCandidate, progressive_identity, rank_variants
 from services.metadata.normalization import normalize_release
 from services.metadata.normalization_store import prepare_normalization, commit_normalization
-from services.metadata.season_resolution import forum_single_work, resolve_season
+from services.metadata.season_resolution import forum_single_work, season_spans, resolve_season
 from tests import test_identity_flow_m5 as flow
 
 
@@ -367,6 +367,39 @@ class SeasonRulesTests(unittest.TestCase):
         self.assertIsNone(solve('Anime', 'Anime - First Snow Night.mkv', 'Anime - Summer Beach Trip.mkv').start)
         self.assertNotEqual(solve('Anime S01', 'Anime - S00E01.mkv', 'Anime - S00E02.mkv').number, 0)
         self.assertEqual(solve('Anime', *(f'Anime - S01E0{n}.mkv' for n in (1, 2, 3))).number, 1)
+
+    # ------------------------------------------------------------
+    # Un torrent que cruza temporadas da el tramo de cada una, por número absoluto o por SxxEyy.
+    # Se abstiene si cabe en una sola, si faltan datos o hay huecos, si el título no es el de la
+    # serie o su rango no coincide, y ante audio externo. resolve_season sigue sin temporada.
+    # ------------------------------------------------------------
+    def test_season_spans_across_seasons(self):
+        rows, absolute = [], 0
+        for number, count in ((1, 10), (2, 12), (3, 12)):
+            for episode in range(1, count + 1):
+                absolute += 1
+                rows.append(dict(season_number=number, episode_number=episode, absolute_number=absolute))
+        arc = lambda first, last: [dict(path=f'[G] Anime - {n:03d}.mkv') for n in range(first, last + 1)]
+        solve = lambda title, paths, catalog=rows: season_spans(title, paths, catalog, ['Anime'])
+        self.assertEqual(solve('Anime - Arco 02 [008-025]', arc(8, 25)), [(1, 8, 10), (2, 1, 12), (3, 1, 3)])
+        self.assertEqual(solve('[Union Fansub | G] Anime [008~025]', arc(8, 25)), [(1, 8, 10), (2, 1, 12), (3, 1, 3)])
+        self.assertEqual(solve('Anime', [*arc(1, 22), dict(path='NCOP.mkv'), dict(path='Anime OVA.mkv')]),
+                         [(1, 1, 10), (2, 1, 12)])
+        explicit = [dict(path=f'S0{s}/Anime S0{s}E{n:02d}.mkv') for s, count in ((1, 10), (2, 12)) for n in range(1, count + 1)]
+        self.assertEqual(solve('Anime T1 + T2', explicit), [(1, 1, 10), (2, 1, 12)])
+        self.assertEqual(resolve_season('Anime T1 + T2', '', files=explicit, seasons=[1, 2, 3], episodes=rows).number, -1)
+        tricky = {8: '008 - Plan de 360 grados', 9: '009 - Reportaje especial', 11: '011v2 - Ending', 12: '012 - - 013 Doble'}
+        named = [dict(path=f'[G] Anime - {tricky.get(n, f"{n:03d} - Normal")} [AB12CD34].mkv') for n in range(8, 16) if n != 13]
+        self.assertEqual(solve('Anime', [*named, dict(path='[G] Anime - 015,5 - Resumen.mkv')]), [(1, 8, 10), (2, 1, 5)])
+        skipped = [dict(path=f'Anime S0{s}E01.mkv') for s in (1, 3)]
+        for title, paths in (('Anime', arc(11, 20)), ('Anime', arc(1, 12)), ('Anime', arc(30, 40)), ('Anime Alternative', arc(8, 25)),
+                             ('Anime - Arco 02 [008-026]', arc(8, 25)), ('Anime', [*arc(8, 12), *arc(12, 14)]),
+                             ('Anime', [*arc(8, 9), *arc(11, 12), *arc(14, 14)]), ('Anime', skipped),
+                             ('Anime', [*explicit, dict(path='Anime - 23.mkv')]), ('Anime', None), ('Anime', arc(10, 10)),
+                             ('Anime', [dict(path=f'Anime - {n:03d}.mka') for n in range(8, 26)])):
+            with self.subTest(title=title, count=len(paths or ())):
+                self.assertIsNone(solve(title, paths))
+        self.assertIsNone(solve('Anime', arc(8, 25), [{**row, 'absolute_number': None} for row in rows]))
 
     # ------------------------------------------------------------
     # Sin título reconocible, año y duración del hilo identifican un especial solo si un único

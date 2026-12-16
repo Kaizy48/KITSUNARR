@@ -297,7 +297,8 @@ function renderTorrentDetail(torrent) {
     setDetailText('detail_tracker_title', torrent.tracker_title || torrent.original_title);
     setDetailText('detail_original_title', torrent.canonical_title || 'Sin identidad confirmada');
     // El audio externo nunca se publica: el título queda como referencia, no como publicado.
-    setDetailText('detail_enriched_label', torrent.audio_only === true ? 'Título Torznab (no se publica: audio externo)' : 'Título publicado en Torznab');
+    setDetailText('detail_enriched_label', torrent.audio_only === true ? 'Título Torznab (no se publica: audio externo)'
+        : seasonSpansLabel(torrent.season_spans) ? 'Título Torznab (Sonarr no admite varias temporadas)' : 'Título publicado en Torznab');
     setDetailText('detail_enriched_title', torrent.torznab_title);
     setDetailText('detail_guid', torrent.guid);
     setDetailText('detail_source_guid', `Origen: ${torrent.source_guid || 'no registrado'}`);
@@ -305,7 +306,7 @@ function renderTorrentDetail(torrent) {
     setDetailText('detail_fansub', torrent.fansub_name || 'Fansub desconocido');
     setDetailText('detail_freshness', formatScrapeFreshness(torrent.last_scraped_at));
     setDetailText('detail_size', torrent.size_bytes ? formatBytes(torrent.size_bytes) : 'No observado');
-    setDetailText('detail_parsed_season', formatDetailSeason(torrent.parsed_season, torrent.covered_episodes, torrent.audio_only === true));
+    setDetailText('detail_parsed_season', seasonSpansLabel(torrent.season_spans) || formatDetailSeason(torrent.parsed_season, torrent.covered_episodes, torrent.audio_only === true));
     setDetailText('detail_seeders', formatDetailInteger(torrent.tracker_seeders));
     setDetailText('detail_leechers', formatDetailInteger(torrent.tracker_leechers));
     setDetailText('detail_freeleech', formatDetailFreeleech(torrent));
@@ -315,6 +316,8 @@ function renderTorrentDetail(torrent) {
 
     const batchBadge = document.getElementById('detail_batch_badge');
     if (batchBadge) batchBadge.classList.toggle('hidden', !torrent.is_batch);
+    const spansBadge = document.getElementById('detail_spans_badge');
+    if (spansBadge) spansBadge.classList.toggle('hidden', !seasonSpansLabel(torrent.season_spans));
     const audioBadge = document.getElementById('detail_audio_badge');
     if (audioBadge) audioBadge.classList.toggle('hidden', torrent.audio_only !== true);
 

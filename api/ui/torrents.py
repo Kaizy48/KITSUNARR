@@ -21,7 +21,7 @@ from core.app.indexers.availability import TrackerUnavailable
 from core.app.indexers.pacing import WEBUI, priority, wait_turn
 from core.app.indexers.snapshots import merge_tracker_metadata_json
 from services.metadata.changes import inputs as identity_inputs, invalidate_inputs
-from services.metadata.presentation import torrent_projection, series_projection
+from services.metadata.presentation import torrent_projection, series_projection, attach_season_spans
 from services.metadata.season_resolution import audio_only_snapshot
 from services.metadata.publication import compose_publication_title, sonarr_parser_title
 from services.metadata.identity_store import manual_identity, prepare_identity, input_fingerprint
@@ -477,6 +477,7 @@ async def get_torrent_cache():
 # ordena por published_at y serializa overrides; responde error lógico si la
 # serie no existe y no produce escrituras ni llamadas remotas.
 # Prioriza catálogo neutral y proyecta compatibilidad sin copiar tablas TVDB.
+# Los torrents de varias temporadas llevan season_spans (attach_season_spans).
 # ------------------------------------------------------------
 @router.get("/cache/series/{tvdb_id}")
 async def get_series_shelf(tvdb_id: str):
@@ -486,8 +487,9 @@ async def get_series_shelf(tvdb_id: str):
             rows = session.exec(select(TorrentCache).where(TorrentCache.series_id == neutral.id,
                 or_(TorrentCache.identification_status == "ready", TorrentCache.identity_source == "manual"))
                 .order_by(desc(TorrentCache.published_at))).all()
-            return {"success": True, "series": series_projection(session, neutral),
-                    "torrents": [_enrich_torrent_for_ui(row) for row in rows]}
+            items = [_enrich_torrent_for_ui(row) for row in rows]
+            attach_season_spans(session, zip(rows, items))
+            return {"success": True, "series": series_projection(session, neutral), "torrents": items}
         return {"success": False, "error": "Serie no encontrada"}
 
 # ------------------------------------------------------------
@@ -498,7 +500,8 @@ async def get_series_shelf(tvdb_id: str):
 # expone download_url ni el resto de la fila TVDB, puede escribir telemetría y
 # devuelve error lógico si desaparece la ficha. Depende de _enrich_torrent_for_ui,
 # _load_qbittorrent_access/get_torrent_telemetry/_apply_telemetry_to_torrent.
-# Añade el título exacto del RSS calculado con sonarr_parser_title y tags efectivos.
+# Añade el título exacto del RSS calculado con sonarr_parser_title y tags efectivos, y las
+# temporadas de un torrent que cruza varias (attach_season_spans).
 # ------------------------------------------------------------
 @router.get("/cache/torrent/{guid}")
 async def get_torrent_detail(guid: str):
@@ -540,6 +543,7 @@ async def get_torrent_detail(guid: str):
             tracker_metadata=t.tracker_metadata_json, tags=item["tags"],
             has_tags_override=item["has_tags_override"])
         item["ratio"] = telemetry.get("ratio") if telemetry else None
+        attach_season_spans(session, [(t, item)])
         return {"success": True, "torrent": item}
 
 # ------------------------------------------------------------

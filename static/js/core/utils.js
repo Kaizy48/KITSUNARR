@@ -430,6 +430,33 @@ function audioExternalBadgeHtml(t) {
 }
 
 /*
+ * Insignia «Varias temporadas» para tarjetas de ficha: el torrent cruza temporadas de Sonarr
+ * y aparece en la estantería de cada una, pero Sonarr no la admite. Recibe la ficha proyectada y
+ * devuelve HTML estático (solo números propios) o cadena vacía. Depende de seasonSpansLabel.
+ * La usa: series.js.
+ */
+function multiSeasonBadgeHtml(t) {
+    const label = seasonSpansLabel(t?.season_spans);
+    if (!label) return '';
+    return `<div class="absolute top-2 left-2 max-w-[calc(100%-2.75rem)] leading-tight bg-indigo-600 text-white text-[9px] font-bold px-2 py-0.5 rounded shadow-lg z-30 uppercase tracking-wider" title="${label}: Sonarr no admite torrents de varias temporadas">Varias temporadas</div>`;
+}
+
+/*
+ * Temporadas de un torrent que cruza varias, en notación de Sonarr: «S01E20-E35 + S02», o
+ * «S01-S05» si están todas completas. Recibe
+ * season_spans ([{season, start, end, full}]) y devuelve texto, o cadena vacía si falta o
+ * no es válido. Sin efectos. La usan: multiSeasonBadgeHtml y tracker_torrent.js.
+ */
+function seasonSpansLabel(spans) {
+    if (!Array.isArray(spans) || spans.length < 2) return '';
+    const pad = value => String(value).padStart(2, '0');
+    if (!spans.every(span => [span?.season, span?.start, span?.end].every(Number.isInteger))) return '';
+    if (spans.every(span => span.full)) return `S${pad(spans[0].season)}-S${pad(spans.at(-1).season)}`;
+    return spans.map(span => `S${pad(span.season)}` + (span.full ? '' : span.start === span.end
+        ? `E${pad(span.start)}` : `E${pad(span.start)}-E${pad(span.end)}`)).join(' + ');
+}
+
+/*
  * Genera la marca visual del fansub o tracker sobre el póster del torrent.
  */
 function generateFansubWatermarkHtml(t) {

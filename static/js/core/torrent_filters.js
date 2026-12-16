@@ -14,7 +14,8 @@
     /* Compara sin mayúsculas/tildes; no interpreta texto como HTML. */
     function normalize(value) { return String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim(); }
     /* Proyecta categorías desde tags efectivos y campos reales. El snapshot solo
-       completa audio/subs/contenedor sin override manual. Índice débil por objeto
+       completa audio/subs/contenedor sin override manual. Un torrent de varias
+       temporadas (season_spans) cuenta en cada una. Índice débil por objeto
        descartado al recargar; ningún dato desconocido se interpreta como idioma. */
     function values(row) {
         if (indexed.has(row)) return indexed.get(row);
@@ -41,7 +42,9 @@
         if (row.indexer) result.tracker.add(row.indexer === 'unionfansub' ? 'Union Fansub' : String(row.indexer));
         if (row.fansub_name || row.fansub) result.fansub.add(String(row.fansub_name || row.fansub));
         const season = Number(row.parsed_season);
-        result.season.add(row.parsed_season == null || !Number.isInteger(season) || season < 0 ? 'Sin identificar' : season === 0 ? 'Especiales · S00' : `Temporada ${season}`);
+        const spans = Array.isArray(row.season_spans) ? row.season_spans : [];
+        for (const span of spans) result.season.add(`Temporada ${span.season}`);
+        if (!spans.length) result.season.add(row.parsed_season == null || !Number.isInteger(season) || season < 0 ? 'Sin identificar' : season === 0 ? 'Especiales · S00' : `Temporada ${season}`);
         result.freeleech.add(row.is_freeleech === true ? 'Sí' : row.is_freeleech === false ? 'No' : 'Desconocido');
         indexed.set(row, result); return result;
     }
