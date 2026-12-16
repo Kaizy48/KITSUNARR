@@ -18,6 +18,7 @@ from core.app.background import wake_worker
 from core.app.encrypt import decrypt_secret
 from core.app.indexers.manager import indexer_manager
 from core.app.indexers.availability import TrackerUnavailable
+from core.app.indexers.pacing import WEBUI, priority, wait_turn
 from core.app.indexers.snapshots import merge_tracker_metadata_json
 from services.metadata.changes import inputs as identity_inputs, invalidate_inputs
 from services.metadata.presentation import torrent_projection, series_projection
@@ -786,11 +787,13 @@ async def _collect_interactive_search(context, active_indexers, base_url, deadli
 
 # ------------------------------------------------------------
 # Adapta búsqueda interactiva al supervisor; valores copiados sin Request ni
-# credenciales en URLs. Retorna flags, emite GUIDs y libera DTOs al terminar.
+# credenciales en URLs. Retorna flags, emite GUIDs y libera DTOs al terminar. Sus
+# peticiones al tracker llevan la prioridad más baja (pacing.WEBUI).
 # ------------------------------------------------------------
 async def _run_interactive_search(context, active_indexers, base_url, emit, deadline):
-    _, partial, failed = await _collect_interactive_search(
-        context, active_indexers, base_url, deadline, emit)
+    with priority(WEBUI):
+        _, partial, failed = await _collect_interactive_search(
+            context, active_indexers, base_url, deadline, emit)
     return partial, failed
 
 
@@ -848,7 +851,7 @@ async def interactive_ui_search(q: str, request: Request):
         if isinstance(supervisor, SearchJobs):
             key = search_key(context, active_indexers, (str(engine.url), base_url), None)
             snapshot = await supervisor.collect(key,
-                bind(_run_interactive_search, context, active_indexers, base_url), deadline)
+                bind(_run_interactive_search, context, active_indexers, base_url), deadline, interactive=True)
             guids, partial, failed = snapshot.guids, snapshot.partial, snapshot.failed
         else:
             all_results, partial, failed = await _collect_interactive_search(
@@ -1446,7 +1449,8 @@ async def _record_rehydrate_progress(job_id: str, counters: dict, processed: int
 # shutdown en terminal failed/cancelled. Depende del indexer y helpers de
 # lifecycle/merge; siempre cierra el cliente y libera la referencia de su Task.
 # TrackerUnavailable detiene el job entero (terminal failed con motivo propio)
-# en vez de marcar cada ficha restante como fallida.
+# en vez de marcar cada ficha restante como fallida. Antes de cada ficha cede el
+# tracker a Sonarr (wait_turn) y, mientras espera, atiende la orden de detenerse.
 # ------------------------------------------------------------
 async def _run_rehydrate_job(job_id: str, wanted_guids: list[str]) -> None:
     current_task = asyncio.current_task()
@@ -1498,6 +1502,9 @@ async def _run_rehydrate_job(job_id: str, wanted_guids: list[str]) -> None:
                         f"procesadas={position - 1} | restantes={total - position + 1}"
                     )
                     return
+                while not await wait_turn(2.0):
+                    if await _stop_rehydrate_if_requested(job_id):
+                        return
 
                 context_load_failed = False
                 try:

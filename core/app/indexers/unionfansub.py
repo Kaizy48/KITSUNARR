@@ -2,7 +2,7 @@ import re
 import time
 import urllib.parse
 import asyncio
-from core.app.indexers.pacing import paced_get
+from core.app.indexers.pacing import paced_get, wait_turn
 from core.app.indexers.deduplication import ficha_guard
 import os
 import unicodedata
@@ -1607,7 +1607,8 @@ class UnionFansubIndexer(BaseIndexer):
     # _build_cached_search_result y _complete_optional_snapshot_resources.
     # Trazabilidad por GUID distingue hit local y raspado remoto, sin cookies.
     # paced_get serializa páginas/details/AJAX/foro entre búsquedas y deja la pausa configurada;
-    # la espera comparte el deadline externo y no bloquea el event loop.
+    # la espera comparte el deadline externo y no bloquea el event loop. Antes de cada
+    # página y ficha, wait_turn cede el tracker si hay trabajo de Sonarr en curso.
     # title_match descarta <70% desde listado antes de SQL/details; RSS se omite.
     # filter_aliases contiene nombres Sonarr de la misma serie, solo datos locales
     # para el prefiltro; no causa nuevas peticiones ni asigna TVDB/temporada.
@@ -1649,6 +1650,7 @@ class UnionFansubIndexer(BaseIndexer):
                 page = 0
 
                 while True:
+                    await wait_turn()
                     if self._is_deadline_reached(started_at, deadline_seconds):
                         timed_out = True
                         logger.warning('Corte por tiempo en la paginación | consulta=%s | pagina=%s | aceptadas=%s',
@@ -1704,6 +1706,7 @@ class UnionFansubIndexer(BaseIndexer):
                             seen_page_guids.add(guid)
                             new_rows += 1
                             accepted_rows += 1
+                            await wait_turn()
                             if self._is_deadline_reached(started_at, deadline_seconds):
                                 timed_out = True
                                 break

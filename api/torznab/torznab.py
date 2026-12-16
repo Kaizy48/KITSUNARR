@@ -17,6 +17,7 @@ from core.app.background import wake_worker, is_worker_paused, _configured
 from core.app.encrypt import decrypt_secret
 from core.app.indexers.manager import indexer_manager
 from core.app.indexers.availability import TrackerUnavailable, availability
+from core.app.indexers.pacing import sonarr_work
 from core.app.catalog_io import catalog_session
 from services.metadata.ingestion import upsert_search_snapshot
 from services.metadata.catalog import database_call
@@ -685,10 +686,12 @@ async def _collect_torznab_search(context, active_indexers, base_url, system_api
 # Adapta productor a SearchJobs, sin Request/API key. Devuelve flags y emite
 # GUIDs confirmados; snapshots se liberan al terminar. Propaga cancelación.
 # Feed transitorio emite DTO XML al supervisor y omite todo writer/worker.
+# sonarr_work da prioridad a sus peticiones y hace ceder al resto hasta terminar.
 # ------------------------------------------------------------
 async def _run_torznab_search(context, active_indexers, base_url, emit, deadline, *, persist=True):
-    _, partial, failed = await _collect_torznab_search(
-        context, active_indexers, base_url, '', deadline, emit, persist=persist)
+    with sonarr_work():
+        _, partial, failed = await _collect_torznab_search(
+            context, active_indexers, base_url, '', deadline, emit, persist=persist)
     return partial, failed
 
 
@@ -843,8 +846,9 @@ async def torznab_endpoint(request: Request):
                     extra={'category': 'TORZNAB'})
         else:
             # Adaptadores directos sin lifespan conservan cancelación del caller.
-            all_results, partial, failed = await _collect_torznab_search(
-                context, active_indexers, base_url, system_api_key, deadline, persist=not recent_feed)
+            with sonarr_work():
+                all_results, partial, failed = await _collect_torznab_search(
+                    context, active_indexers, base_url, system_api_key, deadline, persist=not recent_feed)
     except SearchBusy as error:
         return Response(content=f'<error code="900" description="{_xml_attr(str(error))}"/>',
                         media_type="application/xml", status_code=503)

@@ -10,6 +10,7 @@ from core.app.catalog_io import catalog_session
 from core.app.encrypt import decrypt_secret
 from core.app.indexers.availability import TrackerUnavailable
 from core.app.indexers.deduplication import ficha_guard
+from core.app.indexers.pacing import wait_turn
 from core.app.indexers.unionfansub import UnionFansubIndexer
 from core.app.logger import logger
 from core.database.models import TorrentCache, IndexerConfig
@@ -88,16 +89,21 @@ def save_discovered(engine, payload, tid, credential, anchor_guid, anchor_revisi
         return True
 
 
+# Fichas que pueden esperar a ser exploradas. Cubre una búsqueda larga de Sonarr,
+# durante la cual la exploración cede el tracker; solo se guardan sus GUID.
+QUEUE_SIZE = 256
+
+
 class ForumDiscovery:
     # ------------------------------------------------------------
-    # Dueño de un único consumidor y cola16, sin tareas por ficha. Constructor
+    # Dueño de un único consumidor y cola QUEUE_SIZE, sin tareas por ficha. Constructor
     # no arranca red; start/close pertenecen al lifespan. Límites por grupo evitan
     # rastreo infinito:16hilos/64GUIDs/90s, con progreso confirmado por ficha.
     # ------------------------------------------------------------
     def __init__(self, engine, *, changed, paused, indexer=None):
         self.engine, self.changed, self.paused = engine, changed, paused
         self.indexer = indexer or UnionFansubIndexer()
-        self.queue = asyncio.Queue(maxsize=16)
+        self.queue = asyncio.Queue(maxsize=QUEUE_SIZE)
         self.pending = set()
         self.task = None
         self.closed = False
@@ -131,7 +137,7 @@ class ForumDiscovery:
             self.task = asyncio.create_task(self.run(), name='kitsunarr-forum-discovery')
 
     # ------------------------------------------------------------
-    # Señal no bloqueante y deduplicada, máximo17semillas contando la activa.
+    # Señal no bloqueante y deduplicada, máximo QUEUE_SIZE semillas más la activa.
     # Saturación se registra sin acumular pendientes ni bloquear búsquedas HTTP.
     # ------------------------------------------------------------
     def submit(self, guid):
@@ -146,7 +152,8 @@ class ForumDiscovery:
     # ------------------------------------------------------------
     # Consume grupos secuencialmente. Fallo/403/plazo conserva altas confirmadas;
     # no reintenta en bucle ni registra cuerpos/URLs/credenciales. Pausa descarta
-    # semilla hasta nueva señal. Espera commits de borrado antes de raspar. El
+    # semilla hasta nueva señal. Espera a Sonarr (aún sin marcarse activo, para no
+    # impedir borrados) y a los commits de borrado antes de raspar. El
     # cierre cancela y drena SQL/clientes, liberando el estado activo. Un tracker
     # caído (TrackerUnavailable) se trata como exploración incompleta.
     # ------------------------------------------------------------
@@ -154,11 +161,12 @@ class ForumDiscovery:
         while True:
             guid = await self.queue.get()
             try:
+                await wait_turn()
                 await self._can_explore.wait()
                 self._active = True
                 if not self.paused():
-                    async with asyncio.timeout(90):
-                        await self.explore(guid)
+                    async with asyncio.timeout(90) as limit:
+                        await self.explore(guid, limit)
             except asyncio.CancelledError:
                 raise
             except (httpx.HTTPError, ValueError, TimeoutError, TrackerUnavailable):
@@ -173,12 +181,28 @@ class ForumDiscovery:
                 self.queue.task_done()
 
     # ------------------------------------------------------------
+    # Espera a que Sonarr deje libre el tracker (wait_turn) y prorroga el plazo del
+    # grupo por el tiempo cedido, para que esperar no lo deje incompleto. Recibe el
+    # asyncio.Timeout de run o None. Cancelación propaga. La usa explore.
+    # ------------------------------------------------------------
+    async def _yield_tracker(self, limit):
+        if await wait_turn(0):
+            return
+        remaining = limit.when() - asyncio.get_running_loop().time() if limit is not None else None
+        if limit is not None:
+            limit.reschedule(None)
+        await wait_turn()
+        if limit is not None:
+            limit.reschedule(asyncio.get_running_loop().time() + remaining)
+
+    # ------------------------------------------------------------
     # Recorre exclusivamente OtrosFansubs desde un ancla vigente. Usa caché local,
     # visited y pacing global; cada nuevo ID pasa details/filelist/foro antes de
     # persistir y avisar al worker. Dos torrents del hilo reutilizan su GETforo.
-    # No altera caché existente ni deriva numeración de secuela/precuela.
+    # No altera caché existente ni deriva numeración de secuela/precuela. Cede el
+    # tracker a Sonarr antes de cada hilo y ficha (_yield_tracker).
     # ------------------------------------------------------------
-    async def explore(self, guid):
+    async def explore(self, guid, limit=None):
         seed = await database_call(seed_data, self.engine, guid)
         if not seed:
             return
@@ -191,6 +215,7 @@ class ForumDiscovery:
                 if tid in visited:
                     continue
                 visited.add(tid)
+                await self._yield_tracker(limit)
                 seen = await database_call(cached_thread, self.engine, tid)
                 if seen is None:
                     now = asyncio.get_running_loop().time()
@@ -212,6 +237,7 @@ class ForumDiscovery:
                         continue
                     torrents.add(source_id)
                     target = f'UNF-{source_id}'
+                    await self._yield_tracker(limit)
                     async with ficha_guard(self.engine, target):
                         if not await database_call(exists, self.engine, target):
                             payload = await self.indexer.rehydrate_torrent(str(source_id), cookie, '',

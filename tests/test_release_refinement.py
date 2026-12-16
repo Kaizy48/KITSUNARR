@@ -288,7 +288,7 @@ class PacingTests(unittest.IsolatedAsyncioTestCase):
         with patch('core.app.indexers.pacing._pacer', gate), patch('core.app.indexers.pacing._loop', asyncio.get_running_loop()):
             await asyncio.gather(*(paced_get(SimpleNamespace(get=get), 'https://tracker.test') for _ in range(8)))
         self.assertEqual(starts, [i * .5 for i in range(8)])
-        self.assertEqual(gate.pending, 0); self.assertFalse(gate.lock.locked())
+        self.assertEqual(gate.pending, 0); self.assertFalse(gate.busy)
 
     # ------------------------------------------------------------
     # Fallo/cancelación no omite separación; 429 (o 503 con Retry-After) limita
@@ -321,7 +321,7 @@ class PacingTests(unittest.IsolatedAsyncioTestCase):
             async with asyncio.timeout(.01):
                 await gate.get(client, 'url')
         client.get.assert_not_awaited()
-        self.assertEqual(gate.pending, 0); self.assertFalse(gate.lock.locked())
+        self.assertEqual(gate.pending, 0); self.assertFalse(gate.busy)
 
     # ------------------------------------------------------------
     # Cancelar GET en curso libera slot, deja cortesía y nunca deja task huérfana.

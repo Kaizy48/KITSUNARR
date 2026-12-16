@@ -28,6 +28,7 @@ class SearchSnapshot:
 @dataclass
 class _Job:
     persistent: bool = True
+    interactive: bool = False
     guids: dict[str, None] = field(default_factory=dict)
     task: asyncio.Task | None = None
     partial: bool = False
@@ -62,7 +63,8 @@ def page_key(key, context):
 class SearchJobs:
     # ------------------------------------------------------------
     # Reserva registros y semáforo por instancia/app. Máximo8 trabajos (2 activos
-    # por defecto) y16 ventanas de GUIDs/120s; valida límites, sin tareas propias.
+    # por defecto para Sonarr y otros 2 para la WebUI, que así no ocupa los de
+    # Sonarr) y16 ventanas de GUIDs/120s; valida límites, sin tareas propias.
     # El lifespan debe llamar close antes de cerrar worker/servicios/SQLite.
     # ------------------------------------------------------------
     def __init__(self, *, capacity=8, concurrency=2, work_seconds=WORK_SECONDS,
@@ -80,6 +82,7 @@ class SearchJobs:
         self._jobs = {}
         self._windows = OrderedDict()
         self._slot = asyncio.Semaphore(concurrency)
+        self._interactive_slot = asyncio.Semaphore(concurrency)
         self._closed = False
         self._deleting = False
 
@@ -110,9 +113,11 @@ class SearchJobs:
     # también se activa al terminar vacío/fallar; no deja waiters/tareas auxiliares.
     # retain_results se reserva al feed sin escritura: retiene proyecciones XML
     # hasta128/1MiB por trabajo, nunca en ventanas. No cambia el modo persistente.
+    # interactive marca las búsquedas de la WebUI: usan sus propios huecos y, como
+    # mucho, la mitad de la capacidad, para que siempre quepan las de Sonarr.
     # ------------------------------------------------------------
     async def collect(self, key, factory, reply_deadline, *, window_key=None, offset=0,
-                      first_result=False, settle_seconds=1.0, retain_results=False):
+                      first_result=False, settle_seconds=1.0, retain_results=False, interactive=False):
         if type(retain_results) is not bool or type(first_result) is not bool or not math.isfinite(settle_seconds) or not 0 <= settle_seconds <= 5:
             raise ValueError('Espera de progreso no válida.')
         if self._closed:
@@ -130,7 +135,9 @@ class SearchJobs:
         if job is None:
             if len(self._jobs) >= self.capacity:
                 raise SearchBusy('Hay demasiadas búsquedas en curso. Reinténtalo más tarde.')
-            job = _Job(persistent=not retain_results)
+            if interactive and sum(other.interactive for other in self._jobs.values()) >= max(1, self.capacity // 2):
+                raise SearchBusy('Hay demasiadas búsquedas en curso. Reinténtalo más tarde.')
+            job = _Job(persistent=not retain_results, interactive=interactive)
             work_deadline = min(reply_deadline, now + self.work_seconds) if retain_results else now + self.work_seconds
             job.task = asyncio.create_task(self._execute(job, factory, work_deadline, retain_results),
                 name='kitsunarr-search')
@@ -194,7 +201,7 @@ class SearchJobs:
 
         try:
             async with asyncio.timeout_at(deadline):
-                async with self._slot:
+                async with self._interactive_slot if job.interactive else self._slot:
                     partial, job.failed = await factory(emit, deadline)
                     job.partial = job.partial or partial
         except asyncio.CancelledError:
