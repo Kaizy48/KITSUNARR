@@ -1019,11 +1019,28 @@ function updateTelemetryUI(torrent) {
     setDetailText('info_qb_eta', torrent.eta && torrent.eta > 8000000 ? '∞' : formatTime(torrent.eta || 0));
     setDetailText('info_qb_peers', `${formatDetailInteger(torrent.peers_seeds || 0)} / ${formatDetailInteger(torrent.peers_leechs || 0)}`);
     setDetailText('info_qb_hash', torrent.info_hash);
+    renderTrackerFailure(torrent.tracker_failure);
     if (statusBadge) {
         statusBadge.textContent = statusLabel;
         statusBadge.dataset.state = torrent.exists_in_client ? 'active' : 'missing';
     }
     startTelemetryPolling(torrent.guid);
+}
+
+/*
+ * Objetivo: avisar de que el torrent está en marcha sin ningún tracker que funcione.
+ * Recibe null/undefined sin fallo, o el mensaje del tracker (puede ser vacío), que se
+ * muestra como texto y sin interpretarlo. Solo cambia el DOM; la usa updateTelemetryUI.
+ */
+function renderTrackerFailure(message) {
+    const notice = document.getElementById('info_qb_tracker_failure');
+    if (!notice) return;
+    const failed = typeof message === 'string';
+    const text = !failed ? '' : message
+        ? `Ningún tracker funciona ahora mismo. Mensaje del tracker: «${message}»`
+        : 'Ningún tracker funciona ahora mismo. El tracker no dio más detalles.';
+    if (notice.textContent !== text) notice.textContent = text;
+    notice.hidden = !failed;
 }
 
 /*

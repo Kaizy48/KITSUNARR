@@ -120,6 +120,58 @@ class QBittorrentWebAPIContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls, {"login": 1, "info": 2})
 
     # ------------------------------------------------------------
+    # El aviso exige que ningún tracker funcione y alguno falle, sin mirar el texto;
+    # parado no consulta, y enlaces y claves del mensaje no se muestran. Sin red.
+    # ------------------------------------------------------------
+    async def test_tracker_failure(self) -> None:
+        rows, hashes = [], []
+
+        # ------------------------------------------------------------
+        # Acepta el login y devuelve los trackers del caso actual (`rows`).
+        # ------------------------------------------------------------
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/api/v2/auth/login":
+                return httpx.Response(200, text="Ok.", headers={"set-cookie": "SID=s; Path=/"})
+            self.assertEqual(request.url.path, "/api/v2/torrents/trackers")
+            hashes.append(request.url.params.get("hash"))
+            return httpx.Response(200, json=rows)
+
+        # ------------------------------------------------------------
+        # Tracker de ejemplo con estado, mensaje y campos adicionales. Pura.
+        # ------------------------------------------------------------
+        def tracker(status, msg="", **extra):
+            return {"url": "https://tracker.invalid/announce", "tier": 0, "status": status, "msg": msg, **extra}
+
+        dht = tracker(2, url="** [DHT] **", tier=-1)
+        key = "a1" * 16
+        cases = (
+            ([dht, tracker(4, " No  registrado ")], "No registrado"),
+            ([tracker(5), tracker(6, "caído")], "caído"),
+            ([tracker(4)], ""),
+            ([tracker(4, f"falla https://t.invalid/{key}/announce con {key}")],
+             "falla [enlace oculto] con [clave oculta]"),
+            ([tracker(4, "x"), tracker(2)], None),
+            ([tracker(2, "error")], None),
+            ([tracker(1), tracker(3), tracker(0)], None),
+            ([tracker(4, "x", updating=True)], None),
+            ([dht, "fila rota", tracker(None)], None),
+            ([], None),
+        )
+        with patch.object(qbittorrent_api.httpx, "AsyncClient",
+                          side_effect=self._client_factory(httpx.MockTransport(handler))):
+            for payload, expected in cases:
+                rows[:] = payload
+                with self.subTest(payload=payload):
+                    self.assertEqual(await qbittorrent_api.get_tracker_failure(
+                        "http://localhost:8080", "admin", "secret", TEST_HASH, "stalledDL"), expected)
+            self.assertEqual(set(hashes), {TEST_HASH})
+            hashes.clear()
+            for state in ("stoppedDL", "pausedUP", "queuedDL", "checkingUP", "error", "unknown"):
+                self.assertIsNone(await qbittorrent_api.get_tracker_failure(
+                    "http://localhost:8080", "admin", "secret", TEST_HASH, state))
+            self.assertEqual(hashes, [])
+
+    # ------------------------------------------------------------
     # Simula qB anterior con 200 Ok./SID y lista un torrent. Devuelve None tras
     # verificar compatibilidad retroactiva y filtrado de filas sin hash. No hace
     # red/DB; MockTransport registra que el SID legacy llega al GET.

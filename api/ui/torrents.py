@@ -46,6 +46,7 @@ from services.torrent.qbittorrent import (
     add_torrent,
     get_all_unionfansub_torrents,
     get_torrent_telemetry,
+    get_tracker_failure,
 )
 from services.torrent.metainfo import calculate_metainfo_hash
 
@@ -1801,7 +1802,9 @@ async def pair_torrent(data: PairTorrentForm):
 # Refresca por GUID la telemetría qB. Lee ficha/config, cierra SQLite durante el
 # GET y persiste después una observación válida; None confirmado marca not_found,
 # mientras auth/red/HTTP retorna success=false y conserva el último estado. Devuelve
-# métricas normalizadas y depende del cliente qB y _apply_telemetry_to_torrent.
+# métricas normalizadas y `tracker_failure` (None sin fallo, o el mensaje del tracker),
+# que no se guarda y cuyo error no invalida las métricas. Depende del cliente qB y
+# _apply_telemetry_to_torrent.
 # ------------------------------------------------------------
 @router.get("/torrent/{guid}/telemetry")
 async def get_torrent_client_telemetry(guid: str):
@@ -1828,6 +1831,19 @@ async def get_torrent_client_telemetry(guid: str):
         logger.warning(f"⚠️ qBittorrent no actualizó telemetría para {guid}: {exc}")
         return {"success": False, "error": str(exc)}
 
+    tracker_failure = None
+    if telemetry:
+        try:
+            tracker_failure = await get_tracker_failure(
+                sys_config.qbittorrent_url,
+                sys_config.qbittorrent_user,
+                password,
+                info_hash,
+                telemetry["client_status"],
+            )
+        except QBittorrentError as exc:
+            logger.debug(f"qBittorrent no devolvió los trackers de {guid}: {exc}")
+
     with Session(engine) as session:
         t = session.exec(select(TorrentCache).where(TorrentCache.guid == guid)).first()
         if not t:
@@ -1850,6 +1866,7 @@ async def get_torrent_client_telemetry(guid: str):
                 "eta": t.eta,
                 "peers_seeds": t.peers_seeds,
                 "peers_leechs": t.peers_leechs,
+                "tracker_failure": tracker_failure,
             }
         }
 

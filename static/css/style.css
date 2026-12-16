@@ -863,6 +863,17 @@ html[data-text-size="large"] #log-console {
     white-space: nowrap;
 }
 
+.torrent-detail-tracker-failure {
+    margin-top: 0.75rem;
+    padding: 0.65rem 0.8rem;
+    border: 1px solid rgba(251, 146, 60, 0.5);
+    border-radius: 0.6rem;
+    background: rgba(251, 146, 60, 0.1);
+    color: #fdba74;
+    font-size: 0.8rem;
+    overflow-wrap: anywhere;
+}
+
 .torrent-detail-client-empty {
     display: flex;
     align-items: center;
