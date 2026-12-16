@@ -1,5 +1,6 @@
 import os
 import asyncio
+import functools
 from contextlib import asynccontextmanager
 import jwt
 from fastapi.responses import RedirectResponse
@@ -24,7 +25,7 @@ from services.metadata.identity_runner import IdentityRunner
 from services.ai.runtime import IdentityAI
 from services.artwork.resolver import ArtworkResolver
 
-from api.torznab.torznab import router as torznab_router
+from api.torznab.torznab import complete_recent_series, router as torznab_router
 from api.ui.router import router as ui_router
 from api.ui.torrents import cancel_active_rehydrate_task
 
@@ -97,7 +98,8 @@ async def lifespan(app: FastAPI):
     app.state.identity_runner.forum_jobs = app.state.forum_discovery
     app.state.forum_discovery.start()
     from services.recent_uploads import RecentUploads
-    app.state.recent_uploads = RecentUploads(engine, app.state.identity_runner, changed=wake_worker, paused=is_worker_paused)
+    app.state.recent_uploads = RecentUploads(engine, app.state.identity_runner, changed=wake_worker,
+        paused=is_worker_paused, complete=functools.partial(complete_recent_series, app, {}))
     app.state.recent_uploads.start()
     worker_task = asyncio.create_task(worker_loop(), name="kitsunarr-worker")
     logger.info("✅ Kitsunarr Core iniciado correctamente. Listo para recibir peticiones.")

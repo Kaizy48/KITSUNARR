@@ -1,4 +1,4 @@
-"""Contratos de cierre beta: datos portables, audio, especiales y feed efímero."""
+"""Contratos de cierre beta: datos portables, audio, especiales y esquema."""
 
 import ast
 import asyncio
@@ -21,7 +21,6 @@ from core.database.models import TorrentCache, TorrentCandidatePool, Series, Sys
 from services.metadata.season_resolution import audio_only, audio_only_snapshot, alias_seasons
 from services.metadata.identity import identity_title
 from services.metadata.specials import matching_specials, special_subtitle
-from services.metadata.search_jobs import SearchJobs
 from tests.database.test_m2_portability import sample_catalog
 from tests import test_registration_rss as rss
 from tests import test_forum_refinement as forum
@@ -165,51 +164,10 @@ class SpecialEvidenceTests(unittest.TestCase):
         self.assertIsNone(special_subtitle('GATE Keepers', ['GATE']))
 
 
-class EphemeralRSSProof(unittest.IsolatedAsyncioTestCase):
-    setUp = rss.RegistrationRSSEndpointTests.setUp
-    resolve = rss.RegistrationRSSEndpointTests.resolve
-    scrape = rss.RegistrationRSSEndpointTests.scrape
-    rss = rss.RegistrationRSSEndpointTests.rss
-
-    # Usa endpoint y supervisor reales con listado simulado; no hay fichas,
-    # candidatos/maestros nuevos ni wake/upsert, pero el feed contiene el ítem.
-    async def test_rss_never_persists_or_wakes(self):
-        with patch.object(torznab, 'wake_worker') as wake, patch.object(torznab, '_upsert_and_enrich_torznab_result') as write:
-            response = await self.rss()
-            self.assertEqual(len(ET.fromstring(response.body).findall('.//item')), 1)
-            write.assert_not_called()
-            wake.assert_not_called()
-            with Session(self.engine) as session:
-                for model in (TorrentCache, TorrentCandidatePool, Series):
-                    self.assertEqual(session.exec(select(model)).all(), [])
-                self.assertEqual(session.connection().exec_driver_sql('PRAGMA foreign_keys').scalar(), 1)
-        self.release.set()
-
-    # Un audio con tamaño válido no debe despertar RSS antes del primer vídeo:
-    # se comprueba el callback de progreso real, sin esperas temporales ni red.
-    async def test_audio_does_not_emit_feed_progress(self):
-        from core.app.indexers.base import SearchResults
-        from services.metadata.search import SearchContext
-        emitted = []
-        # ------------------------------------------------------------
-        # Publica un audio externo y un vídeo válidos mediante consumo normal.
-        # ------------------------------------------------------------
-        async def scrape(query, cookie, **kwargs):
-            for number, extension in ((1, 'mka'), (2, 'mkv')):
-                await kwargs['on_result'](dict(guid=f'UNF-{number}', title='Anime', size_bytes=4096,
-                    file_entries_json=json.dumps([{'path': '01.' + extension}])))
-            return SearchResults()
-        # ------------------------------------------------------------
-        # Emisor sintético registra únicamente GUIDs que liberarían el feed.
-        # ------------------------------------------------------------
-        def emit(guid, projection):
-            emitted.append(guid)
-        with patch.object(self.indexer, 'search_for_context', side_effect=scrape), patch.object(torznab, 'wake_worker') as wake:
-            await torznab._collect_torznab_search(SearchContext(),
-                [dict(identifier='unionfansub', name='Union Fansub', cookie_string='')],
-                'http://test', '', asyncio.get_running_loop().time() + 10, emit, persist=False)
-            self.assertEqual(emitted, ['UNF-2'])
-            wake.assert_not_called()
+class CatalogSchemaTests(unittest.IsolatedAsyncioTestCase):
+    setUp = rss.SonarrFeedTests.setUp
+    resolve = rss.SonarrFeedTests.resolve
+    scrape = rss.SonarrFeedTests.scrape
 
     # Esquema limpio sin tablas paralelas antiguas; runtime exige FKs. No se
     # comprueba una DB del usuario ni se realizan cambios de esquema históricos.
@@ -221,24 +179,6 @@ class EphemeralRSSProof(unittest.IsolatedAsyncioTestCase):
         from core.database.engine import engine as runtime_engine
         with runtime_engine.connect() as connection:
             self.assertEqual(connection.exec_driver_sql('PRAGMA foreign_keys').scalar(), 1)
-
-    # Buffer transitorio acotado incluso ante adaptador defectuoso; las ventanas
-    # de paginación nunca conservan snapshots completos. close drena todo.
-    async def test_transient_job_bound_and_no_window_payload(self):
-        jobs = SearchJobs()
-        self.addAsyncCleanup(jobs.close)
-        # ------------------------------------------------------------
-        # Emite más de la capacidad para demostrar poda explícita, no fuga.
-        # ------------------------------------------------------------
-        async def produce(emit, deadline):
-            for number in range(200):
-                emit(str(number), {'guid': str(number), 'size_bytes': 4096})
-            return False, False
-        result = await jobs.collect(b'ephemeral', produce, asyncio.get_running_loop().time() + 2,
-            retain_results=True, window_key=b'page')
-        self.assertEqual(len(result.results), 128)
-        self.assertTrue(result.partial)
-        self.assertFalse(jobs._windows)
 
 
 class ForumAudioAnchorTests(unittest.IsolatedAsyncioTestCase):

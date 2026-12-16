@@ -22,20 +22,15 @@ class SearchSnapshot:
     guids: tuple[str, ...] = ()
     partial: bool = False
     failed: bool = False
-    results: tuple[dict, ...] = ()
 
 
 @dataclass
 class _Job:
-    persistent: bool = True
     interactive: bool = False
     guids: dict[str, None] = field(default_factory=dict)
     task: asyncio.Task | None = None
     partial: bool = False
     failed: bool = False
-    progress: asyncio.Event = field(default_factory=asyncio.Event)
-    results: dict[str, dict] = field(default_factory=dict)
-    result_bytes: int = 0
 
 
 # ------------------------------------------------------------
@@ -88,12 +83,12 @@ class SearchJobs:
 
     # ------------------------------------------------------------
     # Reserva el breve commit destructivo entre productores. Rechaza borrado
-    # si una búsqueda persistente aún podría guardar fichas; consultas RSS de
-    # prueba pueden seguir. Libera la admisión aunque falle o se cancele SQLite.
+    # si una búsqueda aún podría guardar fichas. Libera la admisión aunque falle o se
+    # cancele SQLite.
     # ------------------------------------------------------------
     @contextmanager
     def deletion_slot(self):
-        if self._deleting or any(job.persistent and not job.task.done() for job in self._jobs.values()):
+        if self._deleting or any(not job.task.done() for job in self._jobs.values()):
             raise SearchBusy('Hay búsquedas guardando fichas. Reintenta al terminar.')
         self._deleting = True
         try:
@@ -108,27 +103,19 @@ class SearchJobs:
     # Una repetición con progreso responde enseguida. offset>0 reutiliza ventana
     # de GUIDs (no snapshots/secretos) para no paginar una lista en crecimiento.
     # Busy rechaza sin crear tasks. CancelledError HTTP sigue propagándose.
-    # first_result permite RSS devolver tras primer commit y una gracia corta
-    # para reunir caché rápida; productor conserva su presupuesto. Evento O(1)
-    # también se activa al terminar vacío/fallar; no deja waiters/tareas auxiliares.
-    # retain_results se reserva al feed sin escritura: retiene proyecciones XML
-    # hasta128/1MiB por trabajo, nunca en ventanas. No cambia el modo persistente.
     # interactive marca las búsquedas de la WebUI: usan sus propios huecos y, como
     # mucho, la mitad de la capacidad, para que siempre quepan las de Sonarr.
     # ------------------------------------------------------------
-    async def collect(self, key, factory, reply_deadline, *, window_key=None, offset=0,
-                      first_result=False, settle_seconds=1.0, retain_results=False, interactive=False):
-        if type(retain_results) is not bool or type(first_result) is not bool or not math.isfinite(settle_seconds) or not 0 <= settle_seconds <= 5:
-            raise ValueError('Espera de progreso no válida.')
+    async def collect(self, key, factory, reply_deadline, *, window_key=None, offset=0, interactive=False):
         if self._closed:
             raise SearchBusy('El servicio de búsqueda se está deteniendo.')
-        if self._deleting and not retain_results:
+        if self._deleting:
             raise SearchBusy('Se están eliminando series de la biblioteca.')
         now = asyncio.get_running_loop().time()
         for saved, (expires, _) in tuple(self._windows.items()):
             if expires <= now:
                 del self._windows[saved]
-        if offset and not retain_results and window_key in self._windows:
+        if offset and window_key in self._windows:
             return self._windows[window_key][1]
         job = self._jobs.get(key)
         existing = job is not None
@@ -137,9 +124,8 @@ class SearchJobs:
                 raise SearchBusy('Hay demasiadas búsquedas en curso. Reinténtalo más tarde.')
             if interactive and sum(other.interactive for other in self._jobs.values()) >= max(1, self.capacity // 2):
                 raise SearchBusy('Hay demasiadas búsquedas en curso. Reinténtalo más tarde.')
-            job = _Job(persistent=not retain_results, interactive=interactive)
-            work_deadline = min(reply_deadline, now + self.work_seconds) if retain_results else now + self.work_seconds
-            job.task = asyncio.create_task(self._execute(job, factory, work_deadline, retain_results),
+            job = _Job(interactive=interactive)
+            job.task = asyncio.create_task(self._execute(job, factory, now + self.work_seconds),
                 name='kitsunarr-search')
             self._jobs[key] = job
             job.task.add_done_callback(self._finished)
@@ -148,24 +134,12 @@ class SearchJobs:
         if not (existing and job.guids):
             try:
                 async with asyncio.timeout_at(reply_deadline):
-                    if first_result:
-                        await job.progress.wait()
-                        if job.task.done():
-                            job.task.result()  # shutdown también cancela consumidor, no publica éxito vacío
-                        elif job.guids:
-                            try:
-                                async with asyncio.timeout(settle_seconds):
-                                    await asyncio.shield(job.task)
-                            except TimeoutError:
-                                pass
-                    else:
-                        await asyncio.shield(job.task)
+                    await asyncio.shield(job.task)
             except TimeoutError:
                 logger.info('Plazo de respuesta agotado | fichas=%s | búsqueda_continúa=%s',
                     len(job.guids), not job.task.done(), extra={'category': 'SEARCH'})
-        snapshot = SearchSnapshot(tuple(job.guids), job.partial or not job.task.done(), job.failed,
-            tuple(dict(row) for row in job.results.values()))
-        if window_key is not None and not retain_results:
+        snapshot = SearchSnapshot(tuple(job.guids), job.partial or not job.task.done(), job.failed)
+        if window_key is not None:
             self._windows[window_key] = (asyncio.get_running_loop().time() + self.window_seconds, snapshot)
             self._windows.move_to_end(window_key)
             while len(self._windows) > self.window_capacity:
@@ -177,27 +151,13 @@ class SearchJobs:
     # de HTTP. Solo registra GUIDs ya persistidos; consume errores tardíos con
     # motivo cerrado, conserva parciales y libera recursos mediante cancelación
     # cooperativa. El callback de escritura depende de database_call para drenar.
-    # Evento de progreso libera RSS al primer commit y al terminar vacío/fallar;
-    # consumidores cancelados nunca son propietarios del productor.
-    # Feed efímero admite emit(guid,projection), acotado128/1MiB; se libera al
-    # concluir y su plazo operativo es el corto del feed. No escribe en SQLite.
+    # Los consumidores cancelados nunca son propietarios del productor.
     # ------------------------------------------------------------
-    async def _execute(self, job, factory, deadline, retain_results=False):
-        # Registra GUID confirmado o proyección efímera acotada sin I/O/await.
-        # El dueño libera buffers al terminar; exceso marca feed parcial.
-        def emit(guid, result=None):
+    async def _execute(self, job, factory, deadline):
+        # Registra un GUID confirmado, sin I/O ni await.
+        def emit(guid):
             if isinstance(guid, str) and 0 < len(guid) <= 500:
-                if retain_results and guid not in job.guids:
-                    if not isinstance(result, dict):
-                        return
-                    size = len(json.dumps(result, default=str, ensure_ascii=False).encode())
-                    if len(job.results) >= 128 or job.result_bytes + size > 1024 * 1024:
-                        job.partial = True
-                        return
-                    job.results[guid] = dict(result)
-                    job.result_bytes += size
                 job.guids[guid] = None
-                job.progress.set()
 
         try:
             async with asyncio.timeout_at(deadline):
@@ -215,7 +175,6 @@ class SearchJobs:
             logger.warning('Búsqueda supervisada interrumpida | motivo=%s | fichas=%s',
                 type(error).__name__, len(job.guids), extra={'category': 'SEARCH'})
         finally:
-            job.progress.set()
             logger.info('Búsqueda supervisada terminada | fichas=%s | parcial=%s | fallo=%s',
                 len(job.guids), job.partial, job.failed, extra={'category': 'SEARCH'})
 

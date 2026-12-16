@@ -193,11 +193,12 @@ def stored_snapshot(payload):
 class RecentUploads:
     # ------------------------------------------------------------
     # Dueño de una única tarea de consulta. Recibe engine, IdentityRunner, `changed`
-    # (avisa al worker) y `paused` (mantenimiento en curso). No abre red al crearse;
-    # start y close pertenecen al lifespan.
+    # (avisa al worker), `paused` (mantenimiento en curso) y `complete` (busca enteras
+    # las series con novedades). No abre red al crearse; start y close son del lifespan.
     # ------------------------------------------------------------
-    def __init__(self, engine, runner, *, changed, paused):
+    def __init__(self, engine, runner, *, changed, paused, complete):
         self.engine, self.runner, self.changed, self.paused = engine, runner, changed, paused
+        self.complete, self.saved = complete, False
         self.task = None
 
     # ------------------------------------------------------------
@@ -220,7 +221,9 @@ class RecentUploads:
     # ------------------------------------------------------------
     # Revisa el calendario cada TICK_SECONDS, o antes si toca. La fecha de la próxima
     # consulta está en la base de datos: reiniciar no genera peticiones de más. Un
-    # fallo inesperado se registra sin detener la tarea. Depende de tick.
+    # fallo inesperado se registra sin detener la tarea. Después de cada revisión busca
+    # enteras las series con novedades ya identificadas; si acaba de guardar alguna,
+    # vuelve pronto para dar tiempo a identificarla. Depende de tick y complete.
     # ------------------------------------------------------------
     async def run(self):
         delay = STARTUP_SECONDS
@@ -228,6 +231,10 @@ class RecentUploads:
             await asyncio.sleep(delay)
             try:
                 delay = await self.tick()
+                if not self.paused():
+                    await self.complete()
+                if self.saved:
+                    self.saved, delay = False, min(delay, STARTUP_SECONDS)
             except Exception as error:
                 delay = TICK_SECONDS
                 logger.error('Consulta de últimas subidas detenida | motivo=%s', type(error).__name__,
@@ -286,6 +293,7 @@ class RecentUploads:
                             logger.info('Últimas subidas sin comparar con la biblioteca | motivo=%s',
                                 getattr(error, 'code', 'timeout'), extra={'category': 'SONARR'})
             finally:
+                self.saved = self.saved or saved > 0
                 self.changed('consulta de últimas subidas terminada')
         logger.info('Últimas subidas consultadas | indexador=%s | nuevas=%s | guardadas=%s',
             feed.identifier, fresh, saved, extra={'category': 'INDEXER'})

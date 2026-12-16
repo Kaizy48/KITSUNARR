@@ -101,7 +101,8 @@ class RecentUploadsTests(unittest.IsolatedAsyncioTestCase):
         self.runner = SimpleNamespace(recognize=AsyncMock(side_effect=self.recognize))
         self.library = {'Serie 130': 77}
         self.changed = MagicMock()
-        self.service = recent.RecentUploads(self.engine, self.runner, changed=self.changed, paused=lambda: False)
+        self.service = recent.RecentUploads(self.engine, self.runner, changed=self.changed, paused=lambda: False,
+            complete=AsyncMock())
 
     # ------------------------------------------------------------
     # Página simulada e indicador de siguiente.

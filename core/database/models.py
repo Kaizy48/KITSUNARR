@@ -128,6 +128,16 @@ class RecentUpload(SQLModel, table=True):
     saved: Optional[bool] = None
 
 
+# ------------------------------------------------------------
+# Series cuya búsqueda completa en un indexador terminó sin cortes. Mientras falte,
+# la biblioteca puede no tener las mejores versiones y el RSS no ofrece la serie.
+# Después, las últimas subidas mantienen la serie al día.
+# ------------------------------------------------------------
+class SeriesSearch(SQLModel, table=True):
+    __tablename__ = "series_search"
+    identifier: str = Field(primary_key=True)
+    tvdb_id: int = Field(primary_key=True)
+    completed_at: datetime
 
 
 
