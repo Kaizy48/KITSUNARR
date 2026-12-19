@@ -98,6 +98,7 @@ class TorrentProxyDownloadTests(unittest.IsolatedAsyncioTestCase):
                     lambda value: value
                 )),
                 patch.object(download_module.jwt, "decode", return_value={"sub": "admin"}),
+                patch.object(download_module, "session_matches", return_value=True),
             ):
                 sonarr_response = await download_module.proxy_download_torrent(
                     "UNF-12714",

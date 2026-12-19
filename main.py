@@ -16,7 +16,7 @@ from sqlmodel import Session, select
 from core.database.engine import engine, create_db_and_tables
 from core.app.logger import logger
 from core.database.models import SystemConfig
-from core.app.encrypt import SECRETS_FILE, MASTER_KEY, decrypt_secret
+from core.app.encrypt import SECRETS_FILE, MASTER_KEY, decrypt_secret, session_matches
 from core.app.background import worker_loop, configure_worker
 from services.metadata.catalog import SonarrCatalog
 from services.metadata.tasks import CatalogTasks
@@ -160,7 +160,8 @@ app.mount("/static", StaticFiles(directory="static"), name="static")
 # ------------------------------------------------------------
 # Recibe Request y call_next; devuelve la respuesta del handler o redirect/401
 # según configuración y credenciales. Consulta SystemConfig y valida JWT o API
-# key según la ruta. Setup, login y estáticos son públicos. Las operaciones de
+# key según la ruta; una sesión solo vale si su token es del administrador
+# actual (session_matches). Setup, login y estáticos son públicos. Las operaciones de
 # administración, incluido el reinicio, requieren sesión. Propaga errores del
 # handler al tratamiento global y depende de decrypt_secret, MASTER_KEY y PyJWT.
 # ------------------------------------------------------------
@@ -195,19 +196,16 @@ async def security_middleware(request: Request, call_next):
         provided_apikey = request.query_params.get("apikey", "")
         token = request.cookies.get("kitsunarr_session")
 
+        with Session(engine) as session:
+            config = session.exec(select(SystemConfig)).first()
+        has_valid_api_key = bool(config and _api_key_matches(config.api_key, provided_apikey))
+
         has_valid_session = False
         if token:
             try:
-                jwt.decode(token, MASTER_KEY, algorithms=["HS256"])
-                has_valid_session = True
+                has_valid_session = session_matches(jwt.decode(token, MASTER_KEY, algorithms=["HS256"]), config)
             except Exception:
                 has_valid_session = False
-
-        has_valid_api_key = False
-        with Session(engine) as session:
-            config = session.exec(select(SystemConfig)).first()
-            if config and _api_key_matches(config.api_key, provided_apikey):
-                has_valid_api_key = True
 
         if not has_valid_session and not has_valid_api_key:
             logger.warning(f"❌ Acceso denegado a {path} (sin sesión válida ni API Key válida)")
@@ -224,8 +222,7 @@ async def security_middleware(request: Request, call_next):
     
     if token:
         try:
-            jwt.decode(token, MASTER_KEY, algorithms=["HS256"])
-            is_authenticated = True
+            is_authenticated = session_matches(jwt.decode(token, MASTER_KEY, algorithms=["HS256"]), config)
         except Exception:
             pass
             

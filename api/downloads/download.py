@@ -9,7 +9,7 @@ from sqlmodel import Session, select
 
 from core.database.engine import engine
 from core.database.models import SystemConfig, TorrentCache, IndexerConfig
-from core.app.encrypt import MASTER_KEY, decrypt_secret
+from core.app.encrypt import MASTER_KEY, decrypt_secret, session_matches
 from core.app.logger import logger
 from core.app.indexers.manager import indexer_manager
 from core.app.indexers.unionfansub import TorrentDownloadError
@@ -108,8 +108,7 @@ async def proxy_download_torrent(guid: str, suffix: str, request: Request, apike
             token = request.cookies.get("kitsunarr_session")
             if token:
                 try:
-                    jwt.decode(token, MASTER_KEY, algorithms=["HS256"])
-                    is_authenticated = True
+                    is_authenticated = session_matches(jwt.decode(token, MASTER_KEY, algorithms=["HS256"]), sys_config)
                 except Exception:
                     pass
 

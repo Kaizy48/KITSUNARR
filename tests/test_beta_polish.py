@@ -39,6 +39,7 @@ class DeploymentHardeningTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(main, "Session") as sessions,
             patch.object(main.jwt, "decode", return_value={"sub": "operador-simulado"}),
+            patch.object(main, "session_matches", return_value=True),
             patch.object(system, "force_restart") as shutdown,
         ):
             session = sessions.return_value.__enter__.return_value

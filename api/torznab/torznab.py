@@ -960,13 +960,14 @@ async def torznab_endpoint(request: Request):
 
     if not active_indexers:
         logger.error("❌ [SYSTEM] Búsqueda rechazada: no hay indexadores habilitados.")
+        # 503 y no 401: Sonarr lee un 401 como API key incorrecta.
         return Response(
             content=(
                 "<?xml version='1.0' encoding='UTF-8'?>"
-                "<error description='No hay indexadores habilitados.'/>"
+                "<error code='910' description='No hay indexadores habilitados.'/>"
             ),
             media_type="application/xml",
-            status_code=401,
+            status_code=503,
         )
 
     supervisor = getattr(getattr(getattr(request, 'app', None), 'state', None), 'search_jobs', None)
