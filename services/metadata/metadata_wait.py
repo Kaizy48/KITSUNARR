@@ -10,7 +10,7 @@ from services.metadata.catalog import database_call
 
 
 # ------------------------------------------------------------
-# Lee fichas solicitadas en grupos200. Manuales, terminales y backoff futuro
+# Lee fichas solicitadas en grupos 200. Manuales, terminales y backoff futuro
 # no justifican esperar; -1 no significa pendiente. Sin HTTP ni escrituras;
 # se cierra SQLite antes de volver al loop.
 # ------------------------------------------------------------
@@ -34,7 +34,7 @@ def eligible_guids(engine, guids):
 
 class MetadataProgress:
     # ------------------------------------------------------------
-    # Señal rotatoria O(1) y hasta8 intereses de500GUIDs. No crea tareas/timers;
+    # Señal rotatoria O(1) y hasta 8 intereses de 500 GUIDs. No crea tareas/timers;
     # capturar evento antes de leer SQL impide perder un commit concurrente.
     # Su dueño es IdentityRunner, una instancia por lifespan.
     # ------------------------------------------------------------
@@ -62,9 +62,9 @@ class MetadataProgress:
         return tuple(dict.fromkeys(guid for group in self.interests.values() for guid in group))
 
     # ------------------------------------------------------------
-    # Consume hasta10s dentro del deadline reservando5s para publicar. Relee
+    # Consume hasta 10s dentro del deadline reservando 5s para publicar. Relee
     # únicamente tras señal de commit; cancelación retira interés, no worker.
-    # Sin configuración/pausado/saturación/terminales no espera. Hasta500IDs
+    # Sin configuración/pausado/saturación/terminales no espera. Hasta 500 IDs
     # reciben prioridad; resto conserva trabajo ordinario y relectura final.
     # ------------------------------------------------------------
     async def wait(self, engine, guids, deadline, *, paused, configured, maximum=10.0, reserve=5.0):

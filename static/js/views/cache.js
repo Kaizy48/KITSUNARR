@@ -1784,7 +1784,7 @@ function renderCatalogImport(job, open = false) {
     ].join('\n');
 }
 
-/* Un poller por página con timeout15s/reintentos3. Reengancha job servidor sin
+/* Un poller por página con timeout 15s/reintentos 3. Reengancha job servidor sin
    repetir importación; no guarda archivo ni datos privados en storage. */
 async function pollCatalogImport(open = false) {
     if (catalogImportRequest) return;

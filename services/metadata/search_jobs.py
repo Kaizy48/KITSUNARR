@@ -57,9 +57,9 @@ def page_key(key, context):
 
 class SearchJobs:
     # ------------------------------------------------------------
-    # Reserva registros y semáforo por instancia/app. Máximo8 trabajos (2 activos
+    # Reserva registros y semáforo por instancia/app. Máximo 8 trabajos (2 activos
     # por defecto para Sonarr y otros 2 para la WebUI, que así no ocupa los de
-    # Sonarr) y16 ventanas de GUIDs/120s; valida límites, sin tareas propias.
+    # Sonarr) y 16 ventanas de GUIDs/120s; valida límites, sin tareas propias.
     # El lifespan debe llamar close antes de cerrar worker/servicios/SQLite.
     # ------------------------------------------------------------
     def __init__(self, *, capacity=8, concurrency=2, work_seconds=WORK_SECONDS,

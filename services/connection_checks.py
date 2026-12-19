@@ -90,7 +90,7 @@ async def check_trackers(engine, rows):
 
 # ------------------------------------------------------------
 # GET del modelo OpenAI/Gemini: comprueba acceso, NO inferencia ni cuota de tokens.
-# Hosts fijos, modelo validado, límite64KiB/20s, sin redirects/proxy del entorno.
+# Hosts fijos, modelo validado, límite 64KiB/20s, sin redirects/proxy del entorno.
 # No publica cuerpo/clave; 401/403,429 y protocolo se distinguen con códigos.
 # ------------------------------------------------------------
 async def cloud_ping(config, *, transport=None):
@@ -128,7 +128,7 @@ async def cloud_ping(config, *, transport=None):
 
 
 # ------------------------------------------------------------
-# Una ronda secuencial cada8h, primera tras30s o bajo petición explícita de UI.
+# Una ronda secuencial cada 8h, primera tras 30s o bajo petición explícita de UI.
 # Event coalesce peticiones; una sola tarea de lifespan evita rondas solapadas.
 # Desactivados/sin configurar no envían HTTP; qB solo login y versión, sin altas.
 # Ollama comparte inferencia/carga fría existente; cloud solo GET. Revalida

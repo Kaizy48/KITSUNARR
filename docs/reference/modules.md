@@ -13,12 +13,13 @@ propio. Los contratos por área se consultan en el [índice](../README.md).
 | [api/torznab/torznab.py](../../api/torznab/torznab.py) | Capacidades, búsqueda supervisada, relectura y serialización XML. |
 | [api/ui/ai.py](../../api/ui/ai.py) | Configuración IA, cuotas, preview, selección y vuelta al automático. |
 | [api/ui/artwork.py](../../api/ui/artwork.py) | Política de imágenes y endpoints neutrales de arte. |
-| [api/ui/auth.py](../../api/ui/auth.py) | Setup, Argon2, login JWT y logout de cookie. |
+| [api/ui/auth.py](../../api/ui/auth.py) | Setup validado, Argon2, login JWT ligado al administrador y logout de cookie. |
 | [api/ui/catalog.py](../../api/ui/catalog.py) | Biblioteca Sonarr local, búsqueda explícita, refresh, alta y tareas. |
 | [api/ui/catalog_io.py](../../api/ui/catalog_io.py) | Upload/export del catálogo portable y progreso de importación. |
 | [api/ui/health.py](../../api/ui/health.py) | Lectura de requisitos y solicitud asíncrona de sondas. |
 | [api/ui/identity.py](../../api/ui/identity.py) | Candidatos y vínculo manual por identidad TVDB. |
-| [api/ui/indexers.py](../../api/ui/indexers.py) | Guardar, habilitar, eliminar y probar configuración de trackers. |
+| [api/ui/indexers.py](../../api/ui/indexers.py) | Asistente de indexador: acceso, intervalo de últimas subidas, habilitar, eliminar y probar. |
+| [api/ui/recent.py](../../api/ui/recent.py) | Últimas subidas guardadas, páginas anteriores, vista previa y guardado en la biblioteca. |
 | [api/ui/logs.py](../../api/ui/logs.py) | Lectura, filtros, exportación censurada y borrado de eventos. |
 | [api/ui/router.py](../../api/ui/router.py) | Agregación de routers de interfaz y servicios compatibles. |
 | [api/ui/sonarr.py](../../api/ui/sonarr.py) | Guardar/probar Sonarr, URL interna y registro de indexador. |
@@ -61,7 +62,7 @@ propio. Los contratos por área se consultan en el [índice](../README.md).
 | [core/app/indexers/forum_cache.py](../../core/app/indexers/forum_cache.py) | Caché persistente de hilos del foro (tabla `forum_thread`). |
 | [core/app/indexers/forum.py](../../core/app/indexers/forum.py) | Parser del primer post y relaciones verificadas del foro. |
 | [core/app/indexers/manager.py](../../core/app/indexers/manager.py) | Registro de adaptadores nativos por clave estable. |
-| [core/app/indexers/pacing.py](../../core/app/indexers/pacing.py) | Serialización, pausa y cooldown compartidos de páginas tracker. |
+| [core/app/indexers/pacing.py](../../core/app/indexers/pacing.py) | Cola por prioridad (Sonarr, fondo, WebUI), pausa y cooldown compartidos de páginas tracker. |
 | [core/app/indexers/snapshots.py](../../core/app/indexers/snapshots.py) | DTOs inmutables de ficha/archivo/captura y fusión de observaciones. |
 | [core/app/indexers/unionfansub.py](../../core/app/indexers/unionfansub.py) | Login, browse paginado, detalles, AJAX, foro y descarga Union Fansub. |
 
@@ -79,7 +80,7 @@ propio. Los contratos por área se consultan en el [índice](../README.md).
 | [services/artwork/cache.py](../../services/artwork/cache.py) | LRU RAM, backoff y disco reconstruible confinado/atómico. |
 | [services/artwork/images.py](../../services/artwork/images.py) | Límites, MIME/firma y descargas de imágenes controladas. |
 | [services/artwork/resolver.py](../../services/artwork/resolver.py) | Prioridad Sonarr → tracker → logo y política de caché. |
-| [services/catalog_import.py](../../services/catalog_import.py) | Importación supervisada: restaurar, rehidratar y checker obligatorio. |
+| [services/catalog_import.py](../../services/catalog_import.py) | Importación supervisada: restaurar, rehidratar, checker obligatorio y nuevo raspado de las fichas que no lo superan. |
 | [services/connection_checks.py](../../services/connection_checks.py) | Sondas de configuración guardada cada ocho horas o a petición. |
 | [services/health.py](../../services/health.py) | Requisitos locales, avisos y últimos resultados sin historial creciente. |
 | [services/metadata/catalog.py](../../services/metadata/catalog.py) | Orquestación Sonarr, índice, candidatos, confirmación y database_call. |
@@ -98,6 +99,7 @@ propio. Los contratos por área se consultan en el [índice](../README.md).
 | [services/metadata/presentation.py](../../services/metadata/presentation.py) | Proyección neutral para WebUI y DTOs de compatibilidad. |
 | [services/metadata/publication.py](../../services/metadata/publication.py) | Nombre canónico publicable y marcadores técnicos sin reescribir origen. |
 | [services/metadata/query_identity.py](../../services/metadata/query_identity.py) | Hipótesis aditivas recomendadas, revisión y memoria de exclusiones. |
+| [services/recent_uploads.py](../../services/recent_uploads.py) | Consulta periódica de últimas subidas, alta de fichas de la biblioteca y lecturas en memoria para la WebUI. |
 | [services/metadata/search.py](../../services/metadata/search.py) | Parseo de parámetros, contexto inmutable, aliases y dispatcher. |
 | [services/metadata/search_jobs.py](../../services/metadata/search_jobs.py) | Propiedad de productores, deduplicación, ventanas y buffers efímeros. |
 | [services/metadata/season_resolution.py](../../services/metadata/season_resolution.py) | Temporadas por título/sinopsis, aliases, archivos, extras y episodios. |
@@ -124,6 +126,7 @@ TVDB tiene CSS/JS propios y no modifica el renderer de la biblioteca torrent.
 | [series_delete.js](../../static/js/core/series_delete.js) | Selección, impacto y confirmación del borrado de series compartido. |
 | [navigation.js](../../static/js/core/navigation.js) | Sidebar contraíble, drawer móvil y persistencia de preferencia. |
 | [tags.js](../../static/js/core/tags.js) | Tarjetas torrent/serie, metadatos compactos y arte. |
+| [torrent_card.js](../../static/js/core/torrent_card.js) | Tarjeta de ficha compartida por biblioteca, estanterías y últimas subidas. |
 | [torrent_filters.js](../../static/js/core/torrent_filters.js) | Filtros desplegables compartidos y selección de categorías. |
 | [updates.js](../../static/js/core/updates.js) | Avisos main/develop y Markdown restringido al modal. |
 | [utils.js](../../static/js/core/utils.js) | Fetch/utilidades, texto seguro, tamaños y enlaces de arte. |
@@ -132,18 +135,19 @@ TVDB tiene CSS/JS propios y no modifica el renderer de la biblioteca torrent.
 | [catalog_detail.js](../../static/js/views/catalog_detail.js) | Galería de metadatos, ficha maestra y temporadas/episodios locales. |
 | [catalog_posters.js](../../static/js/views/catalog_posters.js) | Réplica de tarjetas verdes exclusiva de metadatos. |
 | [config.js](../../static/js/views/config.js) | Conexiones/configuración, pruebas y cuotas IA. |
-| [edit_torrent.js](../../static/js/views/edit_torrent.js) | Edición de ficha y elección manual de identidad. |
+| [edit_torrent.js](../../static/js/views/edit_torrent.js) | Edición de ficha, elección manual de identidad y de rango de episodios. |
 | [events.js](../../static/js/views/events.js) | Consola con filtros, polling encadenado y exportación censurada. |
-| [indexers.js](../../static/js/views/indexers.js) | Registro y operaciones de indexadores. |
+| [indexers.js](../../static/js/views/indexers.js) | Asistente y operaciones de indexadores. |
 | [library.js](../../static/js/views/library.js) | Galería local y búsqueda explícita de metadatos Sonarr. |
 | [login.js](../../static/js/views/login.js) | Formulario de acceso y redirect tras respuesta. |
+| [recent.js](../../static/js/views/recent.js) | Pestaña de últimas subidas y carga de páginas anteriores. |
 | [search.js](../../static/js/views/search.js) | Búsqueda tracker, resultados parciales y filtros. |
-| [series.js](../../static/js/views/series.js) | Estantería de torrents de una identidad. |
+| [series.js](../../static/js/views/series.js) | Estantería de torrents de una identidad, con fichas de varias temporadas en cada una. |
 | [settings.js](../../static/js/views/settings.js) | Cambios por bloque, toolbar y confirmación de guardado. |
 | [setup.js](../../static/js/views/setup.js) | Formulario de primer administrador. |
 | [sonarr_add.js](../../static/js/views/sonarr_add.js) | Formulario de alta con carpetas, calidad y monitorización. |
 | [torrent_lab.js](../../static/js/views/torrent_lab.js) | Controlador histórico conservado por contratos; ruta redirigida. |
-| [tracker_torrent.js](../../static/js/views/tracker_torrent.js) | Detalle de ficha, imágenes, archivos y acciones de cliente. |
+| [tracker_torrent.js](../../static/js/views/tracker_torrent.js) | Detalle de ficha y vista previa de últimas subidas, imágenes, archivos, acciones de cliente y aviso del tracker. |
 
 ## Estilos y plantillas
 
@@ -160,7 +164,8 @@ TVDB tiene CSS/JS propios y no modifica el renderer de la biblioteca torrent.
 | [components/delete_series_button.html](../../templates/components/delete_series_button.html) | Botón de borrado de series compartido por las bibliotecas. |
 | [components/library_pagination.html](../../templates/components/library_pagination.html) | Controles al pie de las bibliotecas torrent y TVDB. |
 | [components/modal_ai.html](../../templates/components/modal_ai.html) | Diálogos de diagnóstico/selección IA. |
-| [components/modal_indexer.html](../../templates/components/modal_indexer.html) | Selector y formulario tracker. |
+| [components/modal_indexer.html](../../templates/components/modal_indexer.html) | Asistente de indexador: acceso e intervalo. |
+| [components/unionfansub_logo.html](../../templates/components/unionfansub_logo.html) | Logotipo de Unión Fansub con enlace a su web. |
 | [components/modal_info.html](../../templates/components/modal_info.html) | Diálogo de información de torrent. |
 | [components/modal_system.html](../../templates/components/modal_system.html) | Diálogos de configuración/sistema. |
 | [components/sonarr_add.html](../../templates/components/sonarr_add.html) | Confirmación de alta Sonarr. |
@@ -174,6 +179,7 @@ TVDB tiene CSS/JS propios y no modifica el renderer de la biblioteca torrent.
 | [views/indexers.html](../../templates/views/indexers.html) | Indexadores configurados. |
 | [views/library.html](../../templates/views/library.html) | Biblioteca y búsqueda de metadatos, tarjetas nativas. |
 | [views/login.html](../../templates/views/login.html) | Acceso. |
+| [views/recent.html](../../templates/views/recent.html) | Últimas subidas. |
 | [views/search.html](../../templates/views/search.html) | Búsqueda tracker. |
 | [views/series.html](../../templates/views/series.html) | Estantería de fichas torrent por serie. |
 | [views/setup.html](../../templates/views/setup.html) | Primer administrador. |
@@ -212,6 +218,7 @@ Inventario de sus archivos ejecutables y de datos:
 | [tests/indexers/test_unionfansub_parser.py](../../tests/indexers/test_unionfansub_parser.py) | Prueba/soporte unittest |
 | [tests/run_isolated.py](../../tests/run_isolated.py) | Entrada aislada de la suite |
 | [tests/test_artwork_m7.py](../../tests/test_artwork_m7.py) | Prueba/soporte unittest |
+| [tests/test_auth_setup.py](../../tests/test_auth_setup.py) | Prueba/soporte unittest |
 | [tests/test_barrido_sonarr.py](../../tests/test_barrido_sonarr.py) | Prueba/soporte unittest |
 | [tests/test_beta_polish.py](../../tests/test_beta_polish.py) | Prueba/soporte unittest |
 | [tests/test_canonical_publication.py](../../tests/test_canonical_publication.py) | Prueba/soporte unittest |
@@ -239,6 +246,7 @@ Inventario de sus archivos ejecutables y de datos:
 | [tests/test_identity_rediscovery.py](../../tests/test_identity_rediscovery.py) | Prueba/soporte unittest |
 | [tests/test_identity_runtime_m5.py](../../tests/test_identity_runtime_m5.py) | Prueba/soporte unittest |
 | [tests/test_image_proxy_contract.py](../../tests/test_image_proxy_contract.py) | Prueba/soporte unittest |
+| [tests/test_indexer_settings.py](../../tests/test_indexer_settings.py) | Prueba/soporte unittest |
 | [tests/test_logs_contract.py](../../tests/test_logs_contract.py) | Prueba/soporte unittest |
 | [tests/test_normalization_m5.py](../../tests/test_normalization_m5.py) | Prueba/soporte unittest |
 | [tests/test_phrase_search.py](../../tests/test_phrase_search.py) | Prueba/soporte unittest |
@@ -246,11 +254,14 @@ Inventario de sus archivos ejecutables y de datos:
 | [tests/test_progressive_ingestion.py](../../tests/test_progressive_ingestion.py) | Prueba/soporte unittest |
 | [tests/test_qbittorrent_contract.py](../../tests/test_qbittorrent_contract.py) | Prueba/soporte unittest |
 | [tests/test_query_search_feedback.py](../../tests/test_query_search_feedback.py) | Prueba/soporte unittest |
+| [tests/test_recent_uploads.py](../../tests/test_recent_uploads.py) | Prueba/soporte unittest |
+| [tests/test_recent_view.py](../../tests/test_recent_view.py) | Prueba/soporte unittest |
 | [tests/test_registration_rss.py](../../tests/test_registration_rss.py) | Prueba/soporte unittest |
 | [tests/test_release_refinement.py](../../tests/test_release_refinement.py) | Prueba/soporte unittest |
 | [tests/test_search_ingestion_m6.py](../../tests/test_search_ingestion_m6.py) | Prueba/soporte unittest |
 | [tests/test_search_m6.py](../../tests/test_search_m6.py) | Prueba/soporte unittest |
 | [tests/test_season_resolution.py](../../tests/test_season_resolution.py) | Prueba/soporte unittest |
+| [tests/test_secrets_hardening.py](../../tests/test_secrets_hardening.py) | Prueba/soporte unittest |
 | [tests/test_series_shelves_contract.py](../../tests/test_series_shelves_contract.py) | Prueba/soporte unittest |
 | [tests/test_settings_polish.py](../../tests/test_settings_polish.py) | Prueba/soporte unittest |
 | [tests/test_sonarr_catalog.py](../../tests/test_sonarr_catalog.py) | Prueba/soporte unittest |
@@ -260,6 +271,7 @@ Inventario de sus archivos ejecutables y de datos:
 | [tests/test_torrent_detail_view_contract.py](../../tests/test_torrent_detail_view_contract.py) | Prueba/soporte unittest |
 | [tests/test_torznab_contract.py](../../tests/test_torznab_contract.py) | Prueba/soporte unittest |
 | [tests/test_tracker_availability.py](../../tests/test_tracker_availability.py) | Prueba/soporte unittest |
+| [tests/test_tracker_priority.py](../../tests/test_tracker_priority.py) | Prueba/soporte unittest |
 | [tests/test_ui_rehydrate_contract.py](../../tests/test_ui_rehydrate_contract.py) | Prueba/soporte unittest |
 | [tests/test_update_build_contract.py](../../tests/test_update_build_contract.py) | Prueba/soporte unittest |
 | [tests/test_update_checker_contract.py](../../tests/test_update_checker_contract.py) | Prueba/soporte unittest |

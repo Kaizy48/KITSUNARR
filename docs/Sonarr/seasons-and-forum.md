@@ -360,21 +360,67 @@ temporada se marca «informativa» y cuyo título Torznab se rotula «no se publ
 
 Sonarr lee un `S00` suelto como **todos** los especiales de la serie, así que un
 especial solo se publica si se acredita su episodio concreto (`especial_con_episodio`,
-rango `covered_episode_start = end`). El worker determinista lo hace únicamente con
-coincidencias seguras de un especial de un solo vídeo:
+rango `covered_episode_start = end`) o, en un pack, su rango completo. El worker
+determinista lo hace únicamente con coincidencias seguras.
 
-- El archivo trae `S00Exx` y ese episodio existe en el catálogo S00.
-- La parte distintiva del título de un único episodio S00 de Sonarr aparece, con
-  límites de palabra, en el título de la ficha o en el nombre del vídeo. De ese título
-  se quitan el nombre de la serie o un alias y las palabras genéricas iniciales
-  (película, OVA, especial, artículos), y lo que queda debe tener al menos dos palabras
-  y ocho caracteres. Si coinciden varios, vale el más específico (el que contiene a los
+### Un solo vídeo (`special_episode`)
+
+- **Directa:** el archivo trae `S00Exx` y ese episodio existe en el catálogo S00.
+- **Por título:** la parte distintiva del título de un único episodio S00 de Sonarr
+  aparece, con límites de palabra, en el título de la ficha o en el nombre del vídeo.
+  De ese título se quitan el nombre de la serie o un alias y las palabras genéricas
+  iniciales (película, OVA, especial, artículos). Lo que queda debe tener al menos dos
+  palabras y ocho caracteres, y alguna que no sea un número ni «episodio», «parte»,
+  «vol» o similar. Si coinciden varios, vale el más específico (el que contiene a los
   demás).
+- **Por año y duración (`special_by_work`):** si ninguna vía anterior decide, el año
+  de la obra y la duración (`episode_minutes`) de un hilo del foro de una sola obra
+  se comparan con la fecha y la duración de los especiales de Sonarr (tabla
+  `special_runtime`, que se llena al sincronizar los episodios de la serie).
+  - Dos duraciones son la misma si difieren 3 minutos o un 15 % como mucho.
+  - Con un único especial en la serie basta el mismo año, si las duraciones conocidas
+    no se contradicen.
+  - Con varios, solo uno puede tener esa duración y un año igual o contiguo, y su año
+    debe ser exactamente el de la obra. Un especial sin fecha o sin duración bloquea,
+    porque no se puede descartar.
+  - Un resumen (recap, summary, digest, omnibus, resumen, pre-air) nunca se elige.
+  - Si hay varios títulos candidatos, el año y la duración solo deciden entre ellos.
+  - La misma evidencia asocia a su serie una película u OVA cuyo título empieza por el
+    nombre exacto de la serie (`CatalogService.prepare_series`).
 
-Si las dos vías discrepan, si hay varios candidatos o el pack tiene varios vídeos, la
-ficha queda en S00 **sin episodio**. Se conserva en caché y en la WebUI (sub-estantería
-«Sin episodio» de los especiales) pero Torznab no la publica. Numeraciones propias del fansub («OVA 2») no se traducen al
-número de Sonarr porque no son equivalentes.
+Si las vías discrepan o queda más de un candidato, la ficha queda en S00 **sin
+episodio**. Se conserva en caché y en la WebUI (sub-estantería «Sin episodio» de los
+especiales), pero Torznab no la publica. Los torrents de un mismo hilo no heredan el
+especial unos de otros. Una película con un vídeo extra en el mismo torrent sigue sin
+episodio.
+
+### Packs de especiales (`special_pack`)
+
+Un pack de dos o más vídeos se publica con su rango (`S00E01-E09`) si cada vídeo
+identifica por sí solo su episodio con el nombre del archivo (no con el título de la
+ficha), sin repetidos ni huecos: un rango con huecos anunciaría a Sonarr episodios que
+no están. Numeraciones propias del fansub («OVA 2», «SPnn») no se traducen al número
+de Sonarr porque no son equivalentes; esos packs se pueden fijar a mano con el editor
+([elección manual](identification.md#normalización-y-propiedad-manual)).
+
+## Torrents de varias temporadas
+
+`season_spans` describe, al leer, las temporadas normales que cubre un torrent que
+cruza varias: `[(temporada, inicio, fin)]`.
+
+- Cada vídeo regular da su episodio por `SxxEyy` o, si ninguno lo trae, por el número
+  absoluto de Sonarr. En ese caso el título debe ser el de la serie (con un arco o
+  rango como mucho) y coincidir con el rango declarado.
+- Una numeración desde 1 que también cabría en una sola temporada no decide.
+- Sin repetidos ni huecos dentro de cada temporada y sin saltarse ninguna intermedia.
+
+`presentation.attach_season_spans` lo añade como `season_spans` (lista de `{season,
+start, end, full}`) solo a fichas vinculadas, sin temporada y no fijadas a mano, en
+`/api/ui/cache/series/{tvdb_id}` y `/api/ui/cache/torrent/{guid}`. No se guarda, no
+acredita temporada ni cambia Torznab: la ficha sigue sin temporada publicada.
+
+Un arco con rango declarado (`Arco 05 [052-064]`) sin lista de archivos se abstiene:
+no hay vídeos con los que contrastar el rango.
 
 ## Pruebas y fuentes
 

@@ -67,7 +67,7 @@ def save_mode(engine, mode):
 # ------------------------------------------------------------
 # Construye candidatos desde DB, nunca desde URL del usuario. Torrent exige
 # identidad ready y maestro acreditado para arte Sonarr; -1 usa general, S00
-# específico. Serie sin torrent usa hasta32 pósters vinculados ordenados por GUID
+# específico. Serie sin torrent usa hasta 32 pósters vinculados ordenados por GUID
 # y el primero válido. Sonarr específico antes de general, nunca una temporada
 # ajena. Solo utiliza referencias Sonarr/tracker acreditadas por el snapshot.
 # Una ficha que no está en la biblioteca usa la portada guardada en las últimas subidas.
@@ -151,7 +151,7 @@ class ArtworkResolver:
         self.tracker_fetch = tracker_fetch
 
     # ------------------------------------------------------------
-    # Resuelve una imagen bajo deadline30s y fallback por fallo real. Revalida
+    # Resuelve una imagen bajo deadline 30s y fallback por fallo real. Revalida
     # el plan tras I/O contra borrado/desvínculo/configuración. Claves incluyen
     # fuente y huella de credencial para no mezclar instancias. Devuelve
     # (Image, provider, específica, modo) o None/logo; no guarda fallback como

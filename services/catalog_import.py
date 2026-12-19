@@ -285,7 +285,8 @@ class CatalogImportJobs:
     # ------------------------------------------------------------
     # Tres fases ordenadas sin transacción durante HTTP. Rehydrate completo solo
     # GUIDs del archivo (también existentes conservados); omitido/error no es
-    # éxito, un parcial (raspada con avisos, ya reintentada) sí. Checker después para usar datos recién raspados; revisa TODOS.
+    # éxito, un parcial (raspada con avisos, ya reintentada) sí. Checker después
+    # para usar datos recién raspados; revisa TODOS.
     # Fallo conserva restauración confirmada, nunca la anuncia como finalizada.
     # Cancelar drena DB, libera reserva y deja terminal; reinicio requiere reimportar.
     # ------------------------------------------------------------

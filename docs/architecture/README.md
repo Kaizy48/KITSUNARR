@@ -23,9 +23,10 @@ no hay un proceso de compilación JavaScript para servir la interfaz.
 2. `main.lifespan` llama a `create_db_and_tables()`, crea configuración y API key
    local si faltan. Sin administrador se ofrece Setup.
 3. Construye `SonarrCatalog`, `CatalogTasks`, `SearchJobs`, `IdentityAI`,
-   `IdentityRunner`, `ArtworkResolver`, `HealthState` y `CatalogImportJobs` en
-   `app.state`. Las acciones de identidad tienen supervisor propio.
-4. Inicia sondas de conexión, `ForumDiscovery` y worker de identidad/normalización.
+   `IdentityRunner`, `ArtworkResolver`, `HealthState`, `CatalogImportJobs` y
+   `RecentUploads` en `app.state`. Las acciones de identidad tienen supervisor propio.
+4. Inicia sondas de conexión, `ForumDiscovery`, las últimas subidas y el worker de
+   identidad/normalización.
    Construir catálogo y arte no descarga la biblioteca completa.
 5. FastAPI atiende peticiones bajo el middleware de seguridad.
 
@@ -41,6 +42,7 @@ muestra una vez cada declaración y no cambia su registro.
 | Catálogo | `CatalogTasks` | Referencia hasta terminar, deduplicación por clave y admisión acotada. |
 | Identidad/inferencia | `IdentityRunner` y supervisor propio | Procesamiento exclusivo; lotes y acciones explícitas mantienen su ámbito. |
 | Descubrimiento de foro | `ForumDiscovery` | Cola de 16 y consumidor único; no crawler recursivo. |
+| Últimas subidas | `RecentUploads` | Una tarea de calendario; también lanza las búsquedas completas pendientes. Se cierra la primera, porque usa el runner compartido. |
 | Rehidratación | `api/ui/torrents.py` | Un activo y un resultado terminal, sin historial creciente. |
 | Importación | `CatalogImportJobs` | Un trabajo y último resultado; cierre cancela/espera la tarea poseída. |
 | Sondas | Tarea `run_checks` del lifespan | Cancelada y esperada al apagar. |

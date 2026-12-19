@@ -47,7 +47,7 @@ class SeasonResolution:
 # ------------------------------------------------------------
 # Reconoce SOLO listas observadas no vacías de audio y auxiliares conocidos.
 # Ausencia, lista corrupta, archivos comprimidos/desconocidos o cualquier vídeo
-# conservan elegibilidad: no prueban audio-only. Puro, máximo5000rutas; no abre
+# conservan elegibilidad: no prueban audio-only. Puro, máximo 5000 rutas; no abre
 # archivos ni elimina identidad/temporada descriptiva de la biblioteca.
 # La usan: audio_only_snapshot y resolve_season.
 # ------------------------------------------------------------
@@ -151,7 +151,7 @@ def official_season(number, known, episodes):
 # Compara alias completo con título sin prefijo generado; preserva símbolos de
 # secuela∬/∽ que title_key elimina. No recorta palabras ni acepta un alias base
 # como prueba de S02. Devuelve ámbitos oficiales acreditables, sin red/estado.
-# Variantes Season2/2ndSeason coinciden solo con marcador explícito equivalente
+# Variantes Season 2/2ndSeason coinciden solo con marcador explícito equivalente
 # y raíz exacta; nunca se usa el alias base para inferir número.
 # ------------------------------------------------------------
 def alias_seasons(title, aliases, known, episodes):

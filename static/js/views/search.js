@@ -183,7 +183,7 @@ function rememberInteractiveSearch(query, rows) {
 }
 
 /*
- * Restaura consulta y relee GUIDs guardados en lotes200 desde SQLite mediante
+ * Restaura consulta y relee GUIDs guardados en lotes 200 desde SQLite mediante
  * endpoint local sin tracker/qB/IA. Acepta formato antiguo de objetos. Omite
  * borrados y publica solo al completar; revisión evita pisar búsquedas nuevas.
  * Error de red no reutiliza nombres obsoletos como si fueran actuales. No polling

@@ -32,7 +32,9 @@ class IndexerForm(BaseModel):
     # ------------------------------------------------------------
     # Quita los espacios y saltos de línea de los extremos de la cookie y del
     # usuario, que suelen colarse al copiar y pegar: así una cookie en blanco
-    # cuenta como vacía. La contraseña se respeta tal cual.
+    # cuenta como vacía. La contraseña se respeta tal cual. Recibe el valor del
+    # campo y devuelve el recortado; valores no textuales pasan sin cambios. Pydantic
+    # lo aplica al validar el formulario, antes de save_indexer.
     # ------------------------------------------------------------
     @field_validator('cookie_string', 'username')
     @classmethod

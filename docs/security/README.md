@@ -5,10 +5,16 @@
 `main.security_middleware` protege la WebUI con JWT HS256 en cookie
 `kitsunarr_session`; Torznab usa API key y la descarga admite API key o cookie.
 Setup/Login y estáticos tienen tratamiento público explícito. Argon2 guarda la
-contraseña del administrador, no su texto original.
+contraseña del administrador, no su texto original. El alta del primer
+administrador exige en el servidor un usuario con algún carácter visible y una
+contraseña de 6 caracteres o más.
 
-La sesión dura siete días. Logout borra la cookie del navegador; no hay lista de
-revocación de JWT emitidos. La cookie actual usa `HttpOnly` y `SameSite=Lax`; no
+El token lleva el usuario (`sub`) y una huella de la contraseña (`pwd`: HMAC-SHA256
+del hash Argon2 con la clave maestra). `session_matches` solo lo acepta si ambos
+coinciden con el administrador guardado, así que un cambio del usuario o de la
+contraseña en la base anula las sesiones emitidas antes, y también las de versiones
+cuyo token no lleva esos datos. La sesión dura siete días. Logout borra la cookie del
+navegador; no hay lista de revocación de un JWT concreto. La cookie actual usa `HttpOnly` y `SameSite=Lax`; no
 activa `Secure` expresamente. La seguridad de red/TLS debe resolverla el despliegue.
 
 `POST /api/ui/system/restart` requiere una sesión válida. Tras responder, pide
@@ -18,7 +24,10 @@ La política de reinicio del supervisor se encarga de volver a arrancar el servi
 ## Secretos y copias
 
 `core/app/encrypt.py` carga/crea `secrets.xml` y un Fernet usado para credenciales.
-La misma clave participa en firma de sesión; debe respaldarse con la DB y no
+`secrets.xml` se crea con permisos 0600, y su carpeta con 0700 cuando la crea
+KITSUNARR. Un `secrets.xml` existente con permisos para otros usuarios pasa a 0600
+al arrancar; si el sistema de archivos no lo permite, se sigue sin cambios. La
+misma clave participa en firma de sesión; debe respaldarse con la DB y no
 publicarse. `decrypt_secret` conserva compatibilidad devolviendo el valor original
 si no descifra: no demuestra que una clave maestra equivocada sea recuperable.
 
@@ -62,6 +71,10 @@ través de Sonarr y enlaza al proveedor. Véanse
   al modal. Otras vistas escapan texto remoto en su contexto HTML/XML.
 - Errores HTTP/proveedor se traducen a códigos locales; no publicar respuestas
   completas, cabeceras privadas, prompts ni URLs autenticadas.
+- Las peticiones al tracker no suman visitas (`hit`) y solo llevan `Referer` en el
+  inicio de sesión y la descarga del `.torrent`. Las imágenes se piden sin él.
+- El aviso del tracker de qBittorrent muestra su mensaje sin enlaces ni claves
+  largas: la URL de anuncio lleva el passkey.
 
 ## Logs y exposición
 

@@ -72,7 +72,7 @@ def read_catalog(engine, tvdb_id=None, *, offset=0, limit=100, episodes=False):
 # ------------------------------------------------------------
 # Biblioteca WebUI: página y total consistentes en lectura local, título/alias/ID
 # filtrados con parámetros y comodines escapados. No hace red ni importa series;
-# proyecta solo metadatos ligeros, sin URLs remotas ni credenciales. Máximo200.
+# proyecta solo metadatos ligeros, sin URLs remotas ni credenciales. Máximo 200.
 # Una tarjeta por maestro acreditado con vínculo listo. Dos agregados acotados
 # por página añaden temporadas/vínculos sin N+1 ni datos sensibles.
 # ------------------------------------------------------------

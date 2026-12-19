@@ -168,11 +168,11 @@ class IdentityRunner:
     # ------------------------------------------------------------
     # Biblioteca Sonarr + recomendaciones aditivas, sin lookup ni maestros previos.
     # Limpia títulos y fansub para descubrir y comparar sin confundir sus números.
-    # Reúne todos los recomendados elegibles y5extras, compara globalmente todos
+    # Reúne todos los recomendados elegibles y 5 extras, compara globalmente todos
     # los prefijos/IDs con traza por GUID, penalizando recortes respecto al completo.
     # IA habilitada elige siempre, recibe variantes en un solo prompt; null no se
     # sustituye por el comparador. Sin IA usa >=80% sin empates/prefijos genéricos.
-    # Hasta5+recomendados selecciones (una por ID), repite tras descarte del elegido;
+    # Hasta 5+recomendados selecciones (una por ID), repite tras descarte del elegido;
     # falta de elección termina inmediatamente. Red/auth conserva hipótesis.
     # Preview no persiste maestro/pool. Los datos de la elección se devuelven
     # preparados y el escritor del vínculo decide si puede materializarlos.
@@ -187,7 +187,8 @@ class IdentityRunner:
     # Sin elección determinista, un subtítulo bajo un padre exacto puede
     # contrastarse contra S00 de Sonarr, por título o por año y duración del hilo. Solo
     # una coincidencia de padre acredita;
-    # no añade temporadas ni mezcla SteinsGate0 con SteinsGate.
+    # no añade temporadas ni mezcla una serie con otra que solo añade una cifra
+    # pegada al título (`Título0` frente a `Título`).
     # Si el título no encaja con nadie (no por empate), un nombre alternativo puede
     # acreditar identidad con coincidencia EXACTA (_identity_from_name): primero el
     # «Título original» del hilo del foro y después el nombre común de los vídeos.

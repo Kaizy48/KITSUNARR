@@ -28,19 +28,23 @@ router = APIRouter(prefix='/api/ui/recent', tags=['UI recent uploads'])
 # escritor de la biblioteca para construir una ficha sin guardarla. La usa _preview.
 # ------------------------------------------------------------
 class _NoDatabase:
-    # Ninguna fila existe.
+    # Recibe modelo y clave como Session.get y devuelve None: ninguna fila existe.
+    # Sin efectos. La llama upsert_search_snapshot desde _preview.
     def get(self, *args):
         return None
 
-    # No guarda la fila añadida.
+    # Recibe la fila que construye el escritor y la descarta; no devuelve nada.
+    # La llama upsert_search_snapshot desde _preview.
     def add(self, row):
         pass
 
-    # No hay nada que borrar ni cambiar.
+    # Recibe una sentencia de borrado o actualización y no la ejecuta: no hay filas.
+    # La llama upsert_search_snapshot desde _preview.
     def execute(self, query):
         pass
 
-    # No hay nada que enviar.
+    # Sin entradas ni salida: no hay cambios pendientes que enviar. La llama
+    # upsert_search_snapshot desde _preview.
     def flush(self):
         pass
 
@@ -133,7 +137,9 @@ async def _read(request, guid):
 
 
 # ------------------------------------------------------------
-# Últimas subidas guardadas y estado de su consulta, sin ninguna petición al tracker.
+# GET de la WebUI: últimas subidas guardadas y estado de su consulta, sin ninguna
+# petición al tracker. Devuelve {success, feeds, torrents} sin caché del navegador.
+# Depende de _recent (feed_status y _card) por database_call. La usa recent.js.
 # ------------------------------------------------------------
 @router.get('')
 async def recent_uploads(response: Response):
@@ -143,8 +149,11 @@ async def recent_uploads(response: Response):
 
 
 # ------------------------------------------------------------
-# Página anterior del listado (1 es la siguiente a las últimas subidas): una petición al
-# tracker, solo cuando el usuario la pide. Las fichas sin leer salen con su título.
+# GET de una página anterior del listado (1 es la siguiente a las últimas subidas):
+# una petición al tracker, solo cuando la WebUI la pide. Devuelve {success, torrents,
+# more} o {success: False, error}. Las fichas sin leer salen con su título. Depende
+# de RecentUploads.older (con _tracker) y _older. La usa recent.js con el botón
+# «Cargar subidas anteriores».
 # ------------------------------------------------------------
 @router.get('/page/{number}')
 async def older_uploads(request: Request, response: Response, number: int = Path(ge=1, le=MAX_PAGE)):
@@ -158,8 +167,10 @@ async def older_uploads(request: Request, response: Response, number: int = Path
 
 
 # ------------------------------------------------------------
-# Ficha completa para la vista previa. Si ya está en la biblioteca devuelve solo
-# `in_library` para que la página abra la ficha guardada. Puede leer el tracker una vez.
+# GET de la ficha completa para la vista previa. Si ya está en la biblioteca devuelve
+# solo `in_library` para que la página abra la ficha guardada; si no, la ficha
+# proyectada o {success: False, error}. Puede leer el tracker una vez. Depende de
+# _in_library, _read y _preview. La usa tracker_torrent.js en modo vista previa.
 # ------------------------------------------------------------
 @router.get('/torrent/{guid}')
 async def recent_detail(request: Request, response: Response, guid: str = Path(min_length=1, max_length=200)):

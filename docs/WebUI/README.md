@@ -6,7 +6,17 @@ Markdown de avisos de versión se renderiza con sanitización local.
 
 ## Pantallas
 
-- Indexadores: configuración, sesión y prueba del tracker.
+- Indexadores: asistente único de alta y edición (acceso por usuario/contraseña o
+  cookie e intervalo de las últimas subidas, de 4 a 24 h), prueba del tracker y
+  logotipo con enlace a su web. El asistente avisa de que un intervalo corto genera
+  más peticiones al tracker. Cambiar solo el intervalo no pide credenciales.
+- Últimas subidas (`/recent`): las 25 fichas guardadas por la última consulta, de la
+  más nueva a la más antigua, sin pedir nada al tracker. «Cargar subidas anteriores»
+  pide páginas anteriores del listado. Una ficha de la biblioteca abre su ficha normal; una ajena
+  abre la vista previa (`/recent/torrent/{guid}`), la misma página de ficha sin
+  editar, IA, borrado ni cliente, con «Guardar en la biblioteca» y «Volver a Últimas
+  subidas». Las tarjetas ajenas a la biblioteca llevan un icono de nube («No está en
+  tu biblioteca») en lugar de los iconos del worker.
 - Búsqueda tracker: texto literal, prefiltro y filtros compartidos con biblioteca.
 - Biblioteca Fichas Torrent: pósters, filtros desplegables, rehidratación e
   importación/exportación con seguimiento visual.
@@ -24,6 +34,10 @@ completa» y «Parte 1 · E01–E12», «Parte 2 · E13–E24»…, numeradas po
 La estantería de especiales se divide igual en «Con episodio» (S00Exx, publicables) y «Sin
 episodio» (no se publican). El audio externo va en su propia estantería, «Audio externo»,
 porque Sonarr nunca lo recibe; la temporada que muestra su tarjeta es solo informativa.
+Un torrent que cruza temporadas (`season_spans`) aparece en la estantería de cada
+temporada que cubre, dentro de su tramo y con la insignia «Varias temporadas»; el
+filtro de temporada también lo muestra, y seleccionar o borrar una de sus copias actúa
+sobre la ficha una sola vez. El detalle del torrent lista las temporadas cubiertas.
 Las herramientas de episodios/metadatos se reservan al detalle de la biblioteca.
 No existen páginas reservadas de proveedores adicionales ni controles del cliente
 TVDB directo. Las rutas históricas de páginas TVDB redirigen a las bibliotecas
@@ -100,9 +114,10 @@ diálogo. El detalle guardado también permite retirar la serie con ese aviso,
 incluso antes de que tenga vínculos para aparecer en la galería. La selección
 individual por GUID conserva su acción de borrado.
 
-## Entrega de estilos y scripts de TVDB
+## Entrega de estilos y scripts
 
-Las páginas de metadatos cargan CSS/JS propios con `?v=` y una huella del archivo.
+Todas las plantillas cargan sus CSS/JS con `?v=` y una huella del archivo
+(`asset_version`); un test lo exige para cada recurso de plantilla.
 `core/app/web_assets.py` valida que se trate de un CSS/JS bajo `static`, comprueba
 mtime/tamaño y conserva como máximo 128 huellas pequeñas. Un cambio de contenido
 genera una URL distinta, evitando mezclar HTML nuevo con CSS/JS antiguos en caché.
@@ -129,6 +144,17 @@ y [tablas accesibles](https://developer.mozilla.org/en-US/docs/Web/HTML/Referenc
 También [container queries](https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Containment/Container_queries)
 y [versionado de recursos en caché](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching#cache_busting).
 
+## Cabecera: RSS y tamaño de los pósters
+
+El icono RSS de la cabecera resume las últimas subidas de cada indexador
+(`recent_feeds` de `/api/ui/system/health`): verde si la última consulta fue bien,
+naranja si falló y gris sin datos. Su texto emergente lleva el intervalo, la última y
+la próxima consulta, y pulsarlo abre `/recent`.
+
+Los botones de tamaño (pequeño, normal, grande) ajustan las columnas de pósters, con
+un ancho mínimo por tamaño para que no se estrechen en pantallas pequeñas. El botón
+activo se marca (`aria-pressed`) y la preferencia se recuerda en el navegador.
+
 ## Notificaciones y actualizaciones
 
 El triángulo superior siempre permanece visible: rojo para requisitos esenciales,
@@ -154,7 +180,13 @@ con la misma función que usa el RSS. Los nombres legibles de subtítulos siguen
 presentes en las etiquetas, filtros y datos del tracker. Los marcadores que
 aparecen en el título sirven para [Custom Formats en Sonarr](../search/torznab.md#subtítulos-para-custom-formats).
 
+El editor de la ficha permite elegir el primer y el último episodio de la temporada
+en dos desplegables con número y título de Sonarr. Elegir el inicio ajusta el fin si
+quedaría antes, y al revés; vaciar uno vacía los dos.
+
 `Mandar al cliente` y `Descargar .torrent` conservan el cálculo de hash y telemetría.
+La telemetría se consulta cada 5 s; si el torrent está en marcha y ningún tracker
+funciona, la ficha muestra el aviso del tracker con su mensaje saneado.
 Los audios externos reconocidos se conservan como fichas descriptivas, pero no se
 publican como packs de vídeo en Torznab.
 

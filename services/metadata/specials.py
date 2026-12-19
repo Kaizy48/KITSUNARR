@@ -8,7 +8,7 @@ from services.metadata.identity import identity_title, title_key
 
 # ------------------------------------------------------------
 # Extrae subtítulo solo tras un prefijo exacto de nombre/alias del padre. No
-# consulta ni asigna identidad. Un sufijo numérico aislado (SteinsGate0) no es
+# consulta ni asigna identidad. Un sufijo numérico aislado (`Título0`) no es
 # especial y devuelve None. Nombres limitados por contratos del catálogo.
 # ------------------------------------------------------------
 def special_subtitle(title, names):
@@ -26,7 +26,7 @@ def special_subtitle(title, names):
 
 # ------------------------------------------------------------
 # Contrasta subtítulo dentro de UN padre contra sus episodios S00, sin mezclar
-# franquicias. Conserva cifras y exige exactitud o fragmento distintivo≥3palabras
+# franquicias. Conserva cifras y exige exactitud o fragmento distintivo≥3 palabras
 # que cubra≥80%del título del episodio. Tolera Bond/Bonds y artículos. Un Movie
 # genérico solo coincide exactamente dentro del padre. Devuelve números S00;
 # coincidencias múltiples se conservan como evidencia, nunca eligen un episodio.

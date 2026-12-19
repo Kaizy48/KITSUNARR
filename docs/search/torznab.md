@@ -38,7 +38,7 @@ parámetros con valores contradictorios. El texto se limita a 500 caracteres.
 | `t=search&q=Nombre S02E05` o `q=Nombre S2 5` | Igual: la base «Nombre» se resuelve en la biblioteca y se lee su caché. |
 | `season=0&ep=1` | Especial S00E01; no confundir con temporada desconocida -1. |
 | `season=2024&ep=02/29` | Fecha daily válida; no compara con publicación del torrent. |
-| Sin texto ni ID | Browse/RSS de primera página, sin necesitar Sonarr. |
+| Sin texto ni ID | RSS desde la caché (`_sonarr_feed`), sin consultar el tracker. |
 
 ### Episodios sueltos
 
@@ -56,7 +56,11 @@ episodio como siempre. Para que una serie sin caché también tenga resultados, 
 primera petición de episodio de una serie sin búsqueda en las últimas
 `SERIES_REFRESH_SECONDS` (6 h) lanza en el supervisor una única búsqueda de la serie
 completa (`tvsearch` con `tvdbid` y sin temporada; comparte trabajo con una búsqueda
-de temporada real). Mientras esa búsqueda trabaja:
+de temporada real). La última búsqueda completa se guarda en `series_search`, así
+que un reinicio no la repite; una que no pudo terminar se reintenta tras
+`COMPLETE_RETRY_SECONDS` (1 h). Si el catálogo está ocupado, el reconocimiento de la
+serie de un episodio se reintenta brevemente en lugar de tratar el texto como un
+título y consultar el tracker. Mientras esa búsqueda trabaja:
 
 - cada respuesta desde la caché espera hasta `EPISODE_HOLD_SECONDS` (5 s), o menos si
   termina antes, y se marca como parcial; Sonarr pregunta en serie, así que la espera
@@ -117,8 +121,10 @@ incluso tras errores/cancelaciones:
 browse, details, filelist/AJAX y foro (incluido redirect validado).
 No afecta al parser ni al proxy de descarga del metainfo o de imágenes.
 
-Un lock, un reloj y un máximo de 32 solicitudes admitidas por proceso; saturación
-produce HTTPError local, no más tráfico. Esperar consume el deadline del caller;
+Una cola por prioridad (Sonarr, fondo, WebUI), un reloj y un máximo de 32
+solicitudes en espera por proceso (64 para Sonarr); saturación produce HTTPError
+local, no más tráfico. Las búsquedas de Sonarr se marcan con `sonarr_work()` y las
+demás tareas ceden entre fichas ([indexadores](../indexers/README.md#prioridad-de-sonarr)). Esperar consume el deadline del caller;
 cancelar libera el slot sin abandonar una tarea. HTTP 429, y 503 con Retry-After,
 aplican cooldown compartido de 1–60 s mediante Retry-After numérico (en 429, 30 s
 si falta o no es numérico), sin retry inmediato. Un 503 sin cabecera solo deja la
@@ -223,7 +229,7 @@ por fecha de emisión explícita en el release.
 - Unión Fansub procesa cada página: prefiltro, caché/details y entrega antes de
   pedir la siguiente. Recorre el paginador hasta su final o hasta el plazo operativo,
   sin corte en veinte páginas ni mil resultados. Páginas sin coincidencias siguen
-  si anuncian continuación. Browse/RSS sin consulta conserva solo primera página.
+  si anuncian continuación.
 - El paginador considera enlaces del propio `browse.php` (absolutos, relativos o
   query), nunca paginación de foros u otros hosts. Los GET siguen usando el pacing
   compartido (0,5 s por defecto), incluidos los de aliases y páginas posteriores.
@@ -240,8 +246,11 @@ por fecha de emisión explícita en el release.
 - Con el tracker caído (`core/app/indexers/availability.py`) una búsqueda por ID
   TVDB añade las fichas ya identificadas de esa serie que estén en caché y
   responde como parcial; temporada, episodio y tamaño se filtran igual que en
-  una búsqueda normal. Sin fichas en caché, o en búsquedas de texto y RSS, se
-  mantiene el error 503 para que Sonarr sepa que la búsqueda falló.
+  una búsqueda normal. Sin fichas en caché, o en búsquedas de texto, se mantiene
+  el error 503 para que Sonarr sepa que la búsqueda falló. El RSS se sirve desde la
+  caché y no depende del tracker.
+- Una respuesta parcial a una búsqueda por ID anota la temporada pedida para
+  ofrecerla por RSS durante un día ([entregas tardías](registration-rss.md#búsquedas-completas-y-entregas-tardías)).
 - Si aún no hay fichas al vencer la espera HTTP se devuelve vacío **parcial**,
   manteniendo el productor. Un fallo total ya confirmado devuelve error 503 en
   Torznab y `success=false` en la WebUI. Saturación tiene mensaje específico.
@@ -298,10 +307,9 @@ automáticamente tras reiniciar. Un proceso/event loop, sin cola distribuida.
 ### Lectura actual y restauración WebUI
 
 El feed sin nombre ni TVDB utilizado por validación Arr y RSS periódico responde
-al primer commit publicable, con 1 s de gracia para agrupar caché rápida y máximo 25 s
-de espera. No espera terminar todas las fichas de la primera página. El productor
-continúa bajo el supervisor; texto/ID conservan 90 s. Vacío/fallo/cancelación no
-inventan releases. Contrato en [Validación RSS](registration-rss.md).
+desde la base de datos, sin productor ni tracker: novedades de la biblioteca con
+todas las versiones que compiten con ellas, o una única entrada informativa no
+descargable. Contrato en [Validación RSS](registration-rss.md).
 
 El supervisor conserva GUIDs, nunca títulos publicables. `_refresh_torznab_results`
 y `_refresh_interactive_search_results` abren sesiones nuevas después del raspado

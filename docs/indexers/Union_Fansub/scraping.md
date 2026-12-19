@@ -56,10 +56,23 @@ vacío/de prueba utiliza salida efímera: [validación/RSS](../../search/registr
 
 ## Detalles y snapshot
 
-`details.php` debe contener una ficha reconocible; login o HTTP 200 genérico no
-son un resultado válido. El listado de archivos puede requerir AJAX; primer post
-del foro y capturas aportan observaciones opcionales. Todas esas páginas comparten
-pacing.
+`details.php?id=<id>` debe contener una ficha reconocible; login o HTTP 200
+genérico no son un resultado válido. La ficha se pide sin el parámetro `hit`, que
+sumaría una visita al contador público del torrent. Primer post del foro y capturas
+aportan observaciones opcionales. Todas esas páginas comparten pacing.
+
+Lista de archivos, por orden:
+
+1. La que trae la propia ficha (`#cfilelist`).
+2. La del primer post del hilo del foro, que ya se lee para la portada
+   (`_parse_forum_file_lists`). Con un torrent en el hilo, toda la tabla es suya; con
+   varios, cada cabecera abre el bloque del torrent cuyo enlace tiene ese mismo texto.
+   Un texto ambiguo, repetido o sin enlace no se asigna, y más de 5000 archivos
+   descartan la lista. Solo se acepta si su recuento coincide con el que anuncia la
+   ficha (`_forum_file_entries`).
+3. `filelist.php` por AJAX, como reserva.
+
+Los tamaños con separador de miles (`1.234,5 MiB`) se leen como un único número.
 
 | Observación | Persistencia/uso |
 | --- | --- |

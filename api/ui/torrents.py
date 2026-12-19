@@ -717,7 +717,7 @@ class CachedSearchForm(BaseModel):
 
 
 # ------------------------------------------------------------
-# Relee hasta200GUIDs al restaurar una búsqueda guardada en navegador. Solo SQL
+# Relee hasta 200 GUIDs al restaurar una búsqueda guardada en navegador. Solo SQL
 # mediante lector compartido, sin tracker/qB/IA ni nuevos jobs. Omite borrados,
 # deduplica IDs y devuelve DTOs actuales sin enlaces secretos; no guarda estado.
 # Body validado por CachedSearchForm; errores SQL siguen al handler global.
@@ -819,8 +819,8 @@ async def _run_interactive_search(context, active_indexers, base_url, emit, dead
 # retener conexiones SQLite y usa transacciones cortas por ficha obtenida;
 # aísla errores de red/parser/DB por proveedor en logs, despierta el worker y
 # depende del manager, credenciales cifradas y _persist_interactive_search_results.
-# Comparte prefiltro con Torznab, pero permite hasta15min para trabajo interactivo;
-# no está sujeta al presupuesto90s de Arr. No pagina la vista legacy pero
+# Comparte prefiltro con Torznab, pero permite hasta 15 min para trabajo interactivo;
+# no está sujeta al presupuesto 90s de Arr. No pagina la vista legacy pero
 # recorre todas las páginas/aliases permitidas por el plazo operativo. Informa
 # fallos/parcial sin exponer cuerpos; DTOs completos solo en lectura de respuesta.
 # SearchJobs conserva trabajo tras desconexión/plazo HTTP; lifespan cancela y

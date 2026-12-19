@@ -42,7 +42,7 @@
         const date = new Date(`${value}T00:00:00Z`);
         return Number.isNaN(date.getTime()) ? String(value) : new Intl.DateTimeFormat('es-ES', {day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC'}).format(date);
     }
-    /* Limita la lectura inicial de sinopsis largas a1000caracteres; expansión
+    /* Limita la lectura inicial de sinopsis largas a 1000 caracteres; expansión
        local accesible conserva todo el texto, sin consultas ni HTML remoto. */
     function renderOverview() {
         const shortened = overview.length > 1000 && !overviewExpanded;
@@ -71,7 +71,7 @@
         else date.textContent = '—';
         row.append(code, title, date); return row;
     }
-    /* Dibuja hasta25episodios de una temporada abierta; navegar no hace HTTP.
+    /* Dibuja hasta 25 episodios de una temporada abierta; navegar no hace HTTP.
        La paginación es por temporada y restaura foco al botón tras cambiar DOM.
        Entrada grupo local, sin conservar tablas de otras temporadas cerradas. */
     function renderSeason(group, focusDirection) {
@@ -117,7 +117,7 @@
         }
         renderSeason(group);
     }
-    /* Reagrupa DTO validado en hasta1ktemporadas/20kepisodios. Preserva temporada
+    /* Reagrupa DTO validado en hasta 1k temporadas/20k episodios. Preserva temporada
        abierta y página al refrescar; por defecto abre la primera regular, luego
        especiales. Genera solo resúmenes y una tabla, sin pósters de temporadas. */
     function renderSeasons(episodes, seasonRows) {

@@ -50,11 +50,11 @@ def _contains_name(wanted, available):
 # asimétrica tolera erratas >=70% en palabras >=4 letras; exige además 70% del
 # peso Y de palabras significativas. Compartir solo «girlfriend» no valida
 # «Rent a girlfriend». Consultas <=3/números exigen igualdad; candidato mínimo
-# de3letras permite una omisión como Rent/Rnt. Cada ocurrencia remota
+# de 3 letras permite una omisión como Rent/Rnt. Cada ocurrencia remota
 # se usa una vez. Depende de tokens/_contains_name/SequenceMatcher, no de Sonarr,
 # SQL ni red; devuelve (aceptado, score), nunca acredita identidad. RSS pasa;
 # entradas inválidas fallan cerradas. El umbral de identidad posterior no cambia.
-# Un sufijo interno que omite >=3letras iniciales no acredita por sí solo una
+# Un sufijo interno que omite >=3 letras iniciales no acredita por sí solo una
 # palabra compuesta (RentAGirlfriend/Girlfriend), con igual regla en cualquier caja.
 # ------------------------------------------------------------
 def _single_name_match(query, title):
@@ -90,8 +90,8 @@ def _single_name_match(query, title):
 
 
 # ------------------------------------------------------------
-# Aplica el MISMO comparador70% a consulta y todos los aliases de la misma serie
-# Sonarr. Conserva la mejor puntuación, devuelve100% si algún nombre está contenido
+# Aplica el MISMO comparador 70% a consulta y todos los aliases de la misma serie
+# Sonarr. Conserva la mejor puntuación, devuelve 100% si algún nombre está contenido
 # y omite vacíos/invalidos para no activar RSS accidentalmente. Interactiva no
 # aporta aliases. Sin I/O/cachés: usa _single_name_match y no acredita identidad.
 # ------------------------------------------------------------

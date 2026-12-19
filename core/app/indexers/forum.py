@@ -50,7 +50,7 @@ def declared_minutes(text):
 # ------------------------------------------------------------
 # Lee SOLO primer post de soup ya validado. Exige que su bloque torrent incluya
 # el GUID solicitado antes de capturar portada/relaciones; ayudas/replies quedan
-# fuera. Devuelve metadata remota acotada (100aristas/20torrents) o None, sin SQL,
+# fuera. Devuelve metadata remota acotada (100 aristas/20 torrents) o None, sin SQL,
 # HTTP/estado global ni inferencia TVDB/temporada. Titulares y destinos se sanean.
 # Sin GUID solo descubre IDs del primer post para visitas de relaciones; la
 # ficha deberá verificarse posteriormente con details antes de persistirla.

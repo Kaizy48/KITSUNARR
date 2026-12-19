@@ -92,7 +92,8 @@ async def login(data: LoginForm, response: Response):
 # ------------------------------------------------------------
 # Devuelve JSON con destino login y orden de borrar la cookie kitsunarr_session,
 # registrando el cierre de sesión. No modifica la contraseña ni la DB; los
-# tokens emitidos caducan a los siete días o al cambiar la contraseña.
+# tokens emitidos caducan a los siete días o si cambian el usuario o la contraseña
+# guardados (session_matches). La usa el botón «Cerrar sesión» de la WebUI.
 # ------------------------------------------------------------
 @router.post("/logout")
 async def logout(response: Response):

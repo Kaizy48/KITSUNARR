@@ -21,7 +21,7 @@ DISK_BYTES = 256 * 1024 * 1024
 class ArtworkCache:
     # ------------------------------------------------------------
     # Constructor sin I/O: raíz DATA del caller, reloj monotónico inyectable,
-    # LRU64/32MiB, fallos256 y 16 locks fijos. No crea tasks ni HTTP globales.
+    # LRU 64/32MiB, fallos 256 y 16 locks fijos. No crea tasks ni HTTP globales.
     # ------------------------------------------------------------
     def __init__(self, data_dir, *, clock=time.monotonic):
         self.data_dir = Path(data_dir)
@@ -65,7 +65,7 @@ class ArtworkCache:
 
     # ------------------------------------------------------------
     # Lee archivo propio por SHA, acota antes de leer, verifica checksum/MIME y
-    # TTL24h. No sigue symlinks; corrupción/ausencia devuelve None y permite
+    # TTL 24h. No sigue symlinks; corrupción/ausencia devuelve None y permite
     # nueva petición. No devuelve rutas ni escribe metadatos de catálogo.
     # ------------------------------------------------------------
     def read_disk(self, key):
@@ -87,7 +87,7 @@ class ArtworkCache:
 
     # ------------------------------------------------------------
     # Escribe un asset validado con temporal+replace en raíz propia; checksum
-    # detecta corrupción. Límite256MiB/1024 assets, expulsa solo archivos .art de
+    # detecta corrupción. Límite 256MiB/1024 assets, expulsa solo archivos .art de
     # nombre SHA propios, nunca TVDB/otras carpetas. Fallo disco no impide servir.
     # Caller serializa esta operación y drena el thread al cancelar.
     # ------------------------------------------------------------
@@ -132,7 +132,7 @@ class ArtworkCache:
 
     # ------------------------------------------------------------
     # Obtiene Image por clave opaca SHA y loader async. requests no guarda
-    # positivos; cache RAM5min; download añade disco24h. Fallos60s/256 entradas
+    # positivos; cache RAM 5 min; download añade disco 24h. Fallos 60s/256 entradas
     # evitan ráfagas a orígenes caídos. Locks fijos coalescen hits de caché; cuatro
     # I/O remotos simultáneos. No tasks huérfanas, errores/cancelación del loader
     # se propagan. Política validada y deadline corresponden al resolvedor.

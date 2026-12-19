@@ -67,7 +67,7 @@ def observation(row):
 # ------------------------------------------------------------
 # Copia catálogo acreditado y produce huella de CONTENIDO. Refrescar timestamps
 # idénticos no invalida evidencia; importar/retirar Sonarr sí. Sesión del caller,
-# sin red/commit. Límite20kepisodios/200scopes falla cerrado.
+# sin red/commit. Límite 20k episodios/200 scopes falla cerrado.
 # ------------------------------------------------------------
 def catalog_evidence(session, series_id):
     if series_id is None:
@@ -89,7 +89,7 @@ def catalog_evidence(session, series_id):
 
 
 # ------------------------------------------------------------
-# Valida procedencia de decisión derivada incluyendo cadenas≤16sin ciclos.
+# Valida procedencia de decisión derivada incluyendo cadenas≤16 sin ciclos.
 # No escribe ni hace red; una ancla borrada/editada/retirada deja de acreditar
 # inmediatamente la presentación. Mismo hilo derivado por fecha usa token de
 # inputs, evitando autorreferencia de la propia decisión.
@@ -153,7 +153,7 @@ def files_for(row):
 
 # ------------------------------------------------------------
 # S01 requiere evidencia positiva: año de obra=estreno Sonarr, cantidad, secuela
-# scoped inequívoca aS02y ausencia de conflicto/partes. No usa fecha de subida ni
+# scoped inequívoca a S02 y ausencia de conflicto/partes. No usa fecha de subida ni
 # ausencia de precuela como prueba única. Una precuela solo deja de ser conflicto
 # si su hilo observado y catalogado acredita un especial S00 del mismo padre.
 # Sesión opcional para esa lectura local; sin red ni escrituras.
@@ -180,7 +180,7 @@ def dated_first_season(row, observed, catalog, session=None):
 # ------------------------------------------------------------
 # Distingue una precuela narrativa especial de una temporada anterior mediante
 # hilos ya observados del mismo ID y episodios S00 Sonarr. No traduce ni infiere
-# por ausencia/arista sola. Límite20fichas; una observación distinta no acredita.
+# por ausencia/arista sola. Límite 20 fichas; una observación distinta no acredita.
 # ------------------------------------------------------------
 def prequel_is_special(session, edge, catalog):
     from services.metadata.specials import matching_specials
@@ -236,6 +236,8 @@ def series_blocks(seasons, episodes):
 def sequel_block(session, row, observed, catalog, visited=()):
     if catalog is None or row.series_id is None:
         return None
+    # Hilo único de las relaciones de un tipo (precuela o secuela), o None si hay
+    # varios, ninguno o un id no entero. Pura; solo la usa sequel_block.
     def single(edges, kind):
         found = {edge.get('thread_id') for edge in edges if isinstance(edge, dict) and edge.get('kind') == kind}
         return next(iter(found)) if len(found) == 1 and type(next(iter(found))) is int else None
@@ -300,7 +302,7 @@ def anchor_video_coverage(row, catalog):
 
 
 # ------------------------------------------------------------
-# Busca anclas locales equivalentes (máximo100por hilo), con decisiones válidas,
+# Busca anclas locales equivalentes (máximo 100 por hilo), con decisiones válidas,
 # sin asumir coincidencia por texto ni extender secuelas como temporadas. Exige
 # un solo par(serie,temporada); discrepancias permanecen para revisión. Sin red.
 # Además requiere cobertura de vídeo propia en cada ancla, nunca solo audio. Un especial no
@@ -441,7 +443,7 @@ def apply_forum(engine, guid, *, anchor_guid=None):
 # ------------------------------------------------------------
 # Vecinos cacheados del mismo hilo/grupo y de sus hilos de secuela (para que
 # el árbol de relaciones avance un eslabón cada vez que se acredita un ancla);
-# máximo200GUIDs por señal. Sin HTTP, solo identificadores. El grupo faltante
+# máximo 200 GUIDs por señal. Sin HTTP, solo identificadores. El grupo faltante
 # lo descubre el job supervisado.
 # ------------------------------------------------------------
 def related_guids(engine, guid):
@@ -458,7 +460,7 @@ def related_guids(engine, guid):
 
 
 # ------------------------------------------------------------
-# Revalida decisiones derivadas por páginas100tras señales del worker. Cambios
+# Revalida decisiones derivadas por páginas 100 tras señales del worker. Cambios
 # de ancla/catálogo reabren solo trabajo automático, incrementan revisión y
 # retiran procedencia inválida en mismo commit. Manuales quedan independientes;
 # no red ni historial global. Devuelve número de revisiones reabiertas.

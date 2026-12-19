@@ -42,12 +42,12 @@ Sonarr ── tvsearch (TVDB, temporada) ──▶ Torznab: contexto (nombre + a
    extra por episodio o temporada. Trabajos equivalentes activos se comparten.
    Sonarr espera hasta 90 s, trabajo hasta 15 min desde admisión incluyendo cola;
    hasta 8 trabajos admitidos/2 activos. Timeout/desconexión HTTP no cancela productor.
-   Feed sin texto/TVDB: respuesta al primer commit válido + 1 s de gracia, máximo 25 s;
-   el resto de la primera página continúa. [Validación RSS](registration-rss.md).
+   Feed sin texto/TVDB: se sirve desde la caché, sin raspar.
+   [Validación RSS](registration-rss.md).
 3. **Listados y prefiltro.** `browse.php` recorre las páginas hasta acabar
    paginador o presupuesto, sin máximos de 20 páginas/1000 fichas. En modo amplio las
    páginas de ruido no detienen el recorrido; en modo frase, una página sin ninguna
-   fila de la serie lo corta, y una página repetida lo corta siempre. RSS sin texto conserva una página. Consulta y todos los
+   fila de la serie lo corta, y una página repetida lo corta siempre. Consulta y todos los
    aliases usan idéntico comparador: nombre normalizado contenido 100% o cobertura
    aproximada 70%, sin penalizar texto adicional. Se aplica antes de SQL/details.
    Un nombre corto puede admitir otras obras: es un prefiltro permisivo, no identificación.
@@ -90,7 +90,7 @@ Sonarr ── tvsearch (TVDB, temporada) ──▶ Torznab: contexto (nombre + a
    incompatibles y tamaños inválidos, se ordena por publicación tracker y se pagina.
    Provisional usa nombre tracker; confirmado usa principal Sonarr. La respuesta
    puede esperar al worker hasta 10 s dentro del plazo de 90 s, con reserva de 5 s; terminales
-   no esperan. RSS/registro mantiene su política rápida. Relee tras esperar.
+   no esperan. El RSS no pasa por aquí. Relee tras esperar.
    Equivalencias verificadas del foro pueden aportar fichas con título traducido
    a consultas por ID, limitadas a trackers activos y misma identidad acreditada.
 

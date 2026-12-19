@@ -19,7 +19,8 @@ SECRETS_FILE = os.path.join(SECRETS_DIR, "secrets.xml")
 # caso lee EncryptionKey. Un secrets.xml existente legible por otros usuarios se
 # restringe a 0600 (si el sistema no lo permite, se sigue sin cambios). Devuelve
 # la clave Fernet usada también como MASTER_KEY de sesión. Errores de
-# archivos/XML se propagan al importar; no regenera una clave existente.
+# archivos/XML se propagan al importar; no regenera una clave existente. Usa
+# SECRETS_DIR y SECRETS_FILE; la llama este módulo al importarse para MASTER_KEY.
 # ------------------------------------------------------------
 def get_or_create_master_key():
     if not os.path.isdir(SECRETS_DIR):
@@ -71,8 +72,8 @@ def decrypt_secret(cipher_text: str) -> str:
 
 # ------------------------------------------------------------
 # Huella de la contraseña del administrador para el token de sesión: HMAC-SHA256
-# del hash Argon2 guardado con MASTER_KEY, truncado a 32 hex. Cambiar la
-# contraseña cambia la huella y anula las sesiones emitidas antes. No guarda ni
+# del hash Argon2 guardado con MASTER_KEY, truncado a 32 hex. Si cambia la
+# contraseña guardada, cambia la huella y anula las sesiones emitidas antes. No guarda ni
 # registra nada. La usan session_claims y session_matches.
 # ------------------------------------------------------------
 def _password_mark(password_hash: str) -> str:

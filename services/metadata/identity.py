@@ -262,7 +262,7 @@ def deterministic_identity(title, candidates):
 
 
 # ------------------------------------------------------------
-# Prefijos completos hasta una palabra, máximo64/500caracteres. Se comparte entre
+# Prefijos completos hasta una palabra, máximo 64/500 caracteres. Se comparte entre
 # lookup y comparador, sin HTTP/SQL. Para >64 palabras conserva completo+63 cortos.
 # Valida mediante title_key y devuelve tupla deduplicada; vacío falla cerrado.
 # ------------------------------------------------------------
@@ -276,7 +276,7 @@ def title_prefixes(title):
 
 # ------------------------------------------------------------
 # Normaliza una colección finita de candidatos una sola vez antes de evaluar
-# variantes. Hasta5000 para el índice Sonarr, IDs únicos y DTOs revalidados;
+# variantes. Hasta 5000 para el índice Sonarr, IDs únicos y DTOs revalidados;
 # devuelve pares DTO/nombres para candidatos compatibles con el título completo.
 # Compara nombres acreditados con y sin su sufijo de edición. Conserva la
 # grafía completa para títulos que traen año como cifra suelta. Sin I/O.
@@ -308,7 +308,7 @@ def _comparison_candidates(candidates, title, *, year=None):
 
 # ------------------------------------------------------------
 # Palabras de una clave normalizada con letras y cifras separadas, para que
-# `steins gate0` y `steins gate 0` cuenten las mismas. Pura, sin I/O.
+# `titulo0` y `titulo 0` cuenten las mismas. Pura, sin I/O.
 # ------------------------------------------------------------
 def _comparison_words(key):
     return re.findall(r'\d+|[^\W\d_]+', key)
@@ -366,9 +366,9 @@ def _without_repeated_lead(title):
 # Evalúa TODOS los prefijos contra TODOS los IDs antes de ordenar globalmente.
 # score es similitud, coverage fracción de título conservada y quality=score*
 # coverage: recortar no gana peso artificial. Umbral explícito permite descubrimiento
-# plausible0,5 y decisión0,8 con idénticas guardas. Devuelve ranking por TVDB y
+# plausible 0,5 y decisión 0,8 con idénticas guardas. Devuelve ranking por TVDB y
 # traza por variante; un alias repetido del mismo ID no crea empate. Sin I/O.
-# Prefijos<50% o genéricos no valen; entre50–70% exige exacto y2palabras útiles.
+# Prefijos<50% o genéricos no valen; entre 50–70% exige exacto y 2 palabras útiles.
 # No borra Movie/OVA/0, ni degrada un exacto descartado. Entero final positivo
 # solo permite prefijo exacto y requiere validar temporada antes del commit.
 # progressive=False evalúa completo; protect_exact=False permite enumerar extras
@@ -376,7 +376,7 @@ def _without_repeated_lead(title):
 # Contrasta cifras y sufijo de año con compatible_series_title antes de puntuar.
 # Para un año declarado compara las raíces, después de acreditar el estreno.
 # Solo sin evidencia suficiente admite raíz exacta de subtítulo delimitado;
-# discovery conserva ese fallback junto a hipótesis débiles para decisión0,8.
+# discovery conserva ese fallback junto a hipótesis débiles para decisión 0,8.
 # ------------------------------------------------------------
 def rank_variants(title, candidates, *, minimum=.8, reference_candidates=None, progressive=True, protect_exact=True):
     if minimum not in (.5, .8):
@@ -535,7 +535,7 @@ def subtitle_candidates(title, candidates, *, reference_candidates=None):
 
 
 # ------------------------------------------------------------
-# Decide solo después del ranking global0,8 de todos los prefijos/IDs. Empate de
+# Decide solo después del ranking global 0,8 de todos los prefijos/IDs. Empate de
 # puntuación ponderada entre TVDB distintos queda ambiguo, recomendaciones no lo
 # fuerzan. Retorna ID/temporada a contrastar y traza+resumen global, sin vínculo ni
 # I/O. reference_candidates conserva veto de secuelas exactas descartadas.
@@ -694,8 +694,9 @@ def _unique_object(pairs):
 # ------------------------------------------------------------
 # Valida JSON cerrado/estricto contra EXACTAMENTE los candidatos enviados al LLM.
 # Sin candidatos solo null; un ID fuera de lista falla aunque venga en el título.
-# Usa clean_release_text para quitar marcadores TVDB; el publicador futuro los
-# reconstruirá desde DB. Mantiene validación más estricta de controles en IA.
+# Usa clean_release_text para quitar marcadores TVDB; la publicación
+# (publication.py) los vuelve a poner desde la base. Mantiene validación más
+# estricta de controles en IA.
 # Devuelve DTO sin escribir título/temporada. Errores fijos sin contenido remoto.
 # ------------------------------------------------------------
 def parse_answer(raw, candidates):

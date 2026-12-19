@@ -75,7 +75,7 @@ def _extract_seasons(title: str) -> list[int]:
 
 
 # ------------------------------------------------------------
-# Proyecta intervalos explícitos como atributos XML, máximo64 valores. No
+# Proyecta intervalos explícitos como atributos XML, máximo 64 valores. No
 # confunde codecs con episodios ni expande rangos gigantes; sin efectos/I/O.
 # ------------------------------------------------------------
 def _extract_episodes(title: str) -> list[int]:
@@ -891,10 +891,10 @@ async def complete_recent_series(app, tried):
 # deja que errores de la lectura inicial se propaguen al handler global. Tiempo
 # compartido entre proveedores; no ejecuta IA ni comandos Sonarr. Paginación
 # sobre resultados válidos observados; parcial explícito ante fallos/deadline.
-# SearchJobs separa espera HTTP90s y trabajo15min; timeout/desconexión no lo
+# SearchJobs separa espera HTTP90s y trabajo 15 min; timeout/desconexión no lo
 # cancelan. Lifespan cancela/drena; respuesta relee GUIDs confirmados.
 # Consume fichas progresivas: commit y wake antes de continuar raspando. No
-# espera identificación solo con margen: máximo10s, reserva5s dentro del plazo
+# espera identificación solo con margen: máximo 10s, reserva 5s dentro del plazo
 # normal. RSS queda excluido y mantiene validación rápida; relectura final vigente.
 # RSS sin texto/ID responde con _sonarr_feed, sin tracker ni errores: Sonarr dejaría
 # de pedirlo durante horas. Con el tracker caído (availability) una búsqueda por

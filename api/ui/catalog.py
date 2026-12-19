@@ -71,7 +71,7 @@ async def add_options(request: Request, response: Response):
 async def add_series(tvdb_id: TVDBId, data: AddSeriesForm, request: Request, response: Response):
     catalog, tasks = runtime(request)
     # ------------------------------------------------------------
-    # Añade la serie con los parámetros validados y un plazo de120s, cerrando
+    # Añade la serie con los parámetros validados y un plazo de 120s, cerrando
     # SeriesAddClient. Después intenta actualizar catálogo/episodios; un fallo de
     # refresh no niega un alta ya completada. Timeout se convierte en
     # SonarrError.

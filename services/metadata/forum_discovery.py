@@ -98,7 +98,7 @@ class ForumDiscovery:
     # ------------------------------------------------------------
     # Dueño de un único consumidor y cola QUEUE_SIZE, sin tareas por ficha. Constructor
     # no arranca red; start/close pertenecen al lifespan. Límites por grupo evitan
-    # rastreo infinito:16hilos/64GUIDs/90s, con progreso confirmado por ficha.
+    # rastreo infinito:16 hilos/64 GUIDs/90s, con progreso confirmado por ficha.
     # ------------------------------------------------------------
     def __init__(self, engine, *, changed, paused, indexer=None):
         self.engine, self.changed, self.paused = engine, changed, paused

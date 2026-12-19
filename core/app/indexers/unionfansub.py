@@ -1938,7 +1938,7 @@ class UnionFansubIndexer(BaseIndexer):
     # Cada página/redirect usa paced_get para respetar el ritmo compartido.
     # Con source_guid exige correspondencia del primer post; observation opcional
     # recibe solo relaciones tipadas y URLs saneadas de esa misma respuesta.
-    # Cache prestada conserva hasta32observaciones, sin HTML/cookies; sin GUID
+    # Cache prestada conserva hasta 32 observaciones, sin HTML/cookies; sin GUID
     # permite descubrir IDs desde un hilo enlazado antes de validar sus details.
     # Antes de descargar consulta la tabla forum_thread (forum_cache.load_thread):
     # un hilo reciente que ya contiene la ficha pedida se reutiliza sin red. Tras

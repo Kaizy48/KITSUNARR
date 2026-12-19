@@ -135,7 +135,7 @@ def parse_search(params, *, interactive=False):
 
 # ------------------------------------------------------------
 # Lee únicamente maestro acreditado y correspondencias absolutas ya disponibles;
-# no obtiene episodios por HTTP ni utiliza tablas de proveedores paralelos. Máximo64 alternativas;
+# no obtiene episodios por HTTP ni utiliza tablas de proveedores paralelos. Máximo 64 alternativas;
 # demasiadas equivalencias se consideran ambiguas y no sirven para filtrar.
 # Incluye aliases acreditados para búsquedas acotadas, sin aliases de otras autoridades.
 # ------------------------------------------------------------

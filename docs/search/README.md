@@ -4,7 +4,7 @@
 | --- | --- |
 | [Flujo completo](pipeline.md) | Raspado, persistencia, identificación y lectura final. |
 | [Torznab/interactiva](torznab.md) | Parámetros, aliases, filtro, supervisor y XML. |
-| [Validación y RSS](registration-rss.md) | Consulta vacía sin persistencia. |
+| [Validación y RSS](registration-rss.md) | RSS desde la caché, búsquedas completas por serie y entregas tardías. |
 
 ## Decisiones independientes
 

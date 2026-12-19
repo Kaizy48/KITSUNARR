@@ -541,7 +541,10 @@ async function deleteSelectedItems() {
         }
         if (!await appConfirm('Eliminar las fichas torrent seleccionadas de KITSUNARR.', 'Confirmar eliminación')) return;
         let failed = 0;
-        for (const guid of new Set(selected.map(checkbox => checkbox.value))) {
+        for (const guid of new Set(selected.map(
+            /* GUID de una casilla marcada; las copias de una ficha de varias temporadas
+             * comparten valor y el Set las reduce a un solo borrado. Pura. */
+            checkbox => checkbox.value))) {
             try {
                 await window.KitsunarrUI.request('/api/ui/cache/' + encodeURIComponent(guid), {method: 'DELETE'});
                 for (const checkbox of selected) if (checkbox.value === guid) checkbox.checked = false;

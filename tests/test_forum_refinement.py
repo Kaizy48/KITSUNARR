@@ -288,11 +288,13 @@ class ForumPersistenceTests(unittest.IsolatedAsyncioTestCase):
     # distintos, hilos de un episodio y anclas editadas no acreditan nada.
     # ------------------------------------------------------------
     async def test_sequel_tree_takes_next_sonarr_block(self):
+        # Guarda la observación del foro en la ficha UNF-<number>.
         def link(number, observed):
             with Session(self.engine) as session:
                 row = session.get(TorrentCache, f'UNF-{number}')
                 row.tracker_metadata_json = json.dumps({'forum': observed})
                 session.add(row); session.commit()
+        # Prepara la ficha de un hilo secuela con sus precuelas, recuento y archivos.
         def sequel(tid, number, *, prequels=(100,), count=12, files=12):
             observed = forum(tid, [number], count=count)
             observed['relations'] += [dict(kind='precuela', thread_id=n, title='Anime') for n in prequels]

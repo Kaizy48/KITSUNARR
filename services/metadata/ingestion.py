@@ -33,7 +33,7 @@ def snapshot_datetime(value):
 
 # ------------------------------------------------------------
 # Entero tracker SQLite no negativo, sin bool/float/coerción truncada. Cadenas
-# decimales legacy son compatibles; centinelas de tamaño se excluyen con mínimo2.
+# decimales legacy son compatibles; centinelas de tamaño se excluyen con mínimo 2.
 # Valores desconocidos/ilegales devuelven None y nunca borran observación válida.
 # ------------------------------------------------------------
 def snapshot_integer(value, *, minimum=0):

@@ -260,6 +260,13 @@ de Torznab continúa a cargo de su publicador.
 Identidad manual y normalización manual son dominios independientes: una identidad
 manual admite limpieza automática; un título/temporada manual no se sobrescribe.
 El editor permite desvincular deliberadamente y volver al automático por dominio.
+
+El editor también fija el rango de episodios de la temporada (`covered_episodes` en
+`PUT /api/ui/cache/{guid}`): primer y último episodio, elegidos de los episodios de
+Sonarr con su título. El servidor rechaza un rango invertido, episodios sin
+temporada, episodios que esa temporada no tiene y valores que no sean números.
+Guardar solo el título conserva el rango; enviar una temporada sin episodios lo
+descarta, porque cada temporada enviada lleva su propio rango.
 La liberación exige confirmación en WebUI y descarta su borrador local; el worker
 procesa después. Vincular requiere maestro Sonarr acreditado, no solo un ID escrito.
 
@@ -398,7 +405,11 @@ numéricas. Varias coincidencias de padre siguen siendo ambiguas.
 
 El checker de importación usa comparación determinista con Sonarr si IA está
 desactivada. Si está habilitada se valida configuración y se mantiene su revisión
-obligatoria, respetando cuotas y propiedad manual.
+obligatoria, respetando cuotas y propiedad manual. Su vista previa
+(`identity_store.preview_decision` con `guid`) resuelve con los archivos, el foro y
+la fecha de la ficha, igual que el worker. Una ficha que no supera la revisión se
+vuelve a raspar y, si es manual, se conserva solo si Sonarr la respalda
+([portabilidad](../database/portability.md#importación-supervisada)).
 
 ## Pruebas
 

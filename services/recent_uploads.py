@@ -269,7 +269,8 @@ class RecentUploads:
     # ------------------------------------------------------------
     # Dueño de una única tarea de consulta. Recibe engine, IdentityRunner, `changed`
     # (avisa al worker), `paused` (mantenimiento en curso) y `complete` (busca enteras
-    # las series con novedades). No abre red al crearse; start y close son del lifespan.
+    # las series con novedades). No abre red al crearse; start y close son del lifespan
+    # de main.py, que lo guarda en app.state.recent_uploads para la API de recent.py.
     # ------------------------------------------------------------
     def __init__(self, engine, runner, *, changed, paused, complete):
         self.engine, self.runner, self.changed, self.paused = engine, runner, changed, paused
@@ -278,7 +279,8 @@ class RecentUploads:
         self.pages, self.viewed, self.browsing = {}, OrderedDict(), asyncio.Lock()
 
     # ------------------------------------------------------------
-    # Crea la tarea una sola vez. Debe llamarse dentro del event loop.
+    # Crea la tarea de run una sola vez; sin entradas ni salida. Debe llamarse dentro
+    # del event loop. La llama el lifespan de main.py al arrancar.
     # ------------------------------------------------------------
     def start(self):
         if self.task is None:

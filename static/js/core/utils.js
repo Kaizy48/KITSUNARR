@@ -449,11 +449,18 @@ function multiSeasonBadgeHtml(t) {
  */
 function seasonSpansLabel(spans) {
     if (!Array.isArray(spans) || spans.length < 2) return '';
+    /* Recibe un número y devuelve su texto con dos cifras como mínimo (`01`). Pura. */
     const pad = value => String(value).padStart(2, '0');
-    if (!spans.every(span => [span?.season, span?.start, span?.end].every(Number.isInteger))) return '';
-    if (spans.every(span => span.full)) return `S${pad(spans[0].season)}-S${pad(spans.at(-1).season)}`;
-    return spans.map(span => `S${pad(span.season)}` + (span.full ? '' : span.start === span.end
-        ? `E${pad(span.start)}` : `E${pad(span.start)}-E${pad(span.end)}`)).join(' + ');
+    if (!spans.every(
+        /* True si temporada, inicio y fin del tramo son enteros. Pura. */
+        span => [span?.season, span?.start, span?.end].every(Number.isInteger))) return '';
+    if (spans.every(
+        /* True si el tramo cubre su temporada completa. Pura. */
+        span => span.full)) return `S${pad(spans[0].season)}-S${pad(spans.at(-1).season)}`;
+    return spans.map(
+        /* Texto de un tramo: `S02` si es completo, `S01E20` o `S01E20-E35` si no. Usa pad. */
+        span => `S${pad(span.season)}` + (span.full ? '' : span.start === span.end
+            ? `E${pad(span.start)}` : `E${pad(span.start)}-E${pad(span.end)}`)).join(' + ');
 }
 
 /*

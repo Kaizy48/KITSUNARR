@@ -24,6 +24,10 @@ no equivale a volcar todas las tablas de instalación.
 | `torrent_candidate_pool` | Hipótesis aún no acreditadas, recomendación de búsqueda y rechazos por revisión/conexión. |
 | `torrent_forum_evidence` | Procedencia invalidable de equivalencias observadas del foro. |
 | `forum_thread` | Caché de hilos del foro ya validados; puede vaciarse sin perder decisiones. |
+| `special_runtime` | Duración en minutos de cada especial S00 según Sonarr. |
+| `indexer_feed` | Calendario e id más alto visto de la consulta de últimas subidas por indexador. |
+| `recent_upload` | Las 25 últimas subidas por indexador, sean o no de la biblioteca. |
+| `series_search` | Series buscadas enteras por indexador y temporadas pendientes de entregar por RSS. |
 
 No hay tablas paralelas para descargar directamente datos de TVDB ni reservas de
 proveedores adicionales. Los nombres compatibles `tvdb_id`, `tvdb_status` y otros
@@ -59,7 +63,9 @@ El catálogo de temporadas/episodios solo admite números no negativos.
 
 La 0.6.1 requiere una base nueva: añade `Episode.finale_type`,
 `TorrentCache.covered_episode_start/end` con sus constraints y la tabla
-`forum_thread`. `create_all()` crea tablas ausentes, **no migra** columnas ni constraints. La aplicación no borra, renombra ni reconstruye la base
+`forum_thread`. La 0.6.2 solo añade tablas (`indexer_feed`, `recent_upload`,
+`series_search`, `special_runtime`), así que se actualiza sobre una base 0.6.1.
+`create_all()` crea tablas ausentes, **no migra** columnas ni constraints. La aplicación no borra, renombra ni reconstruye la base
 anterior. Exportar antes de actualizar permite recuperar fichas mediante el
 [catálogo portable](portability.md); la configuración se introduce de nuevo.
 
