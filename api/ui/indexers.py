@@ -1,5 +1,5 @@
 from fastapi import APIRouter
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from typing import Literal, Optional
 from sqlmodel import Session, select
 
@@ -28,6 +28,16 @@ class IndexerForm(BaseModel):
     username: Optional[str] = None
     password: Optional[str] = None
     interval_hours: Optional[int] = Field(default=None, ge=FEED_MIN_HOURS, le=FEED_MAX_HOURS)
+
+    # ------------------------------------------------------------
+    # Quita los espacios y saltos de línea de los extremos de la cookie y del
+    # usuario, que suelen colarse al copiar y pegar: así una cookie en blanco
+    # cuenta como vacía. La contraseña se respeta tal cual.
+    # ------------------------------------------------------------
+    @field_validator('cookie_string', 'username')
+    @classmethod
+    def _trim(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
 # ------------------------------------------------------------
 # Devuelve (autenticación, estado) del indexador si ya tiene sesión guardada, o None.

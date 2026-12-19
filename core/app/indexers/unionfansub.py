@@ -1276,8 +1276,9 @@ class UnionFansubIndexer(BaseIndexer):
     # paced_get comparte el ritmo de raspado incluso durante pruebas de conexión.
     # Actualiza `availability`: error de red, 5xx o página sin el marco del sitio
     # (y sin formulario de login) marcan el tracker como caído; una página válida
-    # lo marca disponible. Una cookie caducada no cuenta como caída. La usan
-    # test_indexer, toggle_indexer, save_indexer y check_trackers.
+    # lo marca disponible. Una cookie caducada no cuenta como caída, ni una que no
+    # puede ir en una cabecera (LocalProtocolError: el fallo es local y la petición
+    # no llega a salir). La usan test_indexer, toggle_indexer, save_indexer y check_trackers.
     # ------------------------------------------------------------
     async def test_connection(self, cookie_string: str) -> bool:
         url = "https://torrent.unionfansub.com/browse.php"
@@ -1288,6 +1289,8 @@ class UnionFansubIndexer(BaseIndexer):
         try:
             async with httpx.AsyncClient(follow_redirects=False) as client:
                 resp = await paced_get(client, url, headers=headers, timeout=10.0)
+        except httpx.LocalProtocolError:
+            return False
         except httpx.TransportError as error:
             availability.mark_down(self.identifier, type(error).__name__)
             return False

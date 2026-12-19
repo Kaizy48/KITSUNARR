@@ -80,6 +80,30 @@ class IndexerSettingsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.row(IndexerConfig), self.row(IndexerFeed).interval_hours), (before, 8))
 
     # ------------------------------------------------------------
+    # Una cookie pegada solo con espacios o saltos de línea cuenta como vacía y no
+    # llega al tracker; el usuario se recorta y la contraseña se respeta.
+    # ------------------------------------------------------------
+    async def test_blank_cookie_is_missing(self):
+        result = await indexers.save_indexer(form(cookie_string=' \n\t ', interval_hours=8))
+        self.assertIn('Falta la cookie', result['error'])
+        self.adapter.test_connection.assert_not_awaited()
+        self.assertTrue((await indexers.save_indexer(form(auth_type='login', username=' u\n', password=' p ')))['success'])
+        self.adapter.login.assert_awaited_once_with('u', ' p ')
+
+    # ------------------------------------------------------------
+    # Una cookie que no cabe en una cabecera HTTP falla en local: la prueba de
+    # conexión devuelve False sin marcar el tracker como caído.
+    # ------------------------------------------------------------
+    async def test_invalid_header_is_not_an_outage(self):
+        import httpx
+        from core.app.indexers import unionfansub
+        adapter = unionfansub.UnionFansubIndexer()
+        with patch.object(unionfansub, 'paced_get', AsyncMock(side_effect=httpx.LocalProtocolError('cabecera'))), \
+                patch.object(unionfansub.availability, 'mark_down') as mark_down:
+            self.assertFalse(await adapter.test_connection('a\nb'))
+        mark_down.assert_not_called()
+
+    # ------------------------------------------------------------
     # El servidor rechaza intervalos fuera de 4–24 h aunque no vengan del formulario.
     # ------------------------------------------------------------
     def test_interval_bounds(self):
