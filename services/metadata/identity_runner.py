@@ -392,7 +392,7 @@ class IdentityRunner:
                     answer = await self.ai.infer(config, snapshot.title, snapshot.description[:6000], ())
                     selected, translated, staged = None, answer.translated_title, None
                 decision, review = await database_call(store.preview_decision, self.engine,
-                    snapshot.title, snapshot.description, None, translated, staged=staged)
+                    snapshot.title, snapshot.description, None, translated, staged=staged, guid=guid)
                 return {"success": True, "result": {"tvdb_id": selected, "translated_title": translated or decision.normalized_title},
                     "preview": {"guid": guid, "ai_translated_title": decision.normalized_title,
                         "parsed_season": decision.parsed_season, "normalization_status": "blocked" if review else "ready",

@@ -282,10 +282,14 @@ def _forum_hint(session, torrent):
 # ------------------------------------------------------------
 # Wrapper de solo lectura para preview con SQLite cerrada al devolver DTOs.
 # No escribe torrent/candidatos ni altera cuotas; usa la misma proyección final.
+# Con guid lee la ficha para resolver con sus archivos, foro y fecha igual que el
+# worker; sin ella la temporada de la vista previa podría diferir de la real.
 # ------------------------------------------------------------
-def preview_decision(engine, title, description, selected_id, translated=None, *, staged=None):
+def preview_decision(engine, title, description, selected_id, translated=None, *, staged=None, guid=None):
     with catalog_session(engine) as session:
-        return normalized_decision(session, title, description, selected_id, translated, staged=staged)
+        torrent = session.get(TorrentCache, guid) if guid is not None else None
+        return normalized_decision(session, title, description, selected_id, translated,
+                                   torrent=torrent, staged=staged)
 
 
 # ------------------------------------------------------------

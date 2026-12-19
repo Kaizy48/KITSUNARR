@@ -202,6 +202,37 @@ class ProgressiveTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(decision.parsed_season, season)
                 self.assertFalse(review)
 
+    # ------------------------------------------------------------
+    # La vista previa con GUID resuelve con los archivos de la ficha, como el worker:
+    # un arco con rango declarado se acredita; sin GUID no hay vídeos que lo
+    # respalden y se abstiene sin error. Base temporal, sin red.
+    # ------------------------------------------------------------
+    def test_preview_uses_torrent_files(self):
+        import json
+        from core.database.catalog_models import Episode, Season
+        from services.metadata.identity_store import preview_decision
+        title = 'Anime - Arco 03 [035-045]'
+        with Session(self.engine) as session:
+            session.add(Series(id=7, tvdb_id=7, sonarr_series_id=7, title='Anime', origin='sonarr_library', in_sonarr_library=True,
+                identity_verified_at=datetime(2026, 1, 1)))
+            session.flush()
+            for season, total in ((1, 30), (2, 40)):
+                session.add(Season(series_id=7, season_number=season))
+                session.flush()
+                for number in range(1, total + 1):
+                    session.add(Episode(series_id=7, season_number=season, episode_number=number,
+                        absolute_number=number + (30 if season == 2 else 0)))
+            row = session.get(TorrentCache, 'UNF-1')
+            row.original_title = title
+            row.file_entries_json = json.dumps([{'path': f'Anime - {n:03d} - [G].mkv', 'size_bytes': 1}
+                                                for n in range(35, 46)])
+            session.add(row)
+            session.commit()
+        with_files, _ = preview_decision(self.engine, title, '', 7, guid='UNF-1')
+        without_files, _ = preview_decision(self.engine, title, '', 7)
+        self.assertEqual((with_files.parsed_season, with_files.covered_episode_start, with_files.covered_episode_end), (2, 5, 15))
+        self.assertEqual(without_files.parsed_season, -1)
+
 
 
     # ------------------------------------------------------------
