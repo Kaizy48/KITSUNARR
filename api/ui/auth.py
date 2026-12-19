@@ -2,7 +2,7 @@ from datetime import datetime, timedelta
 import jwt
 from fastapi import APIRouter, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from core.database.engine import engine
@@ -22,11 +22,13 @@ class LoginForm(BaseModel):
 
 # ------------------------------------------------------------
 # Datos iniciales para crear el primer administrador durante el
-# asistente de configuración de Kitsunarr.
+# asistente de configuración de Kitsunarr. Las mismas reglas que el
+# formulario: usuario con algún carácter visible y contraseña de 6 o más
+# caracteres, para que una petición directa no deje el acceso vacío.
 # ------------------------------------------------------------
 class SetupForm(BaseModel):
-    admin_user: str
-    admin_password: str
+    admin_user: str = Field(min_length=1, max_length=100, pattern=r'\S')
+    admin_password: str = Field(min_length=6, max_length=1024)
 
 # ------------------------------------------------------------
 # Recibe SetupForm y devuelve success/redirect o rechazo si ya existe
