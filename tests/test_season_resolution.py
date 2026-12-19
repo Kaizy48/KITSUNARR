@@ -825,6 +825,20 @@ class LaxerCoverageTests(unittest.TestCase):
         self.assertEqual(resolve_season('Anime', '', files=ambiguous, names=['Anime'], **catalog).number, -1)
 
     # ------------------------------------------------------------
+    # Un arco con rango declarado en el título y sin lista de archivos (vista previa
+    # o ficha aún sin raspar) no tiene vídeos con los que contrastar el rango: se
+    # abstiene en lugar de fallar al calcular el mínimo de una lista vacía.
+    # ------------------------------------------------------------
+    def test_declared_arc_range_without_files(self):
+        rows = episodes({1: 30, 2: 40})
+        for row in rows:
+            row['absolute_number'] = row['episode_number'] + (30 if row['season_number'] == 2 else 0)
+        catalog = dict(seasons=[1, 2], episodes=rows)
+        for files in (None, []):
+            found = resolve_season('Anime - Arco 03 [035-045]', '', files=files, names=['Anime'], **catalog)
+            self.assertEqual(found.number, -1)
+
+    # ------------------------------------------------------------
     # Hilo raíz del árbol del foro acredita S1 (o su primer bloque) si el año
     # de la obra coincide con el estreno de S1 y el título no declara temporada; con
     # año lejano o ausente, o sin raíz, se abstiene.

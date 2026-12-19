@@ -760,7 +760,8 @@ def season_spans(title, files, episodes, names=()):
 # Arco o pack parcial sin temporada declarada: el título, sin su sufijo de parte/arco,
 # es exactamente el nombre de la serie o un alias, y los vídeos forman un rango contiguo
 # que solo encaja en UNA temporada normal (relativa o absoluta). Si el título declara
-# un rango «[a-b]», debe coincidir con los números de los vídeos. Una numeración 1..k
+# un rango «[a-b]», debe coincidir con los números de los vídeos; sin vídeos (lista de
+# archivos ausente) no hay con qué contrastarlo y se abstiene. Una numeración 1..k
 # que encaja en varias temporadas se abstiene, y también un arco cuyos números absolutos
 # cruzan dos temporadas aunque una lectura relativa encaje en otra. Devuelve (temporada, inicio, fin) o None.
 # Puro, sin I/O. Usa: _contiguous_range, episode_number, release_coverage_root,
@@ -772,7 +773,7 @@ def _range_without_declaration(title, regular, normal, episodes, names):
         return None
     numbers = [episode_number(name) for name in regular]
     declared = _TITLE_RANGE.search(title)
-    if declared and (any(type(value) is not int for value in numbers)
+    if declared and (not numbers or any(type(value) is not int for value in numbers)
                      or (min(numbers), max(numbers)) != (int(declared[1]), int(declared[2]))):
         return None
     found = {(season, *covered) for season in sorted(normal)
