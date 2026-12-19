@@ -1458,6 +1458,62 @@ async def _record_rehydrate_progress(job_id: str, counters: dict, processed: int
     })
 
 # ------------------------------------------------------------
+# Pide al tracker la ficha guid por su id del indexador y fusiona lo raspado.
+# Devuelve "updated", "unchanged", "partial", "failed" o "skipped" y registra
+# el resultado sin secretos. Sesiones DB cortas alrededor del I/O y commit propio.
+# TrackerUnavailable se propaga para que el llamador detenga su trabajo. La usan
+# _run_rehydrate_job (en sus dos pasadas) y el checker de CatalogImportJobs;
+# depende de _load_rehydrate_context, rehydrate_torrent del indexador y
+# _merge_rehydrate_payload.
+# ------------------------------------------------------------
+async def _rehydrate_guid(guid: str, client) -> str:
+    try:
+        context, skip_reason = _load_rehydrate_context(guid)
+    except Exception as exc:
+        logger.error(f"❌ [CACHE] [REHYDRATE] Error preparando ficha {guid}: {exc}")
+        return "failed"
+    if not context:
+        logger.warning(f"⚠️ [CACHE] [REHYDRATE] SKIP | ID={guid} | Motivo='{skip_reason}'.")
+        return "skipped"
+    indexer = indexer_manager.get_indexer(context["indexer_id"])
+    if not indexer or not hasattr(indexer, "rehydrate_torrent"):
+        logger.warning(
+            f"⚠️ [CACHE] [REHYDRATE] SKIP | ID={guid} | "
+            f"Motivo='Indexador sin soporte de rehidratación: {context['indexer_id']}'."
+        )
+        return "skipped"
+    try:
+        payload = await indexer.rehydrate_torrent(
+            source_guid=context["source_guid"],
+            cookie_string=context["cookie_string"],
+            base_title=context["base_title"],
+            current_original_title=context["current_original_title"],
+            client=client,
+        )
+        await asyncio.sleep(0.5)
+        if not isinstance(payload, dict) or not payload:
+            logger.error(f"❌ [CACHE] [REHYDRATE] MISS | ID={guid} | source_guid={context['source_guid']}")
+            return "failed"
+        persisted, changed = _merge_rehydrate_payload(guid, payload, _utcnow_naive())
+        if not persisted:
+            logger.error(
+                f"❌ [CACHE] [REHYDRATE] INVALID | ID={guid} | "
+                "La ficha no superó la validación estructural o desapareció antes del commit."
+            )
+            return "failed"
+        is_partial = bool(payload.get("partial")) or bool(payload.get("warnings") or [])
+        logger.info(
+            f"♻️ [CACHE] [REHYDRATE] HIT | ID={guid} | "
+            f"cambios={'sí' if changed else 'no'} | parcial={'sí' if is_partial else 'no'}"
+        )
+        return "partial" if is_partial else ("updated" if changed else "unchanged")
+    except TrackerUnavailable:
+        raise
+    except Exception as exc:
+        logger.error(f"❌ [CACHE] [REHYDRATE] Error en ficha {guid}: {exc}")
+        return "failed"
+
+# ------------------------------------------------------------
 # Ejecuta secuencialmente un job con un AsyncClient compartido, sesiones DB
 # cortas alrededor del I/O y commit independiente por ficha. Recibe UUID y
 # selección efímera y no devuelve datos; realiza red/DB, actualiza progreso y
@@ -1467,6 +1523,8 @@ async def _record_rehydrate_progress(job_id: str, counters: dict, processed: int
 # TrackerUnavailable detiene el job entero (terminal failed con motivo propio)
 # en vez de marcar cada ficha restante como fallida. Antes de cada ficha cede el
 # tracker a Sonarr (wait_turn) y, mientras espera, atiende la orden de detenerse.
+# Una segunda pasada repite una vez, por su id del tracker, las fichas fallidas
+# o parciales; el raspado de cada ficha lo hace _rehydrate_guid.
 # ------------------------------------------------------------
 async def _run_rehydrate_job(job_id: str, wanted_guids: list[str]) -> None:
     current_task = asyncio.current_task()
@@ -1509,6 +1567,7 @@ async def _run_rehydrate_job(job_id: str, wanted_guids: list[str]) -> None:
             "skipped": 0,
             "failed": 0,
         }
+        outcomes = {}
 
         async with httpx.AsyncClient(follow_redirects=False, timeout=30.0) as shared_client:
             for position, guid in enumerate(guid_queue, start=1):
@@ -1521,79 +1580,29 @@ async def _run_rehydrate_job(job_id: str, wanted_guids: list[str]) -> None:
                 while not await wait_turn(2.0):
                     if await _stop_rehydrate_if_requested(job_id):
                         return
-
-                context_load_failed = False
-                try:
-                    context, skip_reason = _load_rehydrate_context(guid)
-                except Exception as exc:
-                    context = None
-                    skip_reason = None
-                    context_load_failed = True
-                    counters["failed"] += 1
-                    logger.error(f"❌ [CACHE] [REHYDRATE] Error preparando ficha {guid}: {exc}")
-
-                if not context:
-                    if not context_load_failed:
-                        counters["skipped"] += 1
-                        logger.warning(f"⚠️ [CACHE] [REHYDRATE] SKIP | ID={guid} | Motivo='{skip_reason}'.")
-                else:
-                    indexer = indexer_manager.get_indexer(context["indexer_id"])
-                    if not indexer or not hasattr(indexer, "rehydrate_torrent"):
-                        counters["skipped"] += 1
-                        logger.warning(
-                            f"⚠️ [CACHE] [REHYDRATE] SKIP | ID={guid} | "
-                            f"Motivo='Indexador sin soporte de rehidratación: {context['indexer_id']}'."
-                        )
-                    else:
-                        try:
-                            payload = await indexer.rehydrate_torrent(
-                                source_guid=context["source_guid"],
-                                cookie_string=context["cookie_string"],
-                                base_title=context["base_title"],
-                                current_original_title=context["current_original_title"],
-                                client=shared_client,
-                            )
-                            await asyncio.sleep(0.5)
-
-                            if not isinstance(payload, dict) or not payload:
-                                counters["failed"] += 1
-                                logger.error(
-                                    f"❌ [CACHE] [REHYDRATE] MISS | ID={guid} | "
-                                    f"source_guid={context['source_guid']}"
-                                )
-                            else:
-                                persisted, changed = _merge_rehydrate_payload(
-                                    guid,
-                                    payload,
-                                    _utcnow_naive(),
-                                )
-                                if not persisted:
-                                    counters["failed"] += 1
-                                    logger.error(
-                                        f"❌ [CACHE] [REHYDRATE] INVALID | ID={guid} | "
-                                        "La ficha no superó la validación estructural o desapareció antes del commit."
-                                    )
-                                else:
-                                    warnings = payload.get("warnings") or []
-                                    is_partial = bool(payload.get("partial")) or bool(warnings)
-                                    counters["refreshed"] += 1
-                                    if is_partial:
-                                        counters["partial"] += 1
-                                    elif changed:
-                                        counters["updated"] += 1
-                                    else:
-                                        counters["unchanged"] += 1
-                                    logger.info(
-                                        f"♻️ [CACHE] [REHYDRATE] HIT | ID={guid} | "
-                                        f"cambios={'sí' if changed else 'no'} | parcial={'sí' if is_partial else 'no'}"
-                                    )
-                        except TrackerUnavailable:
-                            raise
-                        except Exception as exc:
-                            counters["failed"] += 1
-                            logger.error(f"❌ [CACHE] [REHYDRATE] Error en ficha {guid}: {exc}")
-
+                outcomes[guid] = await _rehydrate_guid(guid, shared_client)
+                counters[outcomes[guid]] += 1
+                if outcomes[guid] in ("updated", "unchanged", "partial"):
+                    counters["refreshed"] += 1
                 await _record_rehydrate_progress(job_id, counters, position, total)
+
+            # Segunda pasada: cada ficha fallida o parcial se pide otra vez al tracker
+            # por su id; si ahora sale completa sustituye al resultado de la primera.
+            for guid in [guid for guid, outcome in outcomes.items() if outcome in ("failed", "partial")]:
+                if await _stop_rehydrate_if_requested(job_id):
+                    return
+                while not await wait_turn(2.0):
+                    if await _stop_rehydrate_if_requested(job_id):
+                        return
+                outcome = await _rehydrate_guid(guid, shared_client)
+                if outcome in ("updated", "unchanged") or (outcome == "partial" and outcomes[guid] == "failed"):
+                    counters[outcomes[guid]] -= 1
+                    counters[outcome] += 1
+                    if outcomes[guid] == "failed":
+                        counters["refreshed"] += 1
+                    logger.info(f"♻️ [CACHE] [REHYDRATE] Reintento correcto | ID={guid} | antes={outcomes[guid]} | ahora={outcome}")
+                    outcomes[guid] = outcome
+            await _update_rehydrate_job(job_id, counters)
 
         final_status = await _finish_rehydrate_job(job_id, "completed", {
             **counters,

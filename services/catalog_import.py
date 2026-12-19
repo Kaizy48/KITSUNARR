@@ -9,11 +9,16 @@ from sqlmodel import select
 
 from core.app.catalog_io import catalog_session, import_catalog, prepare_import
 from core.app.logger import logger
+import httpx
+
+from core.database.catalog_models import Episode, Season
 from core.database.models import AIConfig, IndexerConfig, TorrentCache, Series
+from core.app.indexers.pacing import wait_turn
 from services.ai.runtime import load_config, config_token
+from services.arr.sonarr_client import SonarrError
 from services.metadata.catalog import CatalogError, database_call, connection_token
 from services.metadata.catalog_store import credentials
-from services.metadata.identity_store import prepare_identity, input_fingerprint
+from services.metadata.identity_store import prepare_identity, input_fingerprint, release_manual_decisions
 
 
 # ------------------------------------------------------------
@@ -73,6 +78,55 @@ def confirm_manual_review(engine, snapshot, preview):
         return True
 
 
+# ------------------------------------------------------------
+# Devuelve el tvdb de la serie de una ficha con identidad manual, o None si la
+# ficha no existe, no es manual o no tiene serie. Solo lectura. La usa
+# CatalogImportJobs._keep_or_release antes de refrescar esa serie en Sonarr.
+# ------------------------------------------------------------
+def manual_master(engine, guid):
+    with catalog_session(engine) as session:
+        row = session.get(TorrentCache, guid)
+        if row is None or row.identity_source != 'manual' or not row.series_id:
+            return None
+        master = session.get(Series, row.series_id)
+        return master.tvdb_id if master else None
+
+
+# ------------------------------------------------------------
+# Da por buena la decisión manual de una ficha recién raspada cuando sigue siendo
+# válida en Sonarr: su serie está verificada por Sonarr (no solo importada) y, si
+# la temporada es manual, esa temporada existe en la serie y los episodios
+# elegidos están en ella. Marca la identificación lista sin tocar serie, título
+# ni temporada. False si la ficha cambió desde snapshot, la configuración es otra
+# o la decisión ya no encaja. La usa CatalogImportJobs._keep_or_release.
+# ------------------------------------------------------------
+def accept_manual_decision(engine, snapshot):
+    with catalog_session(engine, write=True) as session:
+        row = session.get(TorrentCache, snapshot.guid)
+        if (row is None or row.identity_source != 'manual' or input_fingerprint(row) != snapshot.fingerprint
+                or connection_token(credentials(session)) != snapshot.connection):
+            return False
+        master = session.get(Series, row.series_id) if row.series_id else None
+        if master is None or master.origin == 'imported' or master.identity_verified_at is None:
+            return False
+        if row.normalization_source == 'manual' and row.parsed_season is not None and row.parsed_season >= 0:
+            if session.exec(select(Season).where(Season.series_id == master.id,
+                                                 Season.season_number == row.parsed_season)).first() is None:
+                return False
+            chosen = {value for value in (row.covered_episode_start, row.covered_episode_end) if value is not None}
+            if chosen:
+                known = set(session.exec(select(Episode.episode_number).where(
+                    Episode.series_id == master.id, Episode.season_number == row.parsed_season)).all())
+                if not chosen <= known:
+                    return False
+        row.identification_status = 'ready'
+        row.identity_updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        row.identification_next_retry_at = None
+        row.identification_attempt_count = 0
+        session.add(row)
+        return True
+
+
 class CatalogImportJobs:
     # ------------------------------------------------------------
     # Un job y último resultado por proceso; callbacks de rehydrate inyectados
@@ -123,48 +177,115 @@ class CatalogImportJobs:
         return result
 
     # ------------------------------------------------------------
-    # Espera ocupación hasta20min sin lanzar dos inferencias. Automáticas pasan
-    # runner force_ai; manuales preview sin aplicar. Configuración/overflow/error
-    # dejan el job incompleto; ninguna excepción remota se publica en mensajes.
-    # IA desactivada no consume cuota: preview/process usan comparación local y
-    # Sonarr; la revisión sigue siendo obligatoria y protege decisiones manuales.
+    # Revisa una ficha y, si no supera la revisión o falla, la pide otra vez al
+    # tracker por su id del indexador (_rescrape) y la revisa de nuevo con lo
+    # recién raspado. En esa segunda revisión una decisión manual en desacuerdo
+    # no queda bloqueada: _keep_or_release la conserva si sigue siendo válida en
+    # Sonarr o la devuelve a la identificación automática. Espera hasta 20 min en
+    # total. La usa _run; depende de _review, _rescrape y _keep_or_release.
     # ------------------------------------------------------------
     async def _check(self, guid):
         async with asyncio.timeout(1200):
-            while True:
-                try:
-                    state = await database_call(torrent_state, self.engine, guid)
-                    if state is None:
-                        return False
-                    if state[0] == 'manual':
-                        snapshot = await database_call(prepare_identity, self.engine, guid)
-                        if snapshot is None:
-                            return False
-                        config = await database_call(load_config, self.engine, manual=True)
-                        preview = await self.runner.preview(guid, config)
-                        if preview['preview']['tvdb_resolution']['rejection_reason']:
-                            return False
-                        confirmed = await database_call(confirm_manual_review, self.engine, snapshot, preview)
-                        if not confirmed:
-                            logger.warning('Checker importación | guid=%s | discrepancia o cambio concurrente; se conserva decisión manual',
-                                guid, extra={'category': 'METADATA'})
-                            return False
-                        self.job['manual_reviewed'] += 1
-                        logger.info('Checker importación | guid=%s | decisión manual conservada | tvdb_propuesto=%s',
-                            guid, preview['result']['tvdb_id'], extra={'category': 'METADATA'})
-                        return True
-                    config = await database_call(load_config, self.engine, manual=True)
-                    result = await self.runner.process([guid], force_ai=config is not None)
-                    return result['processed'] == 1 and result['failed'] == 0
-                except Exception as error:
-                    if getattr(error, 'code', None) != 'busy':
-                        raise
-                    await asyncio.sleep(2)
+            try:
+                if await self._review(guid):
+                    return True
+            except Exception as error:
+                logger.warning('Checker importación | guid=%s | tipo=%s | se vuelve a raspar la ficha', guid,
+                    type(error).__name__, extra={'category': 'METADATA'})
+            if not await self._rescrape(guid):
+                return False
+            return await self._review(guid, retry=True)
+
+    # ------------------------------------------------------------
+    # Repite operation mientras el runner o el catálogo respondan ocupados (busy),
+    # cada 2 s; cualquier otro error se propaga. La usan _review y _keep_or_release.
+    # ------------------------------------------------------------
+    async def _when_free(self, operation, *args, **kwargs):
+        while True:
+            try:
+                return await operation(*args, **kwargs)
+            except Exception as error:
+                if getattr(error, 'code', None) != 'busy':
+                    raise
+                await asyncio.sleep(2)
+
+    # ------------------------------------------------------------
+    # Revisión de una ficha. Automáticas pasan por el runner con force_ai; manuales
+    # por preview sin aplicar y confirm_manual_review. Con retry, una manual en
+    # desacuerdo pasa a _keep_or_release. IA desactivada no consume cuota:
+    # preview/process usan comparación local y Sonarr. Devuelve True si quedó
+    # revisada. Ninguna excepción remota se publica en mensajes. La usa _check.
+    # ------------------------------------------------------------
+    async def _review(self, guid, *, retry=False):
+        state = await database_call(torrent_state, self.engine, guid)
+        if state is None:
+            return False
+        config = await database_call(load_config, self.engine, manual=True)
+        if state[0] != 'manual':
+            result = await self._when_free(self.runner.process, [guid], force_ai=config is not None)
+            return result['processed'] == 1 and result['failed'] == 0
+        snapshot = await database_call(prepare_identity, self.engine, guid)
+        if snapshot is None:
+            return False
+        preview = await self._when_free(self.runner.preview, guid, config)
+        confirmed = (not preview['preview']['tvdb_resolution']['rejection_reason']
+                     and await database_call(confirm_manual_review, self.engine, snapshot, preview))
+        if confirmed:
+            self.job['manual_reviewed'] += 1
+            logger.info('Checker importación | guid=%s | decisión manual conservada | tvdb_propuesto=%s',
+                guid, preview['result']['tvdb_id'], extra={'category': 'METADATA'})
+            return True
+        if not retry:
+            logger.warning('Checker importación | guid=%s | discrepancia con la decisión manual; se vuelve a raspar la ficha',
+                guid, extra={'category': 'METADATA'})
+            return False
+        return await self._keep_or_release(guid, config)
+
+    # ------------------------------------------------------------
+    # Decisión manual en desacuerdo tras volver a raspar: refresca su serie en
+    # Sonarr y la conserva si accept_manual_decision la valida; si no, libera la
+    # identidad y la temporada manuales y deja que el runner identifique la ficha
+    # como una nueva del tracker. Devuelve True si la ficha quedó revisada. La usa
+    # _review; depende de manual_master, catalog.resolve, accept_manual_decision,
+    # release_manual_decisions y runner.process.
+    # ------------------------------------------------------------
+    async def _keep_or_release(self, guid, config):
+        tvdb_id = await database_call(manual_master, self.engine, guid)
+        if tvdb_id is not None:
+            try:
+                await self._when_free(self.runner.catalog.resolve, tvdb_id, force=True, episodes=True)
+            except (SonarrError, CatalogError) as error:
+                logger.warning('Checker importación | guid=%s | serie no refrescada en Sonarr | motivo=%s', guid,
+                    getattr(error, 'code', type(error).__name__), extra={'category': 'METADATA'})
+        snapshot = await database_call(prepare_identity, self.engine, guid)
+        if snapshot is not None and await database_call(accept_manual_decision, self.engine, snapshot):
+            self.job['manual_reviewed'] += 1
+            logger.info('Checker importación | guid=%s | decisión manual válida en Sonarr; se conserva',
+                guid, extra={'category': 'METADATA'})
+            return True
+        await database_call(release_manual_decisions, self.engine, guid, identity=True, normalization=True)
+        logger.warning('Checker importación | guid=%s | decisión manual no válida en Sonarr; identificación automática',
+            guid, extra={'category': 'METADATA'})
+        result = await self._when_free(self.runner.process, [guid], force_ai=config is not None)
+        return result['processed'] == 1 and result['failed'] == 0
+
+    # ------------------------------------------------------------
+    # Pide la ficha al tracker por su id del indexador con el mismo raspado que la
+    # rehidratación (_rehydrate_guid), cediendo antes el turno a Sonarr. Solo
+    # lectura del tracker. True si la ficha quedó raspada, aunque sea parcial.
+    # La usa _check.
+    # ------------------------------------------------------------
+    async def _rescrape(self, guid):
+        while not await wait_turn(2.0):
+            pass
+        async with httpx.AsyncClient(follow_redirects=False, timeout=30.0) as client:
+            outcome = await self.rehydrate._rehydrate_guid(guid, client)
+        return outcome in ('updated', 'unchanged', 'partial')
 
     # ------------------------------------------------------------
     # Tres fases ordenadas sin transacción durante HTTP. Rehydrate completo solo
-    # GUIDs del archivo (también existentes conservados); parcial/omitido/error no
-    # es éxito. Checker después para usar datos recién raspados; revisa TODOS.
+    # GUIDs del archivo (también existentes conservados); omitido/error no es
+    # éxito, un parcial (raspada con avisos, ya reintentada) sí. Checker después para usar datos recién raspados; revisa TODOS.
     # Fallo conserva restauración confirmada, nunca la anuncia como finalizada.
     # Cancelar drena DB, libera reserva y deja terminal; reinicio requiere reimportar.
     # ------------------------------------------------------------
@@ -183,7 +304,7 @@ class CatalogImportJobs:
                 self.job.update(status='incomplete', phase='finished', message='Rehidratación detenida: importación incompleta. Vuelve a importar para completar las fases obligatorias.')
                 return
             hydrate_ok = (snapshot.get('status') == 'completed' and snapshot.get('refreshed', 0) == len(guids)
-                          and not any(snapshot.get(key, 0) for key in ('failed', 'skipped', 'partial')))
+                          and not any(snapshot.get(key, 0) for key in ('failed', 'skipped')))
             self.job['rehydrate'] = snapshot
             self.job.update(phase='checker', message='Revisión obligatoria de identidad con Sonarr')
             for guid in guids:
@@ -201,7 +322,7 @@ class CatalogImportJobs:
             success = hydrate_ok and not self.job['failed']
             self.job.update(status='completed' if success else 'incomplete', phase='finished',
                 message='Importación completada: restauración, rehidratación y checker correctos.' if success else
-                'Importación incompleta. Los datos restaurados se conservan; revisa tracker, Sonarr, IA y eventos y vuelve a importar para reintentar.')
+                'Importación incompleta. Los datos restaurados se conservan; las fichas que el tracker no devolvió o que Sonarr no pudo revisar figuran en eventos.')
         except asyncio.CancelledError:
             self.job.update(status='incomplete', phase='finished', message='Proceso interrumpido. Los datos confirmados se conservan; vuelve a importar para completar la revisión.')
             raise
