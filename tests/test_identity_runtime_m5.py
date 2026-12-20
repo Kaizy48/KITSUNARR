@@ -526,7 +526,9 @@ function node(id) {
   return elements[id] ||= {value:'', children:[], classList:{add(){},remove(){}},
     replaceChildren(){this.children=[]},appendChild(child){this.children.push(child)}};
 }
-const scope = {console, URL, setTimeout, window:{confirm:()=>false},
+/* Option mínimo para los desplegables de episodios: solo texto y valor. */
+function Option(text, value) { this.text = text; this.value = value; }
+const scope = {console, URL, setTimeout, Option, window:{confirm:()=>false},
  document:{getElementById:node,addEventListener(){}}, showToast(){}};
 vm.createContext(scope);
 vm.runInContext(fs.readFileSync('static/js/views/edit_torrent.js','utf8'),scope);
