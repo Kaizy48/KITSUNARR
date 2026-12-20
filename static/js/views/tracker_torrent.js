@@ -239,16 +239,22 @@ function formatDetailFreeleech(torrent) {
  * Objetivo: solicitar el DTO seguro de la ficha y pintar todos sus paneles.
  * No recibe parámetros ni devuelve valor útil; hace fetch autenticado, actualiza
  * window.currentTorrent y puede iniciar polling qB. Errores HTTP/JSON/red se
- * muestran como toast sin dejar promesas sin capturar. Depende del endpoint de
- * detalle, renderTorrentDetail y showToast.
+ * muestran como toast sin dejar promesas sin capturar. En vista previa pide la ficha a
+ * las últimas subidas y, si ya está en la biblioteca, abre la guardada. Depende del
+ * endpoint de detalle, renderTorrentDetail y showToast.
  */
 async function loadTorrentDetail() {
     const guidInput = document.getElementById('current_torrent_guid');
     if (!guidInput) return;
 
     try {
-        const response = await fetch(`/api/ui/cache/torrent/${encodeURIComponent(guidInput.value)}`);
+        const preview = guidInput.dataset.preview === 'true';
+        const response = await fetch(`/api/ui/${preview ? 'recent' : 'cache'}/torrent/${encodeURIComponent(guidInput.value)}`);
         const data = await response.json();
+        if (preview && data.success && data.in_library) {
+            window.location.replace(`/cache/torrent/${encodeURIComponent(guidInput.value)}`);
+            return;
+        }
         if (!response.ok || !data.success || !data.torrent) {
             showToast(data.error || 'No se pudo encontrar el torrent.', false);
             return;
@@ -256,6 +262,7 @@ async function loadTorrentDetail() {
 
         window.currentTorrent = data.torrent;
         renderTorrentDetail(data.torrent);
+        if (preview) document.getElementById('btn_keep_torrent').disabled = false;
     } catch (error) {
         showToast('Error de red al cargar la ficha.', false);
     }
@@ -290,7 +297,8 @@ function renderTorrentDetail(torrent) {
     setDetailText('detail_tracker_title', torrent.tracker_title || torrent.original_title);
     setDetailText('detail_original_title', torrent.canonical_title || 'Sin identidad confirmada');
     // El audio externo nunca se publica: el título queda como referencia, no como publicado.
-    setDetailText('detail_enriched_label', torrent.audio_only === true ? 'Título Torznab (no se publica: audio externo)' : 'Título publicado en Torznab');
+    setDetailText('detail_enriched_label', torrent.audio_only === true ? 'Título Torznab (no se publica: audio externo)'
+        : seasonSpansLabel(torrent.season_spans) ? 'Título Torznab (Sonarr no admite varias temporadas)' : 'Título publicado en Torznab');
     setDetailText('detail_enriched_title', torrent.torznab_title);
     setDetailText('detail_guid', torrent.guid);
     setDetailText('detail_source_guid', `Origen: ${torrent.source_guid || 'no registrado'}`);
@@ -298,7 +306,7 @@ function renderTorrentDetail(torrent) {
     setDetailText('detail_fansub', torrent.fansub_name || 'Fansub desconocido');
     setDetailText('detail_freshness', formatScrapeFreshness(torrent.last_scraped_at));
     setDetailText('detail_size', torrent.size_bytes ? formatBytes(torrent.size_bytes) : 'No observado');
-    setDetailText('detail_parsed_season', formatDetailSeason(torrent.parsed_season, torrent.covered_episodes, torrent.audio_only === true));
+    setDetailText('detail_parsed_season', seasonSpansLabel(torrent.season_spans) || formatDetailSeason(torrent.parsed_season, torrent.covered_episodes, torrent.audio_only === true));
     setDetailText('detail_seeders', formatDetailInteger(torrent.tracker_seeders));
     setDetailText('detail_leechers', formatDetailInteger(torrent.tracker_leechers));
     setDetailText('detail_freeleech', formatDetailFreeleech(torrent));
@@ -308,11 +316,14 @@ function renderTorrentDetail(torrent) {
 
     const batchBadge = document.getElementById('detail_batch_badge');
     if (batchBadge) batchBadge.classList.toggle('hidden', !torrent.is_batch);
+    const spansBadge = document.getElementById('detail_spans_badge');
+    if (spansBadge) spansBadge.classList.toggle('hidden', !seasonSpansLabel(torrent.season_spans));
     const audioBadge = document.getElementById('detail_audio_badge');
     if (audioBadge) audioBadge.classList.toggle('hidden', torrent.audio_only !== true);
 
     const backText = document.getElementById('btn_detail_back_text');
-    if (backText) backText.textContent = torrent.tvdb_id ? 'Volver a Serie' : 'Volver a Caché';
+    if (backText) backText.textContent = torrent.in_library === false ? 'Volver a Últimas subidas'
+        : torrent.tvdb_id ? 'Volver a Serie' : 'Volver a Caché';
 
     const descriptionOverride = document.getElementById('detail_description_override');
     if (descriptionOverride) descriptionOverride.classList.toggle('hidden', !torrent.has_description_override);
@@ -324,7 +335,7 @@ function renderTorrentDetail(torrent) {
     renderTechnicalMetadata(torrent.tracker_metadata_json);
     renderDetailScreenshots(torrent.screenshots_json);
     renderDetailFileList(torrent.file_entries_json, torrent.raw_filenames, torrent.rename_mapping);
-    updateTelemetryUI(torrent);
+    if (torrent.in_library !== false) updateTelemetryUI(torrent);
 }
 
 /*
@@ -878,6 +889,29 @@ async function deleteCurrentTorrent() {
 }
 
 /*
+ * Objetivo: guardar en la biblioteca la ficha de la vista previa y abrirla allí. No
+ * descarga nada. Recibe el evento del botón; un error lo reactiva y se muestra como toast.
+ * Depende de la API de últimas subidas.
+ */
+async function keepPreviewTorrent(event) {
+    const button = event.currentTarget;
+    const guid = encodeURIComponent(document.getElementById('current_torrent_guid').value);
+    button.disabled = true;
+    try {
+        const response = await fetch(`/api/ui/recent/torrent/${guid}/save`, { method: 'POST' });
+        const data = await response.json();
+        if (response.ok && data.success) {
+            window.location.replace(`/cache/torrent/${guid}`);
+            return;
+        }
+        showToast(data.error || 'No se pudo guardar la ficha.', false);
+    } catch (error) {
+        showToast('Error de red.', false);
+    }
+    button.disabled = false;
+}
+
+/*
  * Objetivo: abrir el editor manual de la ficha actual. No recibe parámetros ni
  * devuelve datos; cambia location si existe torrent cargado. Depende de la ruta
  * estable /cache/edit y window.currentTorrent.
@@ -898,7 +932,7 @@ function goBackSmart() {
         window.history.back();
         return;
     }
-    window.location.href = '/cache';
+    window.location.href = document.getElementById('current_torrent_guid')?.dataset.preview === 'true' ? '/recent' : '/cache';
 }
 
 /*
@@ -988,11 +1022,28 @@ function updateTelemetryUI(torrent) {
     setDetailText('info_qb_eta', torrent.eta && torrent.eta > 8000000 ? '∞' : formatTime(torrent.eta || 0));
     setDetailText('info_qb_peers', `${formatDetailInteger(torrent.peers_seeds || 0)} / ${formatDetailInteger(torrent.peers_leechs || 0)}`);
     setDetailText('info_qb_hash', torrent.info_hash);
+    renderTrackerFailure(torrent.tracker_failure);
     if (statusBadge) {
         statusBadge.textContent = statusLabel;
         statusBadge.dataset.state = torrent.exists_in_client ? 'active' : 'missing';
     }
     startTelemetryPolling(torrent.guid);
+}
+
+/*
+ * Objetivo: avisar de que el torrent está en marcha sin ningún tracker que funcione.
+ * Recibe null/undefined sin fallo, o el mensaje del tracker (puede ser vacío), que se
+ * muestra como texto y sin interpretarlo. Solo cambia el DOM; la usa updateTelemetryUI.
+ */
+function renderTrackerFailure(message) {
+    const notice = document.getElementById('info_qb_tracker_failure');
+    if (!notice) return;
+    const failed = typeof message === 'string';
+    const text = !failed ? '' : message
+        ? `Ningún tracker funciona ahora mismo. Mensaje del tracker: «${message}»`
+        : 'Ningún tracker funciona ahora mismo. El tracker no dio más detalles.';
+    if (notice.textContent !== text) notice.textContent = text;
+    notice.hidden = !failed;
 }
 
 /*
@@ -1093,6 +1144,7 @@ function bindTorrentDetailActions() {
     const actions = [
         ['btn_detail_back', goBackSmart],
         ['btn_edit_torrent', openEditModalFromDetail],
+        ['btn_keep_torrent', keepPreviewTorrent],
         ['btn_force_ai_detail', forceAiProcessing],
         ['btn_delete_torrent', deleteCurrentTorrent],
         ['btn_send_to_client', sendTorrentToClient],

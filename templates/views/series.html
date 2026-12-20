@@ -83,7 +83,7 @@
 {% endblock %}
 
 {% block extra_js %}
-<script src="{{ url_for('static', path='js/core/torrent_filters.js') }}"></script>
-<script src="{{ url_for('static', path='js/core/series_delete.js') }}"></script>
-<script src="{{ url_for('static', path='js/views/series.js') }}"></script>
+<script src="{{ url_for('static', path='js/core/torrent_filters.js') }}?v={{ asset_version('js/core/torrent_filters.js') }}"></script>
+<script src="{{ url_for('static', path='js/core/series_delete.js') }}?v={{ asset_version('js/core/series_delete.js') }}"></script>
+<script src="{{ url_for('static', path='js/views/series.js') }}?v={{ asset_version('js/views/series.js') }}"></script>
 {% endblock %}

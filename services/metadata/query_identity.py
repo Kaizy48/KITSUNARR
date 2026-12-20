@@ -38,7 +38,7 @@ def query_candidate(engine, tvdb_id):
 
 
 # ------------------------------------------------------------
-# Fusiona hipótesis solo en la misma revisión/conexión. Hasta100 IDs distintos;
+# Fusiona hipótesis solo en la misma revisión/conexión. Hasta 100 IDs distintos;
 # no elimina candidatos al añadir otros ni crea Series. Desborde falla cerrado.
 # Datos importados sin conexión son pistas, nunca evidencia de autoridad.
 # Conserva recomendaciones Arr, incluso de descartados, como memoria acotada
@@ -135,9 +135,9 @@ def seeded_candidates(engine, snapshot, *, rejected=False):
 # Persiste staging/rechazos bajo las guardas originales del worker, sin alterar
 # su fingerprint. Un rechazado sale del conjunto elegible, pero conserva su DTO
 # y recomendación para reconocer nueva evidencia. Retorna False ante edición o
-# borrado concurrente; nunca pisa manuales ni hace HTTP. Hasta100 DTOs/rechazos.
+# borrado concurrente; nunca pisa manuales ni hace HTTP. Hasta 100 DTOs/rechazos.
 # replace_additional retira extras anteriores no recomendados/no rechazados antes
-# de reunir la ventana actual de5; recomendaciones y memoria de rechazo quedan.
+# de reunir la ventana actual de 5; recomendaciones y memoria de rechazo quedan.
 # ------------------------------------------------------------
 def save_hypotheses(engine, snapshot, found, rejected=None, *, replace_additional=False):
     from services.metadata.identity_store import _current

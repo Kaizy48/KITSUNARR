@@ -1,12 +1,12 @@
 from datetime import datetime, timezone
 from typing import Optional
-from sqlalchemy import CheckConstraint, Index
+from sqlalchemy import JSON, CheckConstraint, Column, Index
 from sqlmodel import Field, SQLModel
 
 # Registro único de las nuevas tablas; sin engine, red ni doble escritura.
 from core.database.catalog_models import (
     Episode, Season, Series, SeriesSeasonAlias, TorrentSeriesCandidate, TorrentCandidatePool,
-    TorrentForumEvidence, ForumThread,
+    TorrentForumEvidence, ForumThread, SpecialRuntime,
 )
 
 
@@ -93,6 +93,59 @@ class IndexerConfig(SQLModel, table=True):
     status: str = Field(default="ok") 
 
 
+# Horas entre consultas de las últimas subidas: mínimo, máximo y valor por defecto.
+FEED_MIN_HOURS, FEED_MAX_HOURS, FEED_DEFAULT_HOURS = 4, 24, 8
+
+
+# ------------------------------------------------------------
+# Estado de la consulta de últimas subidas de un indexador: intervalo en horas,
+# id más alto ya visto y calendario. `last_error` es un código cerrado.
+# ------------------------------------------------------------
+class IndexerFeed(SQLModel, table=True):
+    __tablename__ = "indexer_feed"
+    __table_args__ = (CheckConstraint(f"interval_hours BETWEEN {FEED_MIN_HOURS} AND {FEED_MAX_HOURS}", name="ck_feed_interval"),)
+    identifier: str = Field(primary_key=True)
+    interval_hours: int = Field(default=FEED_DEFAULT_HOURS)
+    highest_id: Optional[int] = None
+    checked_at: Optional[datetime] = None
+    next_check_at: Optional[datetime] = None
+    failures: int = Field(default=0)
+    last_error: Optional[str] = None
+
+
+# ------------------------------------------------------------
+# Últimas subidas de cada indexador, sean o no de la biblioteca. `snapshot` es la
+# ficha leída (None si falta leerla). `saved`: None sin comparar con la biblioteca,
+# False si no es de ella y True si ya se dio de alta. Independiente de TorrentCache:
+# borrar una ficha de la biblioteca no la quita de aquí ni hace que se recree.
+# ------------------------------------------------------------
+class RecentUpload(SQLModel, table=True):
+    __tablename__ = "recent_upload"
+    identifier: str = Field(primary_key=True)
+    source_id: int = Field(primary_key=True)
+    guid: str
+    title: str
+    seen_at: datetime
+    published_at: Optional[datetime] = None
+    snapshot: Optional[dict] = Field(default=None, sa_column=Column(JSON(none_as_null=True)))
+    attempts: int = Field(default=0)
+    saved: Optional[bool] = None
+
+
+# ------------------------------------------------------------
+# Series cuya búsqueda completa en un indexador terminó sin cortes. Mientras falte,
+# la biblioteca puede no tener las mejores versiones y el RSS no ofrece la serie.
+# Después, las últimas subidas mantienen la serie al día. `owed_seasons` son las
+# temporadas que Sonarr pidió y recibió incompletas ([-1] si pidió toda la serie): el
+# RSS las ofrece hasta `owed_until` aunque no sean novedad.
+# ------------------------------------------------------------
+class SeriesSearch(SQLModel, table=True):
+    __tablename__ = "series_search"
+    identifier: str = Field(primary_key=True)
+    tvdb_id: int = Field(primary_key=True)
+    completed_at: Optional[datetime] = None
+    owed_seasons: Optional[list] = Field(default=None, sa_column=Column(JSON(none_as_null=True)))
+    owed_until: Optional[datetime] = None
 
 
 

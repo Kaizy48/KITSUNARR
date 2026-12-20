@@ -94,12 +94,15 @@ function buildTvdbArtworkUrl(tvdbId, kind = 'poster', seasonNumber = null) {
 
 /*
  * Selecciona la imagen de una ficha torrent. Recibe el DTO de caché/detalle y
- * devuelve ruta por GUID para resolver origen/temporada/política en backend,
+ * devuelve ruta por GUID para resolver origen/temporada/política en backend; una ficha
+ * sin leer usa el logo y una que solo está en memoria, la ruta del proxy que da la API,
  * sin exponer URL Sonarr ni credenciales. DTO sin GUID conserva fallback legacy.
  * No hace peticiones ni muta el objeto; encodeURIComponent protege el segmento.
  */
 function buildTorrentPosterUrl(torrent) {
     const item = torrent || {};
+    if (item.unread) return '/static/img/Kitsunarr-logo-512x512.png';
+    if (/^\/api\/ui\/poster\?url=[\w%.~-]+$/.test(item.artwork_url || '')) return item.artwork_url;
     if (typeof item.guid === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/.test(item.guid)) {
         return `/api/ui/artwork/torrent/${encodeURIComponent(item.guid)}/poster`;
     }
@@ -239,10 +242,12 @@ function showToast(message, isSuccess = true) {
  * BLOQUE LAYOUT Y ACCESIBILIDAD DE POSTERS
  */
 
+// `columns` es el máximo de cada modo y `minWidth` el ancho mínimo del póster en píxeles: con
+// poco espacio caben menos columnas en lugar de encoger los pósters hasta ser ilegibles.
 const POSTER_LAYOUT_CONFIG = {
-    compact: { columns: 7, modeScale: 0.98 },
-    normal: { columns: 5, modeScale: 1.06 },
-    large: { columns: 3, modeScale: 1.18 }
+    compact: { columns: 7, minWidth: 105, modeScale: 0.98 },
+    normal: { columns: 5, minWidth: 130, modeScale: 1.06 },
+    large: { columns: 3, minWidth: 200, modeScale: 1.18 }
 };
 
 let posterLayoutRaf = null;
@@ -288,12 +293,12 @@ function applyDynamicPosterLayout() {
         if (containerWidth <= 0) return;
 
         const gap = Math.max(10, Math.min(26, Math.round(containerWidth * 0.012)));
-        const totalGap = gap * (cfg.columns - 1);
-        const posterWidth = (containerWidth - totalGap) / cfg.columns;
+        const columns = Math.max(1, Math.min(cfg.columns, Math.floor((containerWidth + gap) / (cfg.minWidth + gap))));
+        const posterWidth = (containerWidth - gap * (columns - 1)) / columns;
         const widthScale = Math.max(0.95, Math.min(1.55, posterWidth / 180));
         const fontScale = Number((cfg.modeScale * widthScale).toFixed(3));
 
-        grid.style.setProperty('--poster-columns', String(cfg.columns));
+        grid.style.setProperty('--poster-columns', String(columns));
         grid.style.setProperty('--poster-grid-gap', `${gap}px`);
         grid.style.setProperty('--poster-font-scale', `${fontScale}`);
     });
@@ -329,18 +334,18 @@ function refreshPosterLayouts() {
 }
 
 /*
- * Cambia el modo de visualización de pósters y guarda la preferencia en el navegador.
+ * Cambia el modo de visualización de pósters, guarda la preferencia en el navegador y marca
+ * el botón elegido en la cabecera. La usan los botones de base.html e initTextSize.
  */
-function changeTextSize(size, showFeedback = true) {
+function changeTextSize(size) {
     const normalizedSize = POSTER_LAYOUT_CONFIG[size] ? size : 'normal';
 
     localStorage.setItem('kitsunarr_text_size', normalizedSize);
     document.documentElement.setAttribute('data-text-size', normalizedSize);
-    schedulePosterLayoutRefresh();
-
-    if (showFeedback) {
-        showToast("Tamaño de interfaz actualizado");
+    for (const button of document.querySelectorAll('.poster-size-controls [data-poster-size]')) {
+        button.setAttribute('aria-pressed', String(button.dataset.posterSize === normalizedSize));
     }
+    schedulePosterLayoutRefresh();
 }
 
 /*
@@ -348,7 +353,7 @@ function changeTextSize(size, showFeedback = true) {
  */
 function initTextSize() {
     const savedSize = getCurrentPosterSizeMode();
-    changeTextSize(savedSize, false);
+    changeTextSize(savedSize);
 }
 
 /*
@@ -422,6 +427,40 @@ function generateWorkerIconsHtml(t) {
 function audioExternalBadgeHtml(t) {
     if (!t || t.audio_only !== true) return '';
     return '<div class="absolute top-2 left-2 bg-teal-600 text-white text-[9px] font-bold px-2 py-0.5 rounded shadow-lg z-30 uppercase tracking-wider" title="Solo pistas de audio: no se publica en Sonarr">Audio externo</div>';
+}
+
+/*
+ * Insignia «Varias temporadas» para tarjetas de ficha: el torrent cruza temporadas de Sonarr
+ * y aparece en la estantería de cada una, pero Sonarr no la admite. Recibe la ficha proyectada y
+ * devuelve HTML estático (solo números propios) o cadena vacía. Depende de seasonSpansLabel.
+ * La usa: series.js.
+ */
+function multiSeasonBadgeHtml(t) {
+    const label = seasonSpansLabel(t?.season_spans);
+    if (!label) return '';
+    return `<div class="absolute top-2 left-2 max-w-[calc(100%-2.75rem)] leading-tight bg-indigo-600 text-white text-[9px] font-bold px-2 py-0.5 rounded shadow-lg z-30 uppercase tracking-wider" title="${label}: Sonarr no admite torrents de varias temporadas">Varias temporadas</div>`;
+}
+
+/*
+ * Temporadas de un torrent que cruza varias, en notación de Sonarr: «S01E20-E35 + S02», o
+ * «S01-S05» si están todas completas. Recibe
+ * season_spans ([{season, start, end, full}]) y devuelve texto, o cadena vacía si falta o
+ * no es válido. Sin efectos. La usan: multiSeasonBadgeHtml y tracker_torrent.js.
+ */
+function seasonSpansLabel(spans) {
+    if (!Array.isArray(spans) || spans.length < 2) return '';
+    /* Recibe un número y devuelve su texto con dos cifras como mínimo (`01`). Pura. */
+    const pad = value => String(value).padStart(2, '0');
+    if (!spans.every(
+        /* True si temporada, inicio y fin del tramo son enteros. Pura. */
+        span => [span?.season, span?.start, span?.end].every(Number.isInteger))) return '';
+    if (spans.every(
+        /* True si el tramo cubre su temporada completa. Pura. */
+        span => span.full)) return `S${pad(spans[0].season)}-S${pad(spans.at(-1).season)}`;
+    return spans.map(
+        /* Texto de un tramo: `S02` si es completo, `S01E20` o `S01E20-E35` si no. Usa pad. */
+        span => `S${pad(span.season)}` + (span.full ? '' : span.start === span.end
+            ? `E${pad(span.start)}` : `E${pad(span.start)}-E${pad(span.end)}`)).join(' + ');
 }
 
 /*

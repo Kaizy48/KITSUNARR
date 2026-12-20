@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/Kaizy48/KITSUNARR/wiki">Wiki</a> ·
   <a href="docs/README.md">Documentación técnica</a> ·
-  <a href="docs/releases/0.6.1.md">Novedades 0.6.1</a> ·
+  <a href="docs/releases/0.6.2.md">Novedades 0.6.2</a> ·
   <a href="https://github.com/Kaizy48/KITSUNARR/issues">Reportar un problema</a>
 </p>
 
@@ -36,24 +36,24 @@ Sonarr ──consulta──▶ Kitsunarr ──busca por frase──▶ Tracker 
 
 ######### 🧪 ESTADO DEL PROYECTO #########
 
-* **Versión actual:** `0.6.1` (beta). Novedades en las [notas de la 0.6.1](docs/releases/0.6.1.md).
+* **Versión actual:** `0.6.2` (beta). Novedades en las [notas de la 0.6.2](docs/releases/0.6.2.md).
 * **Tracker soportado:** Union Fansub.
 * **Aplicación Arr soportada:** Sonarr (v3 y v4). Los controles de Radarr se mantienen, pero Kitsunarr solo publica categorías de TV y Anime.
 * **Uso recomendado:** empieza con la **búsqueda interactiva** de Sonarr y contrasta los resultados antes de dejar activos RSS y la búsqueda automática.
 * **¿Encuentras un error?** Abre una [issue](https://github.com/Kaizy48/KITSUNARR/issues) con la versión, el GUID de la ficha (`UNF-xxxxx`), la temporada buscada, el título publicado y el motivo de rechazo que muestra Sonarr.
 
 > [!IMPORTANT]
-> **La 0.6.1 requiere una instalación limpia.** El esquema de la base de datos ha cambiado y no hay migración automática desde la 0.6.0 ni desde la 0.5.0. Consulta [Actualizar a la 0.6.1](#-actualizar-a-la-061) antes de cambiar de versión.
+> **Desde la 0.6.1, la 0.6.2 se actualiza sin instalación limpia.** Desde la 0.6.0 o la 0.5.0 sigue siendo necesaria una instalación limpia: el esquema cambió en la 0.6.1 y no hay migración automática. Consulta [Actualizar a la 0.6.2](#-actualizar-a-la-062) antes de cambiar de versión.
 
 ---
 
 ######### 🔎 CÓMO FUNCIONA UNA BÚSQUEDA #########
 
-1. **Sonarr pregunta** por una serie (por TVDB ID o por texto). Las búsquedas de un episodio suelto se responden desde la caché, sin tocar el tracker, porque allí solo se suben temporadas completas, partes y especiales.
+1. **Sonarr pregunta** por una serie (por TVDB ID o por texto). Las búsquedas de un episodio suelto se responden desde la caché, porque en el tracker solo se suben temporadas completas, partes y especiales; si la serie no se ha buscado entera en las últimas 6 horas, se lanza en segundo plano una única búsqueda de la serie completa. Las peticiones de Sonarr pasan por delante de cualquier otra tarea que esté usando el tracker.
 2. **Kitsunarr amplía la búsqueda** con el nombre y todos los alias que Sonarr conoce de esa serie, cada uno como frase exacta (y variantes cortas de reserva), solo en categorías de anime y sin torrents muertos.
 3. **Prefiltro local:** descarta en el listado los títulos que no se parecen a la consulta antes de abrir ninguna ficha, para no cargar el tracker, y deja de paginar cuando las páginas ya solo traen otras series. Entre peticiones al tracker hay una pausa fija de 0,5 s.
 4. **Guardado progresivo:** cada ficha nueva se guarda en la base local y se identifica en segundo plano mientras sigue la búsqueda.
-5. **Identificación:** el worker compara la ficha con las series de tu biblioteca de Sonarr (con reglas deterministas o con IA opcional) y confirma serie, temporadas y episodios antes de vincularla. Si el título está traducido, prueba el «Título original» del hilo del foro; la temporada puede salir también de la cadena de secuelas del foro.
+5. **Identificación:** el worker compara la ficha con las series de tu biblioteca de Sonarr (con reglas deterministas o con IA opcional) y confirma serie, temporadas y episodios antes de vincularla. Si el título está traducido, prueba el «Título original» del hilo del foro; la temporada puede salir también de la cadena de secuelas del foro. Un especial se asigna a su episodio S00 por el título de Sonarr o, si no basta, por el año y la duración que da el hilo del foro.
 6. **Publicación:** Sonarr recibe el título reescrito. Si la búsqueda tarda más de lo que Sonarr espera, recibe lo que ya está listo y Kitsunarr sigue trabajando para la siguiente consulta. Si el tracker está caído, responde con lo que ya tiene en caché.
 
 Ejemplo de título publicado:
@@ -64,7 +64,7 @@ Ejemplo de título publicado:
 
 * `[tvdb-ID]` solo aparece cuando la serie está confirmada.
 * `Snn` va justo tras el nombre y solo aparece cuando la temporada tiene evidencia suficiente; si es desconocida no se añade marcador.
-* Una **parte de temporada** se publica como rango (`S04E13-E24`) y un **especial** solo con su episodio concreto (`S00E04`): un `S00` suelto Sonarr lo leería como todos los especiales, así que no se publica.
+* Una **parte de temporada** se publica como rango (`S04E13-E24`) y un **especial** solo con su episodio concreto (`S00E04`) o, en un pack de especiales, con su rango (`S00E01-E09`): un `S00` suelto Sonarr lo leería como todos los especiales, así que no se publica.
 * El **audio externo** (fichas de solo pistas de audio) se conserva y se muestra en la WebUI, pero nunca se publica.
 * Los marcadores `SUBESPCAST`, `SUBESPLAT`, `SUBESP`, `SUBENG`… permiten puntuar subtítulos con **Custom Formats** de tipo *Release Title* en Sonarr.
 
@@ -84,10 +84,13 @@ Ejemplo de título publicado:
 
 * **Autenticación:** cookie o usuario/contraseña (Auto-Login) para Union Fansub.
 * **Búsqueda completa:** recorre todas las páginas de resultados del nombre y de cada alias, sin límites artificiales de páginas.
-* **Respeto al tracker:** pausa compartida de 0,5 s entre peticiones, enfriamiento ante HTTP 429 y prefiltro local antes de abrir fichas.
+* **Respeto al tracker:** pausa compartida de 0,5 s entre peticiones, cola con prioridad para Sonarr, enfriamiento ante HTTP 429 y prefiltro local antes de abrir fichas.
 * **Fichas completas:** título, fansub, descripción, tamaño real en bytes, fecha de publicación, semillas y pares, freeleech, portada, capturas, lista de archivos y primer mensaje del hilo del foro.
 * **Foro como evidencia:** las relaciones del hilo y la sección Otros Fansubs ayudan a confirmar series y temporadas equivalentes.
-* **Validación sin efectos:** al añadir o probar el indexador en Sonarr, Kitsunarr responde con resultados reales sin guardar nada en la biblioteca.
+* **Validación sin efectos:** al añadir o probar el indexador en Sonarr, Kitsunarr responde desde la caché, sin consultar el tracker ni guardar nada.
+* **Últimas subidas y RSS:** consulta el listado del tracker cada 8 horas (configurable de 4 a 24 h en el asistente del indexador) y da de alta las fichas de series de tu biblioteca. El RSS de Sonarr se sirve desde la caché con cada novedad y todas las versiones de su temporada, para que Sonarr elija la mejor y aplique la mejora automática. Una serie entra en el RSS cuando ya se ha buscado entera.
+* **Versiones tardías:** si una búsqueda de Sonarr recibe una respuesta cortada por tiempo, el RSS le ofrece durante un día la temporada que pidió, con las versiones que llegaron después.
+* **Sin visitas de más:** las fichas se leen sin sumar visitas al contador del tracker y las imágenes se piden sin `Referer`.
 
 ---
 
@@ -107,7 +110,9 @@ Ejemplo de título publicado:
 * **Biblioteca Fichas Torrent:** galería de pósteres (25 por página), agrupación por serie, filtros por nombre, alias y etiquetas técnicas, y estanterías por temporada.
 * **Biblioteca de metadatos TVDB:** las series de Sonarr que ya tienen fichas vinculadas, con una página propia por serie (sinopsis, estado, alias, temporadas, episodios y fichas).
 * **Búsqueda de metadatos:** consulta series al vuelo, sin llenar la biblioteca, y guárdalas o añádelas a Sonarr cuando quieras.
-* **Ficha torrent:** nombre del tracker, título publicado, temporada, archivos, capturas, datos técnicos y edición manual protegida frente a cambios automáticos.
+* **Ficha torrent:** nombre del tracker, título publicado, temporada, archivos, capturas, datos técnicos y edición manual protegida frente a cambios automáticos, con elección del primer y último episodio.
+* **Varias temporadas:** un torrent que cruza temporadas aparece en la estantería de cada una con la insignia «Varias temporadas».
+* **Últimas subidas:** pestaña con las 25 últimas fichas del tracker, vista previa de las que no están en la biblioteca y opción de guardarlas. El icono RSS de la cabecera muestra la última y la próxima consulta.
 * **Lote IA y reproceso:** vuelve a identificar fichas concretas o en bloque.
 * **Borrado de series:** elimina la serie y sus fichas vinculadas en una sola confirmación, mostrando antes el impacto real.
 
@@ -117,6 +122,7 @@ Ejemplo de título publicado:
 
 * **Mandar al cliente** o **Descargar .torrent** desde la ficha.
 * **Telemetría:** estado, progreso, velocidades, ETA, semillas, pares y ratio, emparejados por info hash.
+* **Aviso del tracker:** si el torrent está en marcha y ningún tracker funciona, la ficha muestra el mensaje del tracker, sin enlaces ni claves personales.
 * **Compatibilidad:** qBittorrent 4.x y 5.x, incluidas las cookies de sesión de cada versión.
 
 ---
@@ -135,16 +141,16 @@ Ejemplo de título publicado:
 * **Pruebas periódicas:** primera ronda 30 s después de arrancar y después cada 8 horas.
 * **Logs y Eventos:** filtrables por nivel, categoría y GUID, con exportación que censura secretos, cabeceras e IPs conocidas.
 * **Avisos de versión:** Kitsunarr compara tu versión con `main` y `develop` y muestra las notas de la nueva versión.
-* **Rehidratación:** vuelve a consultar el tracker para refrescar las fichas, completas o solo las más antiguas, sin tocar tus decisiones manuales.
-* **Catálogo portable:** exporta e importa fichas, series y relaciones (JSON, hasta 16 MiB) sin configuración, credenciales ni telemetría.
+* **Rehidratación:** vuelve a consultar el tracker para refrescar las fichas, completas o solo las más antiguas, sin tocar tus decisiones manuales. Las fichas que fallan se repiten una vez al final.
+* **Catálogo portable:** exporta e importa fichas, series y relaciones (JSON, hasta 16 MiB) sin configuración, credenciales ni telemetría. Una ficha que no supera la revisión de la importación se vuelve a pedir al tracker.
 
 ---
 
 ######### 🔐 SEGURIDAD #########
 
 * **Base de datos local:** SQLite en modo WAL con claves foráneas activas.
-* **Secretos cifrados:** cookies, API keys y contraseñas cifradas con Fernet. La llave maestra vive en el directorio de secretos.
-* **WebUI protegida:** usuario administrador con contraseña Argon2 y sesión JWT.
+* **Secretos cifrados:** cookies, API keys y contraseñas cifradas con Fernet. La llave maestra vive en el directorio de secretos, legible solo por el usuario que ejecuta Kitsunarr.
+* **WebUI protegida:** usuario administrador con contraseña Argon2 y sesión JWT ligada al administrador: solo vale mientras el usuario y la contraseña guardados sean los mismos con los que se emitió.
 * **Torznab protegido:** Sonarr accede con la API key que genera Kitsunarr. Puedes regenerarla desde Configuración.
 * **Sin registro de accesos HTTP:** las consultas que incluyen la API key no quedan escritas en los logs de Uvicorn.
 * **Despliegue:** la cookie de sesión no fuerza `Secure`. Si expones Kitsunarr fuera de tu red, hazlo detrás de un proxy inverso con TLS.
@@ -208,19 +214,26 @@ La guía paso a paso está en la [Wiki](https://github.com/Kaizy48/KITSUNARR/wik
 
 ---
 
-### ⬆️ Actualizar a la 0.6.1
+### ⬆️ Actualizar a la 0.6.2
 
-La 0.6.1 (igual que la 0.6.0) cambia el esquema de SQLite y **no migra** una base anterior. Kitsunarr no borra nunca la base existente por su cuenta.
+**Desde la 0.6.1** basta con cambiar la imagen y arrancar: la 0.6.2 solo añade tablas nuevas a la base, que se crean al arrancar, y conserva fichas, configuración y credenciales.
 
-1. Detén el contenedor y guarda una copia de la carpeta de datos y secretos, junto con la etiqueta de la imagen que usabas, por si necesitas volver atrás.
-2. Arranca la 0.6.1 sobre una carpeta vacía.
+1. Detén el contenedor y guarda una copia de la carpeta de datos y secretos, junto con la etiqueta de la imagen que usabas.
+2. Arranca la 0.6.2 sobre la misma carpeta.
+3. Inicia sesión otra vez en la WebUI: las sesiones abiertas con versiones anteriores dejan de valer.
+4. Si Sonarr marcó el indexador como fallido mientras estaba parado, pulsa **Test** en su ficha para reactivarlo.
+
+**Desde la 0.6.0 o la 0.5.0** la base no se migra (el esquema cambió en la 0.6.1). Kitsunarr no borra nunca la base existente por su cuenta.
+
+1. Detén el contenedor y guarda una copia de la carpeta de datos y secretos, junto con la etiqueta de la imagen que usabas.
+2. Arranca la 0.6.2 sobre una carpeta vacía.
 3. Crea de nuevo el usuario, el indexador y las conexiones. Configuración y credenciales no se trasladan.
-4. Vuelve a registrar el indexador en Sonarr desde Kitsunarr. Si Sonarr marcó el indexador como fallido mientras estaba parado, pulsa **Test** en su ficha para reactivarlo.
+4. Vuelve a registrar el indexador en Sonarr desde Kitsunarr.
 
 > [!WARNING]
-> Las exportaciones de catálogo de la **0.6.0** se pueden importar en la 0.6.1 (los campos nuevos son opcionales), pero las fichas importadas no traen el rango de partes: se recomienda dejar que se reidentifiquen con nuevas búsquedas. Las exportaciones de la **0.5.0** no se pueden importar.
+> Las exportaciones de catálogo de la **0.6.0** y la **0.6.1** se pueden importar en la 0.6.2 (los campos nuevos son opcionales), pero las fichas de la 0.6.0 no traen el rango de partes: se recomienda dejar que se reidentifiquen con nuevas búsquedas. Las exportaciones de la **0.5.0** no se pueden importar.
 
-Para volver atrás, restaura la imagen anterior **junto con** su carpeta de datos y secretos. No abras una base de la 0.6.1 con una versión anterior.
+Para volver atrás, restaura la imagen anterior **junto con** su carpeta de datos y secretos. No abras una base de la 0.6.2 con una versión anterior.
 
 ---
 
@@ -228,6 +241,7 @@ Para volver atrás, restaura la imagen anterior **junto con** su carpeta de dato
 
 * [Wiki](https://github.com/Kaizy48/KITSUNARR/wiki): guía de uso y configuración.
 * [docs/](docs/README.md): documentación técnica por subsistema (arquitectura, base de datos, búsqueda, Sonarr, IA, WebUI, seguridad y pruebas).
+* [Novedades de la 0.6.2](docs/releases/0.6.2.md).
 * [Novedades de la 0.6.1](docs/releases/0.6.1.md).
 * [Novedades de la 0.6.0](docs/releases/0.6.0.md).
 

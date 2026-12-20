@@ -191,30 +191,37 @@ function applyFiltersAndRender() {
  * Reparte las fichas en estanterías: el audio externo aparte (nunca se publica), S00 con
  * episodio concreto, S00 sin episodio (no se publica), sin temporada, y cada temporada con
  * su pack completo y sus partes agrupadas por rango cubierto (covered_episodes), ordenadas.
+ * Una ficha que cruza temporadas (season_spans) va en la estantería de cada una.
  * Recibe la lista proyectada y devuelve {seasons, specials, specialsPending, audio,
- * unidentified}; no toca el DOM. Depende de normalizeSeasonNumber. La usa: renderShelves.
+ * unidentified}; no toca el DOM. Depende de normalizeSeasonNumber y seasonSpansLabel. La usa: renderShelves.
  */
 function groupTorrentsForShelves(torrents) {
     const groups = { unidentified: [], specials: [], specialsPending: [], audio: [], seasons: [] };
     const bySeason = new Map();
+    /*
+     * Coloca una ficha en su temporada: en el pack completo si no hay rango, o en la parte
+     * de ese rango. Entradas: temporada, rango [inicio, fin] o null y ficha. Escribe bySeason.
+     */
+    const place = (season, covered, t) => {
+        if (!bySeason.has(season)) bySeason.set(season, { season, full: [], parts: new Map() });
+        const entry = bySeason.get(season);
+        if (!covered) { entry.full.push(t); return; }
+        const key = `${covered[0]}-${covered[1]}`;
+        if (!entry.parts.has(key)) entry.parts.set(key, { start: covered[0], end: covered[1], items: [] });
+        entry.parts.get(key).items.push(t);
+    };
     for (const t of torrents || []) {
         const season = normalizeSeasonNumber(t.parsed_season);
         const covered = Array.isArray(t.covered_episodes) && t.covered_episodes.length === 2
             && Number.isInteger(t.covered_episodes[0]) && Number.isInteger(t.covered_episodes[1])
             && t.covered_episodes[0] <= t.covered_episodes[1] ? t.covered_episodes : null;
         if (t.audio_only === true) groups.audio.push(t);
+        else if (season < 0 && seasonSpansLabel(t.season_spans)) {
+            for (const span of t.season_spans) place(span.season, span.full ? null : [span.start, span.end], t);
+        }
         else if (season < 0) groups.unidentified.push(t);
         else if (season === 0) (covered ? groups.specials : groups.specialsPending).push(t);
-        else {
-            if (!bySeason.has(season)) bySeason.set(season, { season, full: [], parts: new Map() });
-            const entry = bySeason.get(season);
-            if (!covered) entry.full.push(t);
-            else {
-                const key = `${covered[0]}-${covered[1]}`;
-                if (!entry.parts.has(key)) entry.parts.set(key, { start: covered[0], end: covered[1], items: [] });
-                entry.parts.get(key).items.push(t);
-            }
-        }
+        else place(season, covered, t);
     }
     groups.seasons = [...bySeason.values()].sort((a, b) => a.season - b.season).map(entry => ({
         season: entry.season, full: entry.full,
@@ -362,6 +369,7 @@ function createShelfElement(titleHtml, torrentsList, iconClass, colorClass, bloc
         if (t.is_batch && !isFreeleech) {
             trackerBadge = `<div class="absolute top-2 left-2 bg-blue-600 text-white text-[9px] font-bold px-2 py-0.5 rounded shadow-lg z-30 uppercase tracking-wider">LOTE</div>`;
         }
+        trackerBadge = multiSeasonBadgeHtml(t) || trackerBadge;
         // El audio externo prevalece: es lo primero que debe saberse de esa ficha.
         if (t.audio_only === true) trackerBadge = audioExternalBadgeHtml(t);
 
@@ -369,7 +377,7 @@ function createShelfElement(titleHtml, torrentsList, iconClass, colorClass, bloc
             ${trackerBadge}
             
             <div class="absolute top-2 right-2 z-30">
-                <input type="checkbox" value="${safeGuid}" data-type="torrent" onchange="toggleSeriesBatchSelection()" class="series-batch-checkbox w-5 h-5 accent-yellow-500 bg-gray-900 border-gray-600 rounded cursor-pointer shadow-md" onclick="event.stopPropagation()">
+                <input type="checkbox" value="${safeGuid}" data-type="torrent" onchange="syncRepeatedCards(this)" class="series-batch-checkbox w-5 h-5 accent-yellow-500 bg-gray-900 border-gray-600 rounded cursor-pointer shadow-md" onclick="event.stopPropagation()">
             </div>
             
             <div class="relative aspect-[2/3] w-full overflow-hidden block bg-[#05080c]">
@@ -483,6 +491,17 @@ function toggleHeroCheckbox(e) {
     toggleSeriesBatchSelection();
 }
 /*
+ * Marca o desmarca a la vez todas las tarjetas de una misma ficha (la que cruza temporadas
+ * sale en varias estanterías) y actualiza las acciones. Entradas: la casilla pulsada.
+ * Depende de toggleSeriesBatchSelection. La usan las casillas de tarjeta.
+ */
+function syncRepeatedCards(checkbox) {
+    for (const other of document.querySelectorAll('.series-batch-checkbox[data-type="torrent"]')) {
+        if (other.value === checkbox.value) other.checked = checkbox.checked;
+    }
+    toggleSeriesBatchSelection();
+}
+/*
  * habilitar acciones en lote segun la seleccion de la serie. Entradas: ninguna; usa su
  * cierre léxico. Depende de querySelectorAll, getElementById, remove, add.
  */
@@ -502,7 +521,7 @@ function toggleSeriesBatchSelection() {
 /*
  * Determina si se eligió la serie o fichas individuales. Para la serie usa el
  * mismo diálogo y commit indivisible que las bibliotecas; en caso contrario
- * borra los GUIDs seleccionados con sus acuses separados. No opera en Sonarr.
+ * borra una vez cada GUID seleccionado, aunque esté en varias estanterías, con sus acuses separados. No opera en Sonarr.
  */
 async function deleteSelectedItems() {
     const button = document.getElementById('btn_batch_delete_series');
@@ -522,10 +541,13 @@ async function deleteSelectedItems() {
         }
         if (!await appConfirm('Eliminar las fichas torrent seleccionadas de KITSUNARR.', 'Confirmar eliminación')) return;
         let failed = 0;
-        for (const checkbox of selected) {
+        for (const guid of new Set(selected.map(
+            /* GUID de una casilla marcada; las copias de una ficha de varias temporadas
+             * comparten valor y el Set las reduce a un solo borrado. Pura. */
+            checkbox => checkbox.value))) {
             try {
-                await window.KitsunarrUI.request('/api/ui/cache/' + encodeURIComponent(checkbox.value), {method: 'DELETE'});
-                checkbox.checked = false;
+                await window.KitsunarrUI.request('/api/ui/cache/' + encodeURIComponent(guid), {method: 'DELETE'});
+                for (const checkbox of selected) if (checkbox.value === guid) checkbox.checked = false;
             } catch (_) { failed += 1; }
         }
         if (failed) {

@@ -52,10 +52,22 @@ V2 exige exactamente las colecciones del contrato y rechaza extras.
 3. Rehidratación **completa y obligatoria** de los GUIDs del archivo, incluidos
    aquellos cuyos datos locales se conservaron por frescura.
 4. Checker obligatorio con Sonarr y, si está activada, IA. Revisa todas las fichas;
-   las manuales se contrastan sin sobrescribir su elección, título o temporada.
-5. El job termina `completed` solo si se completan las fases sin errores/omisiones.
-   Cancelación, discrepancias o fallos producen `incomplete`, conservando los
-   datos ya confirmados y permitiendo reimportar para completar la revisión.
+   las manuales se contrastan sin sobrescribir su elección, título o temporada. La
+   vista previa del checker resuelve con los archivos, el foro y la fecha de la
+   ficha, igual que el worker.
+5. Una ficha que falla o discrepa en el checker se pide otra vez al tracker por su
+   id del indexador (el mismo raspado que la rehidratación, cediendo el turno a
+   Sonarr) y se revisa de nuevo con lo recién raspado:
+   - automática: el runner la vuelve a identificar;
+   - manual en desacuerdo: se refresca su serie en Sonarr y la decisión se conserva
+     si la serie está verificada por Sonarr y, con temporada manual, esa temporada
+     existe y contiene los episodios elegidos. Si no, se liberan la identidad y la
+     temporada manuales y la ficha se identifica como una nueva del tracker.
+   Si el tracker no devuelve la ficha, la decisión manual queda intacta.
+6. El job termina `completed` si la rehidratación no deja fichas fallidas ni
+   omitidas y el checker revisa todas. Una ficha raspada con avisos (parcial) cuenta
+   como raspada. Cancelación o fallos producen `incomplete`, conservando los datos
+   ya confirmados; los eventos dicen qué fichas no se revisaron.
 
 Los maestros importados no acreditan identidad; observaciones del foro pierden
 `verified` hasta el raspado nuevo y las recomendaciones importadas quedan como

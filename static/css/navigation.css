@@ -296,3 +296,6 @@ body:not(.navigation-ready) .sidebar-backdrop {
 .notification-panel { width: min(64rem, calc(100vw - 2rem)); max-height: 85vh; min-height: 24rem; overflow-y: auto; padding: 2rem; margin: auto; color: #eee6ff; box-shadow: 0 16px 48px #000a; }
 .notification-panel:not([open]) { display: none; }
 @media (max-width: 640px) { .notification-panel { padding: 1rem; } }
+
+.notification-indicator[data-severity="idle"] { color: #9ca3af; }
+.poster-size-controls button[aria-pressed="true"] { color: #000; background: var(--accent-yellow); }

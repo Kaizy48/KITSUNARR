@@ -1,5 +1,6 @@
 import os
 import asyncio
+import functools
 from contextlib import asynccontextmanager
 import jwt
 from fastapi.responses import RedirectResponse
@@ -15,7 +16,7 @@ from sqlmodel import Session, select
 from core.database.engine import engine, create_db_and_tables
 from core.app.logger import logger
 from core.database.models import SystemConfig
-from core.app.encrypt import SECRETS_FILE, MASTER_KEY, decrypt_secret
+from core.app.encrypt import SECRETS_FILE, MASTER_KEY, decrypt_secret, session_matches
 from core.app.background import worker_loop, configure_worker
 from services.metadata.catalog import SonarrCatalog
 from services.metadata.tasks import CatalogTasks
@@ -24,7 +25,7 @@ from services.metadata.identity_runner import IdentityRunner
 from services.ai.runtime import IdentityAI
 from services.artwork.resolver import ArtworkResolver
 
-from api.torznab.torznab import router as torznab_router
+from api.torznab.torznab import complete_recent_series, router as torznab_router
 from api.ui.router import router as ui_router
 from api.ui.torrents import cancel_active_rehydrate_task
 
@@ -47,8 +48,10 @@ HOST = os.getenv("KITSUNARR_HOST", "0.0.0.0")
 # al apagar y no se inicia descarga masiva al arrancar.
 # SearchJobs posee búsquedas admitidas tras responder HTTP: al apagar se cierra
 # primero, drenando escrituras antes de detener worker/catálogo. No persiste cola.
-# ForumDiscovery posee una cola16 y consumidor único: solo OtrosFansubs, con
+# ForumDiscovery posee una cola acotada y consumidor único: solo OtrosFansubs, con
 # plazo/pacing/dedupe y evidencia local invalidable. Se cierra antes del worker.
+# RecentUploads consulta las últimas subidas según su calendario guardado; usa el
+# runner compartido, así que se cierra el primero.
 # ------------------------------------------------------------
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -94,6 +97,10 @@ async def lifespan(app: FastAPI):
     app.state.forum_discovery = ForumDiscovery(engine, changed=wake_worker, paused=is_worker_paused)
     app.state.identity_runner.forum_jobs = app.state.forum_discovery
     app.state.forum_discovery.start()
+    from services.recent_uploads import RecentUploads
+    app.state.recent_uploads = RecentUploads(engine, app.state.identity_runner, changed=wake_worker,
+        paused=is_worker_paused, complete=functools.partial(complete_recent_series, app, {}))
+    app.state.recent_uploads.start()
     worker_task = asyncio.create_task(worker_loop(), name="kitsunarr-worker")
     logger.info("✅ Kitsunarr Core iniciado correctamente. Listo para recibir peticiones.")
     try:
@@ -102,10 +109,12 @@ async def lifespan(app: FastAPI):
         logger.info("🛑 Deteniendo trabajadores de fondo de Kitsunarr...")
         try:
             try:
+                await app.state.recent_uploads.close()
                 await app.state.search_jobs.close()
             finally:
                 await app.state.forum_discovery.close()
         finally:
+            app.state.recent_uploads = None
             app.state.search_jobs = None
             app.state.forum_discovery = None
             await app.state.catalog_imports.close()
@@ -151,7 +160,8 @@ app.mount("/static", StaticFiles(directory="static"), name="static")
 # ------------------------------------------------------------
 # Recibe Request y call_next; devuelve la respuesta del handler o redirect/401
 # según configuración y credenciales. Consulta SystemConfig y valida JWT o API
-# key según la ruta. Setup, login y estáticos son públicos. Las operaciones de
+# key según la ruta; una sesión solo vale si su token es del administrador
+# actual (session_matches). Setup, login y estáticos son públicos. Las operaciones de
 # administración, incluido el reinicio, requieren sesión. Propaga errores del
 # handler al tratamiento global y depende de decrypt_secret, MASTER_KEY y PyJWT.
 # ------------------------------------------------------------
@@ -186,19 +196,16 @@ async def security_middleware(request: Request, call_next):
         provided_apikey = request.query_params.get("apikey", "")
         token = request.cookies.get("kitsunarr_session")
 
+        with Session(engine) as session:
+            config = session.exec(select(SystemConfig)).first()
+        has_valid_api_key = bool(config and _api_key_matches(config.api_key, provided_apikey))
+
         has_valid_session = False
         if token:
             try:
-                jwt.decode(token, MASTER_KEY, algorithms=["HS256"])
-                has_valid_session = True
+                has_valid_session = session_matches(jwt.decode(token, MASTER_KEY, algorithms=["HS256"]), config)
             except Exception:
                 has_valid_session = False
-
-        has_valid_api_key = False
-        with Session(engine) as session:
-            config = session.exec(select(SystemConfig)).first()
-            if config and _api_key_matches(config.api_key, provided_apikey):
-                has_valid_api_key = True
 
         if not has_valid_session and not has_valid_api_key:
             logger.warning(f"❌ Acceso denegado a {path} (sin sesión válida ni API Key válida)")
@@ -215,8 +222,7 @@ async def security_middleware(request: Request, call_next):
     
     if token:
         try:
-            jwt.decode(token, MASTER_KEY, algorithms=["HS256"])
-            is_authenticated = True
+            is_authenticated = session_matches(jwt.decode(token, MASTER_KEY, algorithms=["HS256"]), config)
         except Exception:
             pass
             

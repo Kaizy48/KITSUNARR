@@ -15,14 +15,14 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 from fastapi import FastAPI
-from sqlmodel import Session, SQLModel, select
+from sqlmodel import Session, SQLModel, delete, select
 
 from api.ui import ai as ai_api, torrents as torrents_api, identity as tvdb_api
 from api.torznab import torznab
 from core.app import background
 from core.app.catalog_io import catalog_session
 from core.database.connection import create_sqlite_engine
-from core.database.models import AIConfig, AIModel, Series, Season, SystemConfig, TorrentCache, TorrentSeriesCandidate
+from core.database.models import AIConfig, AIModel, Episode, Series, Season, SystemConfig, TorrentCache, TorrentSeriesCandidate
 from services.ai.identity import IdentityAIError, identify_cloud
 from services.ai.runtime import IdentityAI, reserve_quota, quota_snapshot
 from services.arr.sonarr_client import SonarrError
@@ -284,6 +284,73 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.row()["normalization_source"], self.row()["normalized_title"]), ("manual", "Decisión personal"))
 
     # ------------------------------------------------------------
+    # El rango elegido a mano se guarda con su temporada, sale en el título y sobrevive al
+    # worker; enviar la temporada sin rango lo quita, y editar otros campos no lo toca.
+    # Un rango invertido, sin temporada o ajeno al catálogo no guarda nada.
+    # ------------------------------------------------------------
+    async def test_manual_episode_range(self):
+        await self.runner.process(["a"])
+        with Session(self.engine) as session:
+            session.add_all(Episode(series_id=self.row()["series_id"], season_number=0, episode_number=number,
+                                    title=f"Especial {number}") for number in (81, 82))
+            session.commit()
+
+        # ------------------------------------------------------------
+        # Guarda los cambios por la API y devuelve su respuesta.
+        # ------------------------------------------------------------
+        async def save(**values):
+            return (await self.client.put("/api/ui/cache/a", json={"ai_translated_title": "Título", **values})).json()
+
+        covered = lambda: (self.row()["parsed_season"], self.row()["covered_episode_start"], self.row()["covered_episode_end"])
+        self.assertTrue((await save(tvdb_id="101", parsed_season=0, covered_episodes=[81, 82]))["success"])
+        await self.runner.process(["a"])
+        self.assertEqual(covered(), (0, 81, 82))
+        detail = (await self.client.get("/api/ui/cache/torrent/a")).json()["torrent"]
+        self.assertIn("S00E81-E82", detail["publication_title"])
+        self.assertEqual(detail["covered_episodes"], [81, 82])
+        self.assertTrue((await save(tvdb_id="101"))["success"])
+        self.assertEqual(covered(), (0, 81, 82))
+        for season, episodes, message in ((0, [82, 81], "menor a mayor"), (-1, [81, 81], "temporada"),
+                                          (0, [81, 99], "no existe")):
+            result = await save(tvdb_id="101", parsed_season=season, covered_episodes=episodes)
+            self.assertFalse(result["success"])
+            self.assertIn(message, result["error"])
+        self.assertEqual(covered(), (0, 81, 82))
+        self.assertTrue((await save(tvdb_id="101", parsed_season=0))["success"])
+        self.assertEqual(covered(), (0, None, None))
+
+    # ------------------------------------------------------------
+    # La ficha que cruza temporadas llega a la estantería y al detalle con el tramo de cada una y
+    # si la cubre entera; su temporada y su título publicado no cambian. Fijarla a mano como
+    # «sin temporada» retira el dato.
+    # ------------------------------------------------------------
+    async def test_season_spans_reach_webui_only(self):
+        await self.runner.process(["a"])
+        series_id = self.row()["series_id"]
+        with Session(self.engine) as session:
+            session.execute(delete(Episode).where(Episode.series_id == series_id))
+            for number in (1, 2):
+                if session.get(Season, (series_id, number)) is None:
+                    session.add(Season(series_id=series_id, season_number=number))
+            session.commit()
+            session.add_all(Episode(series_id=series_id, season_number=1 + (number > 4), absolute_number=number,
+                                    episode_number=number - 4 * (number > 4)) for number in range(1, 9))
+            title = session.get(Series, series_id).title
+            session.commit()
+        self.edit(original_title=f"{title} [003-008]", parsed_season=-1, covered_episode_start=None, covered_episode_end=None,
+                  file_entries_json=json.dumps([dict(path=f"{title} - {number:02d}.mkv") for number in range(3, 9)]))
+        expected = [dict(season=1, start=3, end=4, full=False), dict(season=2, start=1, end=4, full=True)]
+        shelf = (await self.client.get("/api/ui/cache/series/101")).json()["torrents"]
+        self.assertEqual([item["season_spans"] for item in shelf if item["guid"] == "a"], [expected])
+        detail = (await self.client.get("/api/ui/cache/torrent/a")).json()["torrent"]
+        self.assertEqual((detail["season_spans"], detail["parsed_season"]), (expected, -1))
+        self.assertNotIn("S01", detail["publication_title"])
+        with Session(self.engine) as session:
+            self.assertNotIn("season_spans", torrent_projection(session.get(TorrentCache, "a"), session))
+        self.edit(normalization_source="manual")
+        self.assertIsNone((await self.client.get("/api/ui/cache/torrent/a")).json()["torrent"]["season_spans"])
+
+    # ------------------------------------------------------------
     # ID no acreditado no aplica ni parte de una edición. Candidatos neutrales
     # de otra revisión no aparecen y borrar torrent elimina relaciones.
     # ------------------------------------------------------------
@@ -459,7 +526,9 @@ function node(id) {
   return elements[id] ||= {value:'', children:[], classList:{add(){},remove(){}},
     replaceChildren(){this.children=[]},appendChild(child){this.children.push(child)}};
 }
-const scope = {console, URL, setTimeout, window:{confirm:()=>false},
+/* Option mínimo para los desplegables de episodios: solo texto y valor. */
+function Option(text, value) { this.text = text; this.value = value; }
+const scope = {console, URL, setTimeout, Option, window:{confirm:()=>false},
  document:{getElementById:node,addEventListener(){}}, showToast(){}};
 vm.createContext(scope);
 vm.runInContext(fs.readFileSync('static/js/views/edit_torrent.js','utf8'),scope);

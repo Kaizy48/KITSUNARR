@@ -44,7 +44,7 @@ ERROR_MESSAGES = {
 class SonarrError(Exception):
     # ------------------------------------------------------------
     # Error tipado por código cerrado; no conserva request, URL, headers, body
-    # ni excepción HTTP original. Atributos seguros para UI/tests/backoff futuro.
+    # ni excepción HTTP original. Atributos seguros para UI, tests y backoff.
     # Sin I/O; un código desconocido es error de programación (KeyError).
     # ------------------------------------------------------------
     def __init__(self, code: str, *, status: int | None = None, retry_after: int | None = None):

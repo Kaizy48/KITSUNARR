@@ -6,6 +6,7 @@ from api.ui.system import router as system_router
 from api.ui.sonarr import router as sonarr_router
 from api.ui.indexers import router as indexers_router
 from api.ui.torrents import router as torrents_router
+from api.ui.recent import router as recent_router
 from api.ui.identity import router as identity_router
 from api.ui.ai import router as ai_router
 from api.ui.logs import router as logs_router
@@ -25,6 +26,7 @@ router.include_router(system_router)
 router.include_router(sonarr_router)
 router.include_router(indexers_router)
 router.include_router(torrents_router)
+router.include_router(recent_router)
 router.include_router(identity_router)
 router.include_router(ai_router)
 router.include_router(logs_router)

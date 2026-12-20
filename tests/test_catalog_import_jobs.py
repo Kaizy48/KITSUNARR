@@ -48,10 +48,10 @@ class ImportJobsTests(unittest.IsolatedAsyncioTestCase):
             return {'result': {'tvdb_id': 42}, 'preview': {'parsed_season': 0, 'tvdb_resolution': {'rejection_reason': None}}}
         self.runner = SimpleNamespace(import_review_guids=set(),
             process=AsyncMock(return_value={'processed': 1, 'failed': 0}),
-            preview=AsyncMock(side_effect=preview))
+            preview=AsyncMock(side_effect=preview), catalog=SimpleNamespace(resolve=AsyncMock()))
         self.rehydrate = SimpleNamespace(_create_rehydrate_job=AsyncMock(return_value=('test-job', True)),
             _register_rehydrate_task=AsyncMock(), _release_rehydrate_task=AsyncMock(), _finish_rehydrate_job=AsyncMock(),
-            _run_rehydrate_job=AsyncMock(), get_rehydrate_job_status=AsyncMock(return_value={
+            _run_rehydrate_job=AsyncMock(), _rehydrate_guid=AsyncMock(return_value='unchanged'), get_rehydrate_job_status=AsyncMock(return_value={
                 'job': {'status': 'completed', 'refreshed': 1, 'processed': 1, 'failed': 0, 'partial': 0, 'skipped': 0}}))
         self.jobs = CatalogImportJobs(self.engine, self.runner, self.rehydrate)
         self.addAsyncCleanup(self.jobs.close)
@@ -144,14 +144,17 @@ class ImportJobsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.jobs.job['status'], 'completed')
 
     # ------------------------------------------------------------
-    # Un parcial del tracker no impide revisar las fichas, pero nunca es éxito.
+    # Una ficha raspada con avisos (parcial, ya reintentada por la rehidratación)
+    # cuenta como raspada; una fallida u omitida deja la importación incompleta.
     # ------------------------------------------------------------
-    async def test_partial_rehydrate_is_not_success(self):
+    async def test_partial_rehydrate_counts_as_scraped(self):
         self.rehydrate.get_rehydrate_job_status.return_value['job']['partial'] = 1
+        await self.jobs.start(encode_catalog(sample_catalog())); await self.jobs.task
+        self.assertEqual(self.jobs.job['status'], 'completed')
+        self.rehydrate.get_rehydrate_job_status.return_value['job'].update(partial=0, failed=1)
         await self.jobs.start(encode_catalog(sample_catalog())); await self.jobs.task
         self.assertEqual(self.jobs.job['status'], 'incomplete')
         self.assertTrue(self.jobs.job['restored'])
-        self.runner.preview.assert_awaited_once()
 
     # ------------------------------------------------------------
     # Un fallo IA conserva restauración y marca proceso incompleto con conteo.
@@ -159,27 +162,75 @@ class ImportJobsTests(unittest.IsolatedAsyncioTestCase):
     async def test_checker_failure_is_not_success(self):
         self.runner.preview.side_effect = ValueError('no revelar cuerpo remoto')
         await self.jobs.start(encode_catalog(sample_catalog())); await self.jobs.task
+        self.rehydrate._rehydrate_guid.assert_awaited_once()
         self.assertEqual(self.jobs.job['status'], 'incomplete')
         self.assertEqual(self.jobs.job['failed'], 1)
         self.assertNotIn('cuerpo remoto', str(await self.jobs.read()))
 
     # ------------------------------------------------------------
-    # Discrepancia manual exige revisión, no reasigna serie o temporada en
-    # silencio.
+    # Discrepancia manual: la ficha se pide otra vez al tracker y, si su serie y
+    # su temporada siguen existiendo en Sonarr, la decisión manual se conserva
+    # sin reasignar serie ni temporada.
     # ------------------------------------------------------------
-    async def test_manual_disagreement_remains_incomplete(self):
+    async def test_manual_disagreement_rescrapes_and_keeps_valid_decision(self):
+        self.runner.preview.side_effect = None
+        self.runner.preview.return_value = {'result': {'tvdb_id': 43}, 'preview': {
+            'parsed_season': 2, 'tvdb_resolution': {'rejection_reason': None}}}
+        # ------------------------------------------------------------
+        # Simula el refresco de la serie en Sonarr, que la deja verificada.
+        # ------------------------------------------------------------
+        async def resolve(tvdb_id, **kwargs):
+            with Session(self.engine) as session:
+                master = session.exec(select(Series).where(Series.tvdb_id == tvdb_id)).one()
+                master.origin = 'sonarr_lookup'; master.in_sonarr_library = False
+                master.identity_verified_at = datetime(2026, 9, 27)
+                session.add(master); session.commit()
+        self.runner.catalog.resolve.side_effect = resolve
+        await self.jobs.start(encode_catalog(sample_catalog())); await self.jobs.task
+        self.assertEqual(self.jobs.job['status'], 'completed')
+        self.rehydrate._rehydrate_guid.assert_awaited_once()
+        self.runner.catalog.resolve.assert_awaited_once_with(42, force=True, episodes=True)
+        self.runner.process.assert_not_awaited()
+        with Session(self.engine) as session:
+            row = session.get(TorrentCache, 'UNF-test')
+            self.assertEqual((row.identity_source, row.identification_status, row.parsed_season), ('manual', 'ready', 0))
+            self.assertEqual(session.get(Series, row.series_id).tvdb_id, 42)
+
+    # ------------------------------------------------------------
+    # Discrepancia manual que Sonarr ya no respalda (serie sin verificar): la
+    # ficha vuelve a la identificación automática en lugar de quedar bloqueada.
+    # ------------------------------------------------------------
+    async def test_manual_disagreement_without_sonarr_goes_automatic(self):
         self.runner.preview.side_effect = None
         self.runner.preview.return_value = {'result': {'tvdb_id': 43}, 'preview': {
             'parsed_season': 2, 'tvdb_resolution': {'rejection_reason': None}}}
         await self.jobs.start(encode_catalog(sample_catalog())); await self.jobs.task
-        self.assertEqual(self.jobs.job['status'], 'incomplete')
+        self.assertEqual(self.jobs.job['status'], 'completed')
+        self.runner.process.assert_awaited_once_with(['UNF-test'], force_ai=True)
         with Session(self.engine) as session:
             row = session.get(TorrentCache, 'UNF-test')
-            self.assertEqual(row.parsed_season, 0)
-            self.assertEqual(session.get(Series, row.series_id).tvdb_id, 42)
+            self.assertEqual((row.identity_source, row.normalization_source), ('automatic', 'automatic'))
 
     # ------------------------------------------------------------
-    # Configuración modificada durante preview invalida la acreditación manual.
+    # Si la ficha no vuelve del tracker, no se toca la decisión manual y la
+    # importación queda incompleta.
+    # ------------------------------------------------------------
+    async def test_manual_disagreement_without_tracker_remains_incomplete(self):
+        self.runner.preview.side_effect = None
+        self.runner.preview.return_value = {'result': {'tvdb_id': 43}, 'preview': {
+            'parsed_season': 2, 'tvdb_resolution': {'rejection_reason': None}}}
+        self.rehydrate._rehydrate_guid.return_value = 'failed'
+        await self.jobs.start(encode_catalog(sample_catalog())); await self.jobs.task
+        self.assertEqual(self.jobs.job['status'], 'incomplete')
+        self.runner.process.assert_not_awaited()
+        with Session(self.engine) as session:
+            row = session.get(TorrentCache, 'UNF-test')
+            self.assertEqual((row.identity_source, row.parsed_season), ('manual', 0))
+
+    # ------------------------------------------------------------
+    # Configuración modificada durante preview invalida la acreditación por
+    # preview; tras volver a raspar, la decisión manual solo se conserva porque
+    # Sonarr la respalda, con una huella tomada después del cambio.
     # ------------------------------------------------------------
     async def test_manual_concurrent_configuration_change(self):
         original = self.runner.preview.side_effect
@@ -195,7 +246,11 @@ class ImportJobsTests(unittest.IsolatedAsyncioTestCase):
             return answer
         self.runner.preview.side_effect = changed
         await self.jobs.start(encode_catalog(sample_catalog())); await self.jobs.task
-        self.assertEqual(self.jobs.job['status'], 'incomplete')
+        self.assertEqual(self.runner.preview.await_count, 2)
+        self.rehydrate._rehydrate_guid.assert_awaited_once()
+        self.assertEqual(self.jobs.job['status'], 'completed')
+        with Session(self.engine) as session:
+            self.assertEqual(session.get(TorrentCache, 'UNF-test').identity_source, 'manual')
 
     # ------------------------------------------------------------
     # Un índice de rehydrate ocupado impide confirmar restauración prematura.
@@ -235,6 +290,34 @@ class ImportJobsTests(unittest.IsolatedAsyncioTestCase):
                 self.assertGreater(session.get(TorrentCache, 'UNF-test').last_scraped_at, datetime(2026, 9, 22))
         finally:
             await jobs.close()
+
+    # ------------------------------------------------------------
+    # La rehidratación real repite una vez la ficha que el tracker no devolvió y,
+    # si responde, la cuenta como raspada. DB temporal; tracker simulado.
+    # ------------------------------------------------------------
+    async def test_rehydrate_retries_failed_ficha(self):
+        from api.ui import torrents
+        fields = {'engine': self.engine, '_rehydrate_jobs_lock': asyncio.Lock(),
+                  '_rehydrate_active_job': None, '_rehydrate_last_terminal_job': None,
+                  '_rehydrate_active_task': None}
+        for name, value in fields.items():
+            replacement = patch.object(torrents, name, value)
+            replacement.start(); self.addCleanup(replacement.stop)
+        sample = sample_catalog()
+        sample['torrents'][0]['source_guid'] = '202'
+        payload = {'structurally_valid': True, 'scraped_from_tracker': True, 'source_guid': '202',
+                   'tracker_title': '名前', 'size_bytes': 5209240670,
+                   'scrape_revision': torrents.REHYDRATE_SCRAPE_REVISION,
+                   'observed_fields': ['source_guid', 'tracker_title', 'size_bytes'], 'partial': False}
+        indexer = SimpleNamespace(rehydrate_torrent=AsyncMock(side_effect=[None, payload]))
+        import_catalog(self.engine, encode_catalog(sample))
+        job_id, _ = await torrents._create_rehydrate_job('selected', 'complete', 1)
+        with patch.object(torrents.indexer_manager, 'get_indexer', return_value=indexer), \
+                patch.object(torrents.asyncio, 'sleep', AsyncMock()):
+            await torrents._run_rehydrate_job(job_id, ['UNF-test'])
+        job = (await torrents.get_rehydrate_job_status(job_id))['job']
+        self.assertEqual((job['status'], job['refreshed'], job['failed']), ('completed', 1, 0))
+        self.assertEqual(indexer.rehydrate_torrent.await_count, 2)
 
     # ------------------------------------------------------------
     # Reenviar mismo archivo activo reengancha; otro no crea job ni duplica I/O.

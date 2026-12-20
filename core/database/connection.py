@@ -30,7 +30,7 @@ def _enable_foreign_keys(dbapi_connection, connection_record) -> None:
 
 # ------------------------------------------------------------
 # Recibe ruta SQLite y política de claves foráneas; devuelve engine lazy con
-# timeout20s y check_same_thread=False. No crea carpetas ni esquema. Cuando
+# timeout 20s y check_same_thread=False. No crea carpetas ni esquema. Cuando
 # enforce_foreign_keys es True registra _enable_foreign_keys en cada conexión; el
 # caller cierra sesiones y dispone el engine. Los errores SQLAlchemy se propagan.
 # ------------------------------------------------------------

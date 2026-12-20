@@ -12,6 +12,9 @@ snapshot incluye `tracker_availability` (desde cuándo, motivo y segundos hasta
 la próxima sonda), leído de memoria sin red. La prueba de conexión del indexador
 devuelve entonces `tracker_unavailable` y no renueva la sesión. Las capacidades de
 búsqueda, identificación, registro, cliente e IA se representan por separado.
+`recent_feeds` resume, por indexador, el calendario de las últimas subidas
+(intervalo, última y próxima consulta y código del último error); de él
+sale el indicador RSS de la cabecera.
 
 ## Sondas
 

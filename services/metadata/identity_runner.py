@@ -168,11 +168,11 @@ class IdentityRunner:
     # ------------------------------------------------------------
     # Biblioteca Sonarr + recomendaciones aditivas, sin lookup ni maestros previos.
     # Limpia títulos y fansub para descubrir y comparar sin confundir sus números.
-    # Reúne todos los recomendados elegibles y5extras, compara globalmente todos
+    # Reúne todos los recomendados elegibles y 5 extras, compara globalmente todos
     # los prefijos/IDs con traza por GUID, penalizando recortes respecto al completo.
     # IA habilitada elige siempre, recibe variantes en un solo prompt; null no se
     # sustituye por el comparador. Sin IA usa >=80% sin empates/prefijos genéricos.
-    # Hasta5+recomendados selecciones (una por ID), repite tras descarte del elegido;
+    # Hasta 5+recomendados selecciones (una por ID), repite tras descarte del elegido;
     # falta de elección termina inmediatamente. Red/auth conserva hipótesis.
     # Preview no persiste maestro/pool. Los datos de la elección se devuelven
     # preparados y el escritor del vínculo decide si puede materializarlos.
@@ -185,8 +185,10 @@ class IdentityRunner:
     # existente; no infiere parsed_season. Candidatos completos de referencia
     # evitan sustituir una secuela exacta por su base tras descartarla.
     # Sin elección determinista, un subtítulo bajo un padre exacto puede
-    # contrastarse contra S00 de Sonarr. Solo una coincidencia de padre acredita;
-    # no añade temporadas ni mezcla SteinsGate0 con SteinsGate.
+    # contrastarse contra S00 de Sonarr, por título o por año y duración del hilo. Solo
+    # una coincidencia de padre acredita;
+    # no añade temporadas ni mezcla una serie con otra que solo añade una cifra
+    # pegada al título (`Título0` frente a `Título`).
     # Si el título no encaja con nadie (no por empate), un nombre alternativo puede
     # acreditar identidad con coincidencia EXACTA (_identity_from_name): primero el
     # «Título original» del hilo del foro y después el nombre común de los vídeos.
@@ -247,7 +249,7 @@ class IdentityRunner:
                         if special_subtitle(title, [parent.title, *parent.aliases]) is None:
                             continue
                         evidence = await self.catalog.prepare_series(parent.tvdb_id, expected_connection=found.connection,
-                            special_title=title)
+                            special_title=title, special_work=getattr(snapshot, 'single_work', None))
                         if evidence is not None and compatible_series_title(title, candidate_from_sonarr(evidence.item)):
                             specials.append((parent.tvdb_id, evidence))
                     if len(specials) == 1:
@@ -293,6 +295,20 @@ class IdentityRunner:
         logger.warning('Identificación terminada: candidatos agotados | guid=%s | selecciones=%s | restantes=%s',
             snapshot.guid, maximum, len(found.candidates), extra={'category': 'METADATA'})
         return found, None, translated, None
+
+    # ------------------------------------------------------------
+    # Indica qué serie de la biblioteca de Sonarr corresponde a una ficha que aún no
+    # está guardada, con las mismas reglas que el worker y sin IA. Recibe un objeto
+    # con guid, title, fansub, description, files_json, forum_title y single_work; devuelve el id
+    # TVDB o None. No escribe nada. Espera el slot del runner, porque el catálogo no
+    # admite operaciones simultáneas. Errores de Sonarr/catálogo se propagan.
+    # Depende de _resolve. La usa RecentUploads.match.
+    # ------------------------------------------------------------
+    async def recognize(self, snapshot):
+        async with self._lock:
+            async with asyncio.timeout(180):
+                _, _, _, staged = await self._resolve(snapshot, None)
+        return staged.item.series.tvdb_id if staged is not None else None
 
     # ------------------------------------------------------------
     # Nombre común de los vídeos de la ficha (file_identity_title) o None si no
@@ -377,7 +393,7 @@ class IdentityRunner:
                     answer = await self.ai.infer(config, snapshot.title, snapshot.description[:6000], ())
                     selected, translated, staged = None, answer.translated_title, None
                 decision, review = await database_call(store.preview_decision, self.engine,
-                    snapshot.title, snapshot.description, None, translated, staged=staged)
+                    snapshot.title, snapshot.description, None, translated, staged=staged, guid=guid)
                 return {"success": True, "result": {"tvdb_id": selected, "translated_title": translated or decision.normalized_title},
                     "preview": {"guid": guid, "ai_translated_title": decision.normalized_title,
                         "parsed_season": decision.parsed_season, "normalization_status": "blocked" if review else "ready",

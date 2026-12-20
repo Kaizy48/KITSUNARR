@@ -68,7 +68,8 @@ ejecutar la suite dentro de un contenedor, monta el checkout en solo lectura.
 ## Cambio de esquema y rollback
 
 La 0.6.1 requiere instalación limpia: añade columnas de partes de temporada, marcas de
-final de Sonarr y la caché de hilos del foro. No reutilizar SQLite antiguo esperando que
+final de Sonarr y la caché de hilos del foro. La 0.6.2 solo añade tablas y arranca
+sobre una base 0.6.1; las sesiones de la WebUI emitidas antes dejan de valer. No reutilizar SQLite antiguo esperando que
 `create_all()` añada columnas/constraints. Respaldar con la app detenida el conjunto
 de datos y secretos, conservar la imagen anterior y verificar el respaldo.
 Con SQLite activo no basta copiar solo `.db` ignorando WAL/SHM.

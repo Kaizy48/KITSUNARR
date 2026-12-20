@@ -2,7 +2,7 @@
 {% set active_page = "config" %}
 {% block title %}Configuración{% endblock %}
 {% block header_title %}CONFIGURACIÓN{% endblock %}
-{% block extra_css %}<link rel="stylesheet" href="{{ url_for('static', path='css/settings.css') }}">{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{{ url_for('static', path='css/settings.css') }}?v={{ asset_version('css/settings.css') }}">{% endblock %}
 
 {# Campo accesible reutilizado por conexiones; solo renderiza valores escapados. #}
 {% macro field(id, label, value='', placeholder='', type='text', help='') %}
@@ -107,4 +107,4 @@
 </div>
 {% endblock %}
 {% block modals %}{% include 'components/modal_system.html' %}{% include 'components/modal_ai.html' %}{% endblock %}
-{% block extra_js %}<script src="{{ url_for('static', path='js/views/config.js') }}"></script><script src="{{ url_for('static', path='js/views/settings.js') }}"></script>{% endblock %}
+{% block extra_js %}<script src="{{ url_for('static', path='js/views/config.js') }}?v={{ asset_version('js/views/config.js') }}"></script><script src="{{ url_for('static', path='js/views/settings.js') }}?v={{ asset_version('js/views/settings.js') }}"></script>{% endblock %}

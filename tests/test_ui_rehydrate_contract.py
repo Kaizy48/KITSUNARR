@@ -1,7 +1,8 @@
 import asyncio
 import unittest
 from datetime import datetime, timedelta, timezone
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from sqlalchemy.pool import StaticPool
 from sqlmodel import SQLModel, Session, create_engine, select
@@ -557,6 +558,26 @@ class RehydrateBackendContractTests(unittest.TestCase):
         self.assertEqual(torrent.tracker_leechers, 2)
         self.assertEqual(torrent.peers_seeds, 50)
         self.assertEqual(torrent.peers_leechs, 40)
+
+
+    # ------------------------------------------------------------
+    # El endpoint entrega el mensaje del tracker; si esa consulta falla, conserva las
+    # métricas y no avisa. Cliente qB simulado y SQLite temporal, sin red.
+    # ------------------------------------------------------------
+    def test_telemetry_survives_a_failed_tracker_query(self):
+        with Session(self.test_engine) as session:
+            session.add(TorrentCache(guid="UNF-505", original_title="Ficha", enriched_title="Ficha", info_hash="a" * 40))
+            session.commit()
+        config = SimpleNamespace(qbittorrent_url="http://qb.invalid", qbittorrent_user="u")
+        metrics = {"client_status": "stalledDL", "progress": 0.5}
+        for query, expected in (({"return_value": "No registrado"}, "No registrado"),
+                                ({"side_effect": torrents_api.QBittorrentError("fallo")}, None)):
+            with patch.object(torrents_api, "_load_qbittorrent_access", return_value=(config, "p", None)), \
+                    patch.object(torrents_api, "get_torrent_telemetry", AsyncMock(return_value=metrics)), \
+                    patch.object(torrents_api, "get_tracker_failure", AsyncMock(**query)):
+                result = asyncio.run(torrents_api.get_torrent_client_telemetry("UNF-505"))
+            self.assertTrue(result["success"])
+            self.assertEqual((result["telemetry"]["progress"], result["telemetry"]["tracker_failure"]), (0.5, expected))
 
 
 if __name__ == "__main__":

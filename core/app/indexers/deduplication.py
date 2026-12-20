@@ -18,7 +18,7 @@ _pending = 0
 # cancelación libera el lock y un nuevo caller vuelve a comprobar SQLite.
 # Comparte exclusión entre instancias del adaptador en el mismo event loop;
 # loops concurrentes no están soportados. No cambia límites/cadencia HTTP.
-# Admite64 callers activos/esperando; exceso falla sin reservar memoria por GUID.
+# Admite 64 callers activos/esperando; exceso falla sin reservar memoria por GUID.
 # ------------------------------------------------------------
 @asynccontextmanager
 async def ficha_guard(database, guid):

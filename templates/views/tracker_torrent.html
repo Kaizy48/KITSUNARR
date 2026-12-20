@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 
-{% set active_page = "cache" %}
+{% set active_page = "recent" if preview else "cache" %}
 
 {% block title %}Ficha del Torrent{% endblock %}
 {% block header_title %}FICHA DEL TORRENT{% endblock %}
 
 {% block content %}
-<input type="hidden" id="current_torrent_guid" value="{{ guid }}">
+<input type="hidden" id="current_torrent_guid" value="{{ guid }}" data-preview="{{ 'true' if preview else 'false' }}">
 
 <div class="torrent-detail-page">
     <div class="torrent-detail-toolbar">
@@ -20,6 +20,12 @@
                 <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>
                 <span>Ficha original</span>
             </a>
+            {% if preview %}
+            <button id="btn_keep_torrent" type="button" class="torrent-toolbar-button torrent-toolbar-button-edit" disabled>
+                <i class="fa-solid fa-bookmark" aria-hidden="true"></i>
+                <span>Guardar en la biblioteca</span>
+            </button>
+            {% else %}
             <button id="btn_edit_torrent" type="button" class="torrent-toolbar-button torrent-toolbar-button-edit">
                 <i class="fa-solid fa-pen" aria-hidden="true"></i>
                 <span>Editar</span>
@@ -32,6 +38,7 @@
                 <i class="fa-solid fa-trash-can" aria-hidden="true"></i>
                 <span>Eliminar</span>
             </button>
+            {% endif %}
         </div>
     </div>
 
@@ -39,6 +46,7 @@
         <aside class="torrent-detail-cover-column">
             <div class="torrent-detail-cover-shell">
                 <div id="detail_batch_badge" class="torrent-detail-batch hidden">Batch</div>
+                <div id="detail_spans_badge" class="torrent-detail-batch torrent-detail-spans hidden" title="Sonarr no admite torrents de varias temporadas">Varias temporadas</div>
                 <div id="detail_audio_badge" class="torrent-detail-batch torrent-detail-audio hidden" title="Solo pistas de audio: no se publica en Sonarr">Audio externo</div>
                 <img
                     id="detail_poster"
@@ -124,6 +132,7 @@
         </div>
     </section>
 
+    {% if not preview %}
     <section class="torrent-detail-client" aria-labelledby="detail_client_heading">
         <div class="torrent-detail-client-heading">
             <div class="torrent-detail-client-icon" aria-hidden="true">
@@ -162,6 +171,8 @@
                 <div><span>Pares qB</span><strong id="info_qb_peers">0 / 0</strong></div>
             </div>
 
+            <p id="info_qb_tracker_failure" class="torrent-detail-tracker-failure" role="status" hidden></p>
+
             <div class="torrent-detail-hash-row">
                 <span>Info hash</span>
                 <code id="info_qb_hash">—</code>
@@ -188,6 +199,7 @@
         </div>
     </section>
 
+    {% endif %}
     <div class="torrent-detail-content-grid">
         <section class="torrent-detail-panel torrent-detail-description" aria-labelledby="detail_description_heading">
             <div class="torrent-detail-panel-heading">

@@ -26,6 +26,6 @@
 {% endblock %}
 {% block extra_js %}
 <script src="{{ url_for('static', path='js/views/catalog_posters.js') }}?v={{ asset_version('js/views/catalog_posters.js') }}"></script>
-{% if not remote_search %}<script src="{{ url_for('static', path='js/core/series_delete.js') }}"></script>{% endif %}
+{% if not remote_search %}<script src="{{ url_for('static', path='js/core/series_delete.js') }}?v={{ asset_version('js/core/series_delete.js') }}"></script>{% endif %}
 <script src="{{ url_for('static', path='js/views/library.js') }}?v={{ asset_version('js/views/library.js') }}"></script>
 {% endblock %}

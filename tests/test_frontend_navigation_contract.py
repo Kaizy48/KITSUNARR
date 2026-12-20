@@ -21,6 +21,7 @@ class FrontendNavigationContractTests(unittest.TestCase):
         expected_routes = (
             '/indexers',
             '/search',
+            '/recent',
             '/cache',
             '/series_search',
             '/library',

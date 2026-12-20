@@ -14,7 +14,7 @@ from core.database.catalog import apply_identity_decision, apply_normalization_d
 from services.metadata.contracts import IdentityDecision, NormalizationDecision
 from services.metadata.normalization import normalize_release, release_title
 from services.metadata.season_resolution import (resolve_season, alias_seasons, video_evidence, season_blocks,
-                                                 forum_work_year)
+                                                 forum_work_year, forum_single_work)
 
 
 # ------------------------------------------------------------
@@ -67,7 +67,7 @@ def observation(row):
 # ------------------------------------------------------------
 # Copia catálogo acreditado y produce huella de CONTENIDO. Refrescar timestamps
 # idénticos no invalida evidencia; importar/retirar Sonarr sí. Sesión del caller,
-# sin red/commit. Límite20kepisodios/200scopes falla cerrado.
+# sin red/commit. Límite 20k episodios/200 scopes falla cerrado.
 # ------------------------------------------------------------
 def catalog_evidence(session, series_id):
     if series_id is None:
@@ -82,16 +82,19 @@ def catalog_evidence(session, series_id):
         SeriesSeasonAlias.series_id == series_id).order_by(SeriesSeasonAlias.position).limit(201))]
     if not episodes or len(episodes) > 20000 or len(aliases) > 200:
         return None
+    from services.metadata.catalog_store import with_special_minutes
+    with_special_minutes(session, series_id, episodes)
     token = digest([series.tvdb_id, series.sonarr_series_id, series.first_aired, seasons, episodes, aliases])
     return series, seasons, episodes, aliases, token
 
 
 # ------------------------------------------------------------
-# Valida procedencia de decisión derivada incluyendo cadenas≤16sin ciclos.
+# Valida procedencia de decisión derivada incluyendo cadenas≤16 sin ciclos.
 # No escribe ni hace red; una ancla borrada/editada/retirada deja de acreditar
 # inmediatamente la presentación. Mismo hilo derivado por fecha usa token de
 # inputs, evitando autorreferencia de la propia decisión.
-# Un ancla sin cobertura de vídeo ya no acredita derivados previamente guardados.
+# Un ancla sin cobertura de vídeo ya no acredita derivados previamente guardados, ni un
+# especial del mismo hilo: cada torrent del hilo puede ser un especial distinto.
 # ------------------------------------------------------------
 def valid_evidence(session, row, visited=()):
     record = session.get(TorrentForumEvidence, row.guid)
@@ -111,6 +114,8 @@ def valid_evidence(session, row, visited=()):
         found = sequel_block(session, row, observed, catalog, (*visited, row.guid)) if observed else None
         return bool(found and found[0].guid == record.anchor_guid and found[1][0] == record.season_number
             and record.source_token == row_token(found[0], decision=True))
+    if record.season_number == 0 and record.reason == 'mismo_hilo':
+        return False
     anchor = session.get(TorrentCache, record.anchor_guid) if record.anchor_guid else None
     return bool(anchor and anchor.guid != row.guid and anchor.identification_status == 'ready'
         and anchor.series_id == record.series_id and anchor.normalization_status == 'ready'
@@ -148,7 +153,7 @@ def files_for(row):
 
 # ------------------------------------------------------------
 # S01 requiere evidencia positiva: año de obra=estreno Sonarr, cantidad, secuela
-# scoped inequívoca aS02y ausencia de conflicto/partes. No usa fecha de subida ni
+# scoped inequívoca a S02 y ausencia de conflicto/partes. No usa fecha de subida ni
 # ausencia de precuela como prueba única. Una precuela solo deja de ser conflicto
 # si su hilo observado y catalogado acredita un especial S00 del mismo padre.
 # Sesión opcional para esa lectura local; sin red ni escrituras.
@@ -175,7 +180,7 @@ def dated_first_season(row, observed, catalog, session=None):
 # ------------------------------------------------------------
 # Distingue una precuela narrativa especial de una temporada anterior mediante
 # hilos ya observados del mismo ID y episodios S00 Sonarr. No traduce ni infiere
-# por ausencia/arista sola. Límite20fichas; una observación distinta no acredita.
+# por ausencia/arista sola. Límite 20 fichas; una observación distinta no acredita.
 # ------------------------------------------------------------
 def prequel_is_special(session, edge, catalog):
     from services.metadata.specials import matching_specials
@@ -231,6 +236,8 @@ def series_blocks(seasons, episodes):
 def sequel_block(session, row, observed, catalog, visited=()):
     if catalog is None or row.series_id is None:
         return None
+    # Hilo único de las relaciones de un tipo (precuela o secuela), o None si hay
+    # varios, ninguno o un id no entero. Pura; solo la usa sequel_block.
     def single(edges, kind):
         found = {edge.get('thread_id') for edge in edges if isinstance(edge, dict) and edge.get('kind') == kind}
         return next(iter(found)) if len(found) == 1 and type(next(iter(found))) is int else None
@@ -295,10 +302,11 @@ def anchor_video_coverage(row, catalog):
 
 
 # ------------------------------------------------------------
-# Busca anclas locales equivalentes (máximo100por hilo), con decisiones válidas,
+# Busca anclas locales equivalentes (máximo 100 por hilo), con decisiones válidas,
 # sin asumir coincidencia por texto ni extender secuelas como temporadas. Exige
 # un solo par(serie,temporada); discrepancias permanecen para revisión. Sin red.
-# Además requiere cobertura de vídeo propia en cada ancla, nunca solo audio.
+# Además requiere cobertura de vídeo propia en cada ancla, nunca solo audio. Un especial no
+# sirve de ancla a otro torrent de su mismo hilo, que suele reunir arcos, películas y OVA.
 # ------------------------------------------------------------
 def anchors_for(session, row, observed, anchor_guid=None):
     tids = {observed['thread_id']} | {edge.get('thread_id') for edge in observed['relations']
@@ -314,6 +322,8 @@ def anchors_for(session, row, observed, anchor_guid=None):
             continue
         source = observation(anchor)
         reason = equivalent(source, observed) if source else None
+        if reason == 'mismo_hilo' and anchor.parsed_season == 0:
+            continue
         if reason and anchor_video_coverage(anchor, catalog_evidence(session, anchor.series_id)):
             choices.append((anchor, reason))
     if len(choices) > 100 or len({(a.series_id, a.parsed_season) for a, _ in choices}) != 1:
@@ -331,7 +341,7 @@ def anchors_for(session, row, observed, anchor_guid=None):
 # el worker: un especial heredado conserva su episodio S00 y una temporada lejos
 # del año de la obra no se hereda.
 # Usa: anchors_for, dated_first_season, sequel_block, season_resolution.resolve_season,
-# season_resolution.forum_work_year. La usan: identity_runner y forum_discovery.
+# forum_work_year y forum_single_work. La usan: identity_runner y forum_discovery.
 # ------------------------------------------------------------
 def apply_forum(engine, guid, *, anchor_guid=None):
     with catalog_session(engine, write=True) as session:
@@ -393,7 +403,8 @@ def apply_forum(engine, guid, *, anchor_guid=None):
             files = files_for(row)
             result = resolve_season(title, description, seasons=catalog[1], episodes=catalog[2],
                 aliases=catalog[3], files=files, hint=hint, work_year=forum_work_year(row),
-                names=[catalog[0].title, *(catalog[0].aliases or ())])
+                names=[catalog[0].title, *(catalog[0].aliases or ())],
+                single_work=forum_single_work(row.tracker_metadata_json))
             # Sin vídeos propios no publicamos una temporada de vídeo por herencia.
             regular, _, specials, _ = video_evidence(files)
             if not regular and not specials:
@@ -432,7 +443,7 @@ def apply_forum(engine, guid, *, anchor_guid=None):
 # ------------------------------------------------------------
 # Vecinos cacheados del mismo hilo/grupo y de sus hilos de secuela (para que
 # el árbol de relaciones avance un eslabón cada vez que se acredita un ancla);
-# máximo200GUIDs por señal. Sin HTTP, solo identificadores. El grupo faltante
+# máximo 200 GUIDs por señal. Sin HTTP, solo identificadores. El grupo faltante
 # lo descubre el job supervisado.
 # ------------------------------------------------------------
 def related_guids(engine, guid):
@@ -449,7 +460,7 @@ def related_guids(engine, guid):
 
 
 # ------------------------------------------------------------
-# Revalida decisiones derivadas por páginas100tras señales del worker. Cambios
+# Revalida decisiones derivadas por páginas 100 tras señales del worker. Cambios
 # de ancla/catálogo reabren solo trabajo automático, incrementan revisión y
 # retiran procedencia inválida en mismo commit. Manuales quedan independientes;
 # no red ni historial global. Devuelve número de revisiones reabiertas.

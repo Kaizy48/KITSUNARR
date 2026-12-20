@@ -53,6 +53,9 @@ async function loadEditData() {
             document.getElementById('edit_cache_title').value = t.ai_translated_title || getCleanTorrentTitle(t) || '';
             document.getElementById('edit_size').innerText = formatBytes(t.size_bytes);
             document.getElementById('edit_parsed_season').value = normalizeSeasonNumber(t.parsed_season);
+            window.editCoveredEpisodes = t.covered_episodes || null;
+            window.editCoveredSeries = t.tvdb_id || '';
+            refreshEpisodeOptions();
 
             const aiStatusEl = document.getElementById('edit_ai_status');
             aiStatusEl.innerText = t.ai_status;
@@ -700,6 +703,7 @@ function selectOmniboxItem(tvdbId, displayName) {
     document.getElementById('omnibox_selected_text').innerText = displayName;
     document.getElementById('omnibox_selected_badge').classList.remove('hidden');
     document.getElementById('omnibox_dropdown').classList.add('hidden');
+    refreshEpisodeOptions();
 }
 /*
  * limpiar la vinculacion TVDB seleccionada en el formulario. Entradas: ninguna; usa su
@@ -708,7 +712,111 @@ function selectOmniboxItem(tvdbId, displayName) {
 function clearOmniboxSelection() {
     document.getElementById('edit_tvdb_id').value = '';
     document.getElementById('omnibox_selected_badge').classList.add('hidden');
+    refreshEpisodeOptions();
 }
+
+/*
+ * BLOQUE EPISODIOS DE LA TEMPORADA
+ */
+
+/*
+ * Episodios guardados de una serie, pedidos una sola vez por serie. Recibe el ID TVDB y
+ * devuelve una lista, vacía si la serie aún no está guardada o la lectura falla. Solo
+ * consulta el catálogo local. La usa refreshEpisodeOptions.
+ */
+async function loadSeriesEpisodes(tvdbId) {
+    if (!tvdbId) return [];
+    window.editSeriesEpisodes = window.editSeriesEpisodes || {};
+    if (!window.editSeriesEpisodes[tvdbId]) {
+        try {
+            const response = await fetch(`/api/ui/catalog/sonarr/series/${encodeURIComponent(tvdbId)}?episodes=true`);
+            const data = await response.json();
+            if (!response.ok || !data.series) return [];
+            window.editSeriesEpisodes[tvdbId] = data.series.episodes || [];
+        } catch (error) {
+            return [];
+        }
+    }
+    return window.editSeriesEpisodes[tvdbId];
+}
+
+/*
+ * Rellena los dos selectores con los episodios de la temporada y serie elegidas, y
+ * conserva window.editCoveredEpisodes ([inicio, fin] o null) aunque el catálogo no los
+ * tenga; elegir otra serie lo descarta. Ignora respuestas de una elección anterior.
+ * Depende de loadSeriesEpisodes y
+ * describeEpisodeChoice. La usan la carga, el cambio de temporada y el cambio de serie.
+ */
+async function refreshEpisodeOptions() {
+    const selects = [document.getElementById('edit_episode_start'), document.getElementById('edit_episode_end')];
+    const choice = [document.getElementById('edit_tvdb_id').value, Number(document.getElementById('edit_parsed_season').value)];
+    window.editEpisodeChoice = choice;
+    if (choice[0] && choice[0] !== window.editCoveredSeries) {
+        window.editCoveredSeries = choice[0];
+        window.editCoveredEpisodes = null;
+    }
+    const episodes = choice[1] >= 0 ? await loadSeriesEpisodes(choice[0]) : [];
+    if (window.editEpisodeChoice !== choice) return;
+    const titles = new Map();
+    for (const episode of episodes) {
+        if (episode.season_number === choice[1] && episode.episode_number > 0) titles.set(episode.episode_number, episode.title || '');
+    }
+    const covered = choice[1] >= 0 ? window.editCoveredEpisodes : null;
+    for (const number of covered || []) if (!titles.has(number)) titles.set(number, '');
+    const numbers = [...titles.keys()].sort(
+        /* Orden numérico ascendente de los episodios. */
+        (a, b) => a - b);
+    selects.forEach(
+        /* Reconstruye un selector; los títulos remotos entran como texto. */
+        (select, index) => {
+            select.replaceChildren(new Option(choice[1] === 0 ? 'Sin elegir' : 'Temporada completa', ''));
+            for (const number of numbers) {
+                select.add(new Option(`E${String(number).padStart(2, '0')} · ${titles.get(number) || 'sin título'}`, number));
+            }
+            select.disabled = !numbers.length;
+            select.value = covered ? covered[index] : '';
+        });
+    describeEpisodeChoice();
+}
+
+/*
+ * Explica bajo los selectores qué recibirá Sonarr con la elección actual. Solo texto.
+ */
+function describeEpisodeChoice() {
+    const season = Number(document.getElementById('edit_parsed_season').value);
+    const start = document.getElementById('edit_episode_start');
+    let text = '';
+    if (season < 0) text = 'Elige primero la temporada.';
+    else if (start.disabled) text = 'No hay episodios guardados de esta serie y temporada. Guarda la serie y vuelve a abrir el editor para elegirlos.';
+    else if (start.value) text = 'Sonarr recibirá solo los episodios elegidos.';
+    else if (season === 0) text = 'Un especial sin episodio no se ofrece a Sonarr: elige cuál es, o el primero y el último si es un pack.';
+    else text = 'Déjalo así si la ficha trae la temporada completa.';
+    document.getElementById('edit_episode_help').textContent = text;
+}
+
+/*
+ * Guarda la elección de los selectores y mantiene el rango coherente: elegir uno solo
+ * significa un único episodio, vaciar cualquiera quita el rango y nunca queda invertido.
+ * Recibe el evento change; depende de describeEpisodeChoice.
+ */
+function handleEpisodeChange(event) {
+    const start = document.getElementById('edit_episode_start');
+    const end = document.getElementById('edit_episode_end');
+    const other = event.target === start ? end : start;
+    if (!event.target.value) other.value = '';
+    else if (!other.value || Number(start.value) > Number(end.value)) other.value = event.target.value;
+    window.editCoveredEpisodes = start.value ? [Number(start.value), Number(end.value)] : null;
+    describeEpisodeChoice();
+}
+
+/*
+ * Al cambiar la temporada, descarta el rango de la anterior y recarga los episodios.
+ */
+function handleSeasonChange() {
+    window.editCoveredEpisodes = null;
+    refreshEpisodeOptions();
+}
+
 /*
  * retorno inteligente desde la edicion hacia la vista anterior o la cache. Entradas:
  * ninguna; usa su cierre léxico. Depende de back.
@@ -771,6 +879,7 @@ async function saveTorrentEdit() {
             body: JSON.stringify({
                 ai_translated_title: title,
                 parsed_season: parsedSeason,
+                covered_episodes: parsedSeason >= 0 ? window.editCoveredEpisodes : null,
                 description: description,
                 tvdb_id: tvdbId || null,
                 is_batch: Boolean(window.currentTorrent && window.currentTorrent.is_batch),
@@ -827,8 +936,12 @@ document.addEventListener("DOMContentLoaded",
     /*
      * Al montar el DOM, llama loadEditData solo si existe edit_cache_guid. No
      * devuelve datos ni guarda ediciones; el controlador carga la ficha y muestra
-     * errores sin iniciar otras vistas.
+     * errores sin iniciar otras vistas. Enlaza también la temporada y sus episodios.
      */
     () => {
-    if (document.getElementById('edit_cache_guid')) loadEditData();
+    if (!document.getElementById('edit_cache_guid')) return;
+    document.getElementById('edit_parsed_season').addEventListener('change', handleSeasonChange);
+    document.getElementById('edit_episode_start').addEventListener('change', handleEpisodeChange);
+    document.getElementById('edit_episode_end').addEventListener('change', handleEpisodeChange);
+    loadEditData();
 });

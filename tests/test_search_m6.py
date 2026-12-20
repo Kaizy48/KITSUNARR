@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from xml.etree import ElementTree as ET
 
-from sqlmodel import SQLModel, Session, create_engine
+from sqlmodel import SQLModel, Session, create_engine, select
 from starlette.datastructures import QueryParams
 from core.database.models import Series, Season, Episode, IndexerConfig, SystemConfig, TorrentCache
 from core.app.indexers.base import SearchResults, IndexerSearchError
@@ -248,6 +248,21 @@ class SearchIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await torznab._episode_scope(context, None), (False, None))
 
     # ------------------------------------------------------------
+    # Con el catálogo ocupado al primer intento, «Nombre 02» se reconoce al reintentar y
+    # no llega al tracker como si fuera un título.
+    # ------------------------------------------------------------
+    async def test_busy_catalog_is_retried_for_episodes(self):
+        answers = [None, None, SimpleNamespace(obvious_id=7)]
+
+        # Resolución simulada: sin candidatos mientras el catálogo está ocupado.
+        async def resolve(context, *args):
+            return SimpleNamespace(query_candidates=answers.pop(0))
+        with patch.object(torznab, 'resolve_search', side_effect=resolve), patch.object(torznab, 'CATALOG_RETRY_SECONDS', 0):
+            context = parse_search({'t': 'search', 'q': 'Hero Academy 02'})
+            self.assertEqual(await torznab._episode_scope(context, object()), (True, 7))
+        self.assertEqual(answers, [])
+
+    # ------------------------------------------------------------
     # Fallo total no se presenta como feed vacío válido; categorías ajenas no
     # consumen tracker. Mensaje remoto potencialmente sensible no se publica.
     # ------------------------------------------------------------
@@ -302,20 +317,16 @@ class SearchIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn('remote-secret', result['error'])
 
     # ------------------------------------------------------------
-    # RSS no necesita catálogo ni IA. Una cache fría publica los subtítulos del
-    # snapshot efímero sin guardar la ficha ni asignarle identidad. Sin red real.
+    # RSS no necesita catálogo, IA ni tracker: sin fichas da la entrada informativa y no
+    # guarda nada.
     # ------------------------------------------------------------
     async def test_cold_rss_without_sonarr(self):
-        response, remote = await self.request({'t': 'search'}, [
-            {'guid': 'UNF-cold', 'title': 'Anime OVA', 'size_bytes': 4096, 'scraped_from_tracker': True,
-             'tracker_metadata_json': '{"technical":{"subtitles":"Castellano, Inglés"}}'}])
-        remote.assert_awaited_once_with('', '')
+        response, remote = await self.request({'t': 'search'}, [])
+        remote.assert_not_awaited()
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(ET.fromstring(response.body).findtext('./channel/item/title'),
-                         'Anime OVA [Subs: SUBESPCAST, SUBENG]')
+        self.assertEqual(len(ET.fromstring(response.body).findall('./channel/item')), 1)
         with Session(self.engine) as session:
-            row = session.get(TorrentCache, 'UNF-cold')
-            self.assertIsNone(row)
+            self.assertEqual(session.exec(select(TorrentCache)).all(), [])
         self.assertEqual(self.engine.pool.checkedout(), 0)
 
     # ------------------------------------------------------------

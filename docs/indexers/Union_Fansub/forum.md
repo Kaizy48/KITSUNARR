@@ -9,7 +9,13 @@ externos no son evidencia de pertenencia.
 Conserva ficha y enlaces tipados: otros fansubs, secuela, precuela y alternativas
 reconocibles. Puede descubrir equivalencias entre traducciones/nombres distintos.
 También guarda el «Título original» del post (`original_title`), que la
-identificación usa como nombre alternativo cuando la ficha está titulada en español.
+identificación usa como nombre alternativo cuando la ficha está titulada en español,
+y la «Duración» en minutos (`episode_minutes`) cuando es una sola duración legible:
+con el año de la obra identifica especiales (véase
+[temporadas y foro](../../Sonarr/seasons-and-forum.md)).
+
+El mismo post aporta la lista de archivos de cada torrent del hilo cuando la ficha
+no la trae ([raspado](scraping.md#detalles-y-snapshot)).
 
 ## Caché de hilos
 

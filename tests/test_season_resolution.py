@@ -1,6 +1,6 @@
 """Regresiones de raíces, evidencia de temporada y relaciones sin rastreo."""
 
-from datetime import datetime
+from datetime import date, datetime
 import json
 from pathlib import Path
 import tempfile
@@ -16,11 +16,11 @@ from core.app.indexers.unionfansub import UnionFansubIndexer
 from core.database.connection import create_sqlite_engine
 from core.database.models import TorrentCache, Series, SeriesSeasonAlias, Episode
 from services.arr.sonarr_contracts import parse_series
-from services.metadata.catalog_store import store_series, replace_episodes
+from services.metadata.catalog_store import store_series, replace_episodes, special_minutes
 from services.metadata.identity import IdentityCandidate, progressive_identity, rank_variants
 from services.metadata.normalization import normalize_release
 from services.metadata.normalization_store import prepare_normalization, commit_normalization
-from services.metadata.season_resolution import resolve_season
+from services.metadata.season_resolution import forum_single_work, season_spans, resolve_season
 from tests import test_identity_flow_m5 as flow
 
 
@@ -343,6 +343,107 @@ class SeasonRulesTests(unittest.TestCase):
         self.assertEqual((pack.number, pack.start), (0, None))
 
     # ------------------------------------------------------------
+    # Un pack de especiales lleva rango solo si cada archivo identifica su episodio S00, sin
+    # repetidos ni huecos, por S00Exx o por título; sin marca de especial hace falta S00Exx.
+    # Una temporada declarada o de archivos normales no se convierte en especiales.
+    # ------------------------------------------------------------
+    def test_special_pack_needs_every_episode(self):
+        rows = episodes({1: 3})
+        for number, label in enumerate(('First Snow Night', 'Summer Beach Trip', 'Episode 3', 'Last Winter Dream'), 1):
+            rows.append(dict(season_number=0, episode_number=number, scene_season_number=0, title=label))
+        catalog = dict(seasons=[0, 1], episodes=rows, names=['Anime'])
+        solve = lambda title, *names: resolve_season(title, '', files=[dict(path=name) for name in names], **catalog)
+        for found in (solve('Anime', 'Anime - S00E02.mkv', 'Anime - S00E01.mkv'),
+                      solve('Anime', 'Anime - S00E01.mkv', 'Anime - S00E02 - OVA.mkv'),
+                      solve('Anime OVA', 'Anime - First Snow Night.mkv', 'Anime - Summer Beach Trip.mkv'),
+                      solve('Anime Especiales', 'Anime - First Snow Night.mkv', 'Anime - S00E02.mkv')):
+            self.assertEqual((found.number, found.start, found.end, found.reason), (0, 1, 2, 'especiales_con_rango'))
+        for names in (('Anime - S00E01.mkv', 'Anime - S00E03.mkv'), ('Anime - S00E01.mkv', 'Anime - S00E09.mkv'),
+                      ('Anime - S00E01 [720p].mkv', 'Anime - S00E01 [1080p].mkv'),
+                      ('Anime OVA - First Snow Night.mkv', 'Anime OVA - 2.mkv'),
+                      ('Anime OVA - Summer Beach Trip.mkv', 'Anime OVA - Episode 3.mkv')):
+            with self.subTest(names=names):
+                self.assertIsNone(solve('Anime', *names).start)
+        self.assertIsNone(solve('Anime', 'Anime - First Snow Night.mkv', 'Anime - Summer Beach Trip.mkv').start)
+        self.assertNotEqual(solve('Anime S01', 'Anime - S00E01.mkv', 'Anime - S00E02.mkv').number, 0)
+        self.assertEqual(solve('Anime', *(f'Anime - S01E0{n}.mkv' for n in (1, 2, 3))).number, 1)
+
+    # ------------------------------------------------------------
+    # Un torrent que cruza temporadas da el tramo de cada una, por número absoluto o por SxxEyy.
+    # Se abstiene si cabe en una sola, si faltan datos o hay huecos, si el título no es el de la
+    # serie o su rango no coincide, y ante audio externo. resolve_season sigue sin temporada.
+    # ------------------------------------------------------------
+    def test_season_spans_across_seasons(self):
+        rows, absolute = [], 0
+        for number, count in ((1, 10), (2, 12), (3, 12)):
+            for episode in range(1, count + 1):
+                absolute += 1
+                rows.append(dict(season_number=number, episode_number=episode, absolute_number=absolute))
+        arc = lambda first, last: [dict(path=f'[G] Anime - {n:03d}.mkv') for n in range(first, last + 1)]
+        solve = lambda title, paths, catalog=rows: season_spans(title, paths, catalog, ['Anime'])
+        self.assertEqual(solve('Anime - Arco 02 [008-025]', arc(8, 25)), [(1, 8, 10), (2, 1, 12), (3, 1, 3)])
+        self.assertEqual(solve('[Union Fansub | G] Anime [008~025]', arc(8, 25)), [(1, 8, 10), (2, 1, 12), (3, 1, 3)])
+        self.assertEqual(solve('Anime', [*arc(1, 22), dict(path='NCOP.mkv'), dict(path='Anime OVA.mkv')]),
+                         [(1, 1, 10), (2, 1, 12)])
+        explicit = [dict(path=f'S0{s}/Anime S0{s}E{n:02d}.mkv') for s, count in ((1, 10), (2, 12)) for n in range(1, count + 1)]
+        self.assertEqual(solve('Anime T1 + T2', explicit), [(1, 1, 10), (2, 1, 12)])
+        self.assertEqual(resolve_season('Anime T1 + T2', '', files=explicit, seasons=[1, 2, 3], episodes=rows).number, -1)
+        tricky = {8: '008 - Plan de 360 grados', 9: '009 - Reportaje especial', 11: '011v2 - Ending', 12: '012 - - 013 Doble'}
+        named = [dict(path=f'[G] Anime - {tricky.get(n, f"{n:03d} - Normal")} [AB12CD34].mkv') for n in range(8, 16) if n != 13]
+        self.assertEqual(solve('Anime', [*named, dict(path='[G] Anime - 015,5 - Resumen.mkv')]), [(1, 8, 10), (2, 1, 5)])
+        skipped = [dict(path=f'Anime S0{s}E01.mkv') for s in (1, 3)]
+        for title, paths in (('Anime', arc(11, 20)), ('Anime', arc(1, 12)), ('Anime', arc(30, 40)), ('Anime Alternative', arc(8, 25)),
+                             ('Anime - Arco 02 [008-026]', arc(8, 25)), ('Anime', [*arc(8, 12), *arc(12, 14)]),
+                             ('Anime', [*arc(8, 9), *arc(11, 12), *arc(14, 14)]), ('Anime', skipped),
+                             ('Anime', [*explicit, dict(path='Anime - 23.mkv')]), ('Anime', None), ('Anime', arc(10, 10)),
+                             ('Anime', [dict(path=f'Anime - {n:03d}.mka') for n in range(8, 26)])):
+            with self.subTest(title=title, count=len(paths or ())):
+                self.assertIsNone(solve(title, paths))
+        self.assertIsNone(solve('Anime', arc(8, 25), [{**row, 'absolute_number': None} for row in rows]))
+
+    # ------------------------------------------------------------
+    # Sin título reconocible, año y duración del hilo identifican un especial solo si un único
+    # episodio S00 encaja. Un vecino de un año contiguo, un dato ausente en Sonarr, un resumen
+    # o un S00Exx ajeno lo impiden. El título directo manda sobre esa evidencia.
+    # ------------------------------------------------------------
+    def test_special_by_year_and_length(self):
+        special = lambda number, title, year, minutes: dict(season_number=0, episode_number=number,
+            scene_season_number=0, title=title, air_date=date(year, 6, 1) if year else None, runtime=minutes)
+        base = [special(1, 'First Snow Night', 2015, 24), special(2, 'Summer Beach Trip', 2019, 90),
+                special(3, 'Theater Manners', 2019, 3)]
+        solve = lambda work, rows=base, path='Anime OVA.mkv', title='Anime OVA': resolve_season(title, '',
+            files=[dict(path=path)], seasons=[0, 1], episodes=episodes({1: 3}) + rows, names=['Anime'], single_work=work)
+        found = solve((2019, 97))
+        self.assertEqual((found.number, found.start, found.end, found.reason), (0, 2, 2, 'especial_con_episodio'))
+        self.assertEqual(solve((2015, 25)).start, 1)
+        self.assertEqual(solve((2019, 97), title='Anime OVA: First Snow Night').start, 1)
+        for work in (None, (2019, None), (2018, 90), (2019, 45)):
+            with self.subTest(work=work):
+                self.assertIsNone(solve(work).start)
+        for extra in (special(4, 'Other Trip', 2018, 88), special(4, 'Other Trip', None, 90),
+                      special(4, 'Other Trip', 2019, None)):
+            with self.subTest(extra=extra):
+                self.assertIsNone(solve((2019, 90), [*base, extra]).start)
+        self.assertIsNone(solve((2019, 90), path='Anime S00E09.mkv').start)
+        self.assertIsNone(solve((2019, 90), [special(1, 'Recap', 2019, 90), base[0]]).start)
+        only = [special(1, 'TBA', 2019, None)]
+        self.assertEqual(solve((2019, None), only).start, 1)
+        self.assertEqual(solve((2019, 24), only).start, 1)
+        self.assertIsNone(solve((2018, None), only).start)
+        self.assertIsNone(solve((2019, 24), [special(1, 'TBA', 2019, 90)]).start)
+
+    # ------------------------------------------------------------
+    # Año y duración solo se usan si el hilo verificado declara un único episodio.
+    # ------------------------------------------------------------
+    def test_single_work_needs_one_episode(self):
+        read = lambda **fields: forum_single_work(json.dumps({'forum': {'verified': True, 'work_year': 2019, **fields}}))
+        self.assertEqual(read(episode_count=1, episode_minutes=90), (2019, 90))
+        self.assertEqual(read(episode_count=1), (2019, None))
+        for value in (read(), read(episode_count=2, episode_minutes=24), read(episode_count=1, verified=False),
+                      read(episode_count=1, work_year=None), forum_single_work('{'), forum_single_work(None)):
+            self.assertIsNone(value)
+
+    # ------------------------------------------------------------
     # Audio externo: sus pistas se resuelven como vídeos (una por episodio aunque haya
     # varios idiomas) para mostrar la temporada; el motivo lleva prefijo audio_ y el
     # recuento de vídeos es 0. Torznab no publica audio (contrato aparte).
@@ -518,6 +619,40 @@ class SeasonPersistenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.remote.get_episodes.await_count, calls)
 
     # ------------------------------------------------------------
+    # Película cuyo título Sonarr escribe de otra forma: el nombre exacto de la serie más año y
+    # duración del hilo acreditan serie y episodio. Sin duración queda sin identificar. La
+    # duración llega de Sonarr, se guarda aparte y se sustituye al volver a sincronizar.
+    # ------------------------------------------------------------
+    async def test_movie_identified_by_year_and_length(self):
+        remote = flow.remote_series(259646, 'Campione!')
+        self.remote.list_series.return_value = [remote]
+        self.remote.get_series_by_tvdb_id.return_value = remote
+        self.remote.get_series.return_value = remote
+        special = lambda number, title, year, minutes: flow.SonarrEpisode(sonarr_series_id=7, sonarr_episode_id=90 + number,
+            season_number=0, episode_number=number, title=title, air_date=date(year, 6, 1), runtime=minutes)
+        batch = [flow.SonarrEpisode(sonarr_series_id=7, sonarr_episode_id=i, season_number=1, episode_number=i, runtime=24)
+                 for i in range(1, 14)] + [special(1, 'Crimson Lord', 2019, 60), special(2, 'Eternity Hall', 2017, 55)]
+        self.remote.get_episodes.return_value = batch
+        forum = dict(verified=True, work_year=2019, episode_count=1)
+        with Session(self.engine) as session:
+            for guid, extra in (('a', dict(episode_minutes=61)), ('b', {})):
+                row = session.get(TorrentCache, guid)
+                row.original_title = row.tracker_title = 'Campione! Movie 2: Guren no Ou'
+                row.file_entries_json = json.dumps([dict(path='Campione! Movie 2.mkv')])
+                row.tracker_metadata_json = json.dumps({'forum': forum | extra})
+                session.add(row)
+            session.commit()
+        await self.runner.process(['a', 'b'])
+        row = self.row('a')
+        self.assertEqual((row['identification_status'], row['parsed_season'], row['covered_episode_start']), ('ready', 0, 1))
+        self.assertEqual(self.row('b')['identification_status'], 'blocked')
+        with Session(self.engine) as session:
+            self.assertEqual(special_minutes(session, row['series_id']), {1: 60, 2: 55})
+            replace_episodes(session, session.get(Series, row['series_id']), batch[:-1])
+            session.commit()
+            self.assertEqual(special_minutes(session, row['series_id']), {1: 60})
+
+    # ------------------------------------------------------------
     # Scopes se preservan desde respuesta Sonarr, se exportan/restauran como
     # metadatos no acreditados y se eliminan con su maestro por FK. Sin red.
     # ------------------------------------------------------------
@@ -688,6 +823,20 @@ class LaxerCoverageTests(unittest.TestCase):
         self.assertEqual(resolve_season('Anime - Arco 02', '', files=crossing, names=['Anime'], **catalog).number, -1)
         ambiguous = [dict(path=f'Anime - {n:02d}.mkv') for n in range(1, 13)]
         self.assertEqual(resolve_season('Anime', '', files=ambiguous, names=['Anime'], **catalog).number, -1)
+
+    # ------------------------------------------------------------
+    # Un arco con rango declarado en el título y sin lista de archivos (vista previa
+    # o ficha aún sin raspar) no tiene vídeos con los que contrastar el rango: se
+    # abstiene en lugar de fallar al calcular el mínimo de una lista vacía.
+    # ------------------------------------------------------------
+    def test_declared_arc_range_without_files(self):
+        rows = episodes({1: 30, 2: 40})
+        for row in rows:
+            row['absolute_number'] = row['episode_number'] + (30 if row['season_number'] == 2 else 0)
+        catalog = dict(seasons=[1, 2], episodes=rows)
+        for files in (None, []):
+            found = resolve_season('Anime - Arco 03 [035-045]', '', files=files, names=['Anime'], **catalog)
+            self.assertEqual(found.number, -1)
 
     # ------------------------------------------------------------
     # Hilo raíz del árbol del foro acredita S1 (o su primer bloque) si el año

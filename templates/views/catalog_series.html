@@ -22,7 +22,7 @@
 {% endif %}
 {% endblock %}
 {% block extra_js %}
-{% if not preview %}<script src="{{ url_for('static', path='js/core/series_delete.js') }}"></script>{% endif %}
+{% if not preview %}<script src="{{ url_for('static', path='js/core/series_delete.js') }}?v={{ asset_version('js/core/series_delete.js') }}"></script>{% endif %}
 <script src="{{ url_for('static', path='js/views/catalog_detail.js') }}?v={{ asset_version('js/views/catalog_detail.js') }}"></script>
 <script src="{{ url_for('static', path='js/views/sonarr_add.js') }}?v={{ asset_version('js/views/sonarr_add.js') }}"></script>
 {% endblock %}

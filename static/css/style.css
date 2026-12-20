@@ -500,6 +500,12 @@ html[data-text-size="large"] #log-console {
     background: linear-gradient(135deg, #0f766e, #0d9488);
 }
 
+.torrent-detail-spans {
+    right: auto;
+    left: 0.8rem;
+    background: linear-gradient(135deg, #4338ca, #6366f1);
+}
+
 .torrent-detail-identity-card {
     display: flex;
     align-items: center;
@@ -861,6 +867,17 @@ html[data-text-size="large"] #log-console {
     font-size: 0.65rem;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.torrent-detail-tracker-failure {
+    margin-top: 0.75rem;
+    padding: 0.65rem 0.8rem;
+    border: 1px solid rgba(251, 146, 60, 0.5);
+    border-radius: 0.6rem;
+    background: rgba(251, 146, 60, 0.1);
+    color: #fdba74;
+    font-size: 0.8rem;
+    overflow-wrap: anywhere;
 }
 
 .torrent-detail-client-empty {

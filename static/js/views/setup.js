@@ -16,6 +16,12 @@ async function handleSetup(e) {
     const errBox = document.getElementById('error-box');
     const btn = document.getElementById('submitBtn');
 
+    if (!user) {
+        errBox.innerText = "Escribe un nombre de usuario.";
+        errBox.classList.remove('hidden');
+        return;
+    }
+
     if (pass !== passConf) {
         errBox.innerText = "Las contraseñas no coinciden.";
         errBox.classList.remove('hidden');

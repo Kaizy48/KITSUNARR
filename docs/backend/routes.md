@@ -129,6 +129,17 @@ Código: [api/ui/logs.py](../../api/ui/logs.py).
 | GET | `/api/ui/logs/export` | `export_logs` |
 | DELETE | `/api/ui/logs` | `clear_logs` |
 
+## recent
+
+Código: [api/ui/recent.py](../../api/ui/recent.py).
+
+| Método | Ruta | Handler |
+| --- | --- | --- |
+| GET | `/api/ui/recent` | `recent_uploads` |
+| GET | `/api/ui/recent/page/{number}` | `older_uploads` |
+| GET | `/api/ui/recent/torrent/{guid}` | `recent_detail` |
+| POST | `/api/ui/recent/torrent/{guid}/save` | `save_recent` |
+
 ## sonarr
 
 Código: [api/ui/sonarr.py](../../api/ui/sonarr.py).
@@ -201,6 +212,8 @@ Código: [api/ui/views.py](../../api/ui/views.py).
 | GET | `/cache` | `render_cache` |
 | GET | `/events` | `render_events` |
 | GET | `/cache/torrent/{guid}` | `render_torrent_detail` |
+| GET | `/recent` | `render_recent` |
+| GET | `/recent/torrent/{guid}` | `render_recent_detail` |
 | GET | `/cache/edit/{guid}` | `render_torrent_edit` |
 | GET | `/cache/series/{tvdb_id}` | `render_series_shelf` |
 | GET | `/library/{tvdb_id}` | `render_series_shelf` |

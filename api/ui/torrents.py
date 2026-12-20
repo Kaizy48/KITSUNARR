@@ -18,15 +18,16 @@ from core.app.background import wake_worker
 from core.app.encrypt import decrypt_secret
 from core.app.indexers.manager import indexer_manager
 from core.app.indexers.availability import TrackerUnavailable
+from core.app.indexers.pacing import WEBUI, priority, wait_turn
 from core.app.indexers.snapshots import merge_tracker_metadata_json
 from services.metadata.changes import inputs as identity_inputs, invalidate_inputs
-from services.metadata.presentation import torrent_projection, series_projection
+from services.metadata.presentation import torrent_projection, series_projection, attach_season_spans
 from services.metadata.season_resolution import audio_only_snapshot
 from services.metadata.publication import compose_publication_title, sonarr_parser_title
 from services.metadata.identity_store import manual_identity, prepare_identity, input_fingerprint
 from services.metadata.catalog_store import store_staged_series
 from services.arr.sonarr_client import SonarrError, request_id
-from services.metadata.contracts import NormalizationDecision
+from services.metadata.contracts import EpisodeNumber, NormalizationDecision
 from services.metadata.normalization import clean_release_text
 from services.metadata.ingestion import upsert_search_snapshot
 from services.metadata.catalog import CatalogError, database_call
@@ -37,7 +38,7 @@ from services.metadata.search import (
 )
 from core.database.catalog import apply_normalization_decision
 from core.app.catalog_io import catalog_session
-from core.database.models import Series, TorrentSeriesCandidate, TorrentCandidatePool
+from core.database.models import Episode, Series, TorrentSeriesCandidate, TorrentCandidatePool
 from sqlalchemy.orm import object_session
 from sqlalchemy import delete
 from services.torrent.qbittorrent import (
@@ -45,6 +46,7 @@ from services.torrent.qbittorrent import (
     add_torrent,
     get_all_unionfansub_torrents,
     get_torrent_telemetry,
+    get_tracker_failure,
 )
 from services.torrent.metainfo import calculate_metainfo_hash
 
@@ -246,7 +248,7 @@ def _load_unionfansub_image_proxy_cookie() -> str:
 # ------------------------------------------------------------
 # Construye las cabeceras de una descarga de imagen. Recibe el origen validado y
 # una cookie Union opcional, devuelve un dict nuevo y no hace I/O ni conserva
-# estado; solo añade Cookie para hosts Union y descarta valores con CR/LF. Un
+# estado; solo añade Cookie para hosts Union, sin Referer, y descarta valores con CR/LF. Un
 # origen desconocido se trata como TheTVDB sin credenciales. Depende del validador
 # que clasifica cada salto antes de llamar a esta función.
 # ------------------------------------------------------------
@@ -258,7 +260,6 @@ def _build_image_proxy_headers(source: str, union_cookie: str = "") -> dict[str,
         "Accept-Encoding": "identity",
     }
     if source == "unionfansub":
-        headers["Referer"] = "https://foro.unionfansub.com/"
         if union_cookie and "\r" not in union_cookie and "\n" not in union_cookie:
             headers["Cookie"] = union_cookie
     else:
@@ -313,6 +314,7 @@ class CacheEditForm(BaseModel):
     reset_description_override: bool = False
     tvdb_id: Optional[str] = PydanticField(default=None, pattern=r'^[0-9]{1,10}$')
     parsed_season: Annotated[StrictInt, PydanticField(ge=-1, le=2**31 - 1)] = -1
+    covered_episodes: Optional[tuple[EpisodeNumber, EpisodeNumber]] = None
     is_batch: bool = False
     tags: Optional[str] = None
     reset_tags_override: bool = False
@@ -475,6 +477,7 @@ async def get_torrent_cache():
 # ordena por published_at y serializa overrides; responde error lógico si la
 # serie no existe y no produce escrituras ni llamadas remotas.
 # Prioriza catálogo neutral y proyecta compatibilidad sin copiar tablas TVDB.
+# Los torrents de varias temporadas llevan season_spans (attach_season_spans).
 # ------------------------------------------------------------
 @router.get("/cache/series/{tvdb_id}")
 async def get_series_shelf(tvdb_id: str):
@@ -484,8 +487,9 @@ async def get_series_shelf(tvdb_id: str):
             rows = session.exec(select(TorrentCache).where(TorrentCache.series_id == neutral.id,
                 or_(TorrentCache.identification_status == "ready", TorrentCache.identity_source == "manual"))
                 .order_by(desc(TorrentCache.published_at))).all()
-            return {"success": True, "series": series_projection(session, neutral),
-                    "torrents": [_enrich_torrent_for_ui(row) for row in rows]}
+            items = [_enrich_torrent_for_ui(row) for row in rows]
+            attach_season_spans(session, zip(rows, items))
+            return {"success": True, "series": series_projection(session, neutral), "torrents": items}
         return {"success": False, "error": "Serie no encontrada"}
 
 # ------------------------------------------------------------
@@ -496,7 +500,8 @@ async def get_series_shelf(tvdb_id: str):
 # expone download_url ni el resto de la fila TVDB, puede escribir telemetría y
 # devuelve error lógico si desaparece la ficha. Depende de _enrich_torrent_for_ui,
 # _load_qbittorrent_access/get_torrent_telemetry/_apply_telemetry_to_torrent.
-# Añade el título exacto del RSS calculado con sonarr_parser_title y tags efectivos.
+# Añade el título exacto del RSS calculado con sonarr_parser_title y tags efectivos, y las
+# temporadas de un torrent que cruza varias (attach_season_spans).
 # ------------------------------------------------------------
 @router.get("/cache/torrent/{guid}")
 async def get_torrent_detail(guid: str):
@@ -538,6 +543,7 @@ async def get_torrent_detail(guid: str):
             tracker_metadata=t.tracker_metadata_json, tags=item["tags"],
             has_tags_override=item["has_tags_override"])
         item["ratio"] = telemetry.get("ratio") if telemetry else None
+        attach_season_spans(session, [(t, item)])
         return {"success": True, "torrent": item}
 
 # ------------------------------------------------------------
@@ -554,6 +560,7 @@ def _needs_series_for_edit(db_engine, external):
 # Guarda valores manuales y vínculo en una transacción. Si hubo red, comprueba
 # que el torrent sigue en la revisión inicial antes de materializar el maestro.
 # No abre HTTP; los resets mantienen propiedad tracker y un fallo revierte todo.
+# El rango de episodios acompaña a la temporada enviada: sin él, es la temporada completa.
 # ------------------------------------------------------------
 def _save_cache_edit(db_engine, guid, data, *, snapshot=None, staged=None, invalidate_catalog=False):
     with catalog_session(db_engine, write=True) as session:
@@ -583,13 +590,17 @@ def _save_cache_edit(db_engine, guid, data, *, snapshot=None, staged=None, inval
         invalidate_inputs(session, t, before)
         session.add(t)
         session.flush()
+        covered = ((data.covered_episodes or (None, None)) if "parsed_season" in provided
+                   else (t.covered_episode_start, t.covered_episode_end))
+        if covered[0] is not None and (covered[0] > covered[1] or "parsed_season" in provided and data.parsed_season < 0):
+            raise ValueError("Los episodios necesitan una temporada y un orden de menor a mayor.")
         if "ai_translated_title" in provided or "parsed_season" in provided:
             apply_normalization_decision(session, guid, NormalizationDecision(
                 normalized_title=(clean_release_text(data.ai_translated_title) if data.ai_translated_title is not None else None) if "ai_translated_title" in provided else t.normalized_title,
                 parsed_season=data.parsed_season if "parsed_season" in provided else t.parsed_season,
-                # Cambiar la temporada a mano descarta el rango automático de una parte.
-                covered_episode_start=None if "parsed_season" in provided else t.covered_episode_start,
-                covered_episode_end=None if "parsed_season" in provided else t.covered_episode_end,
+                # La temporada enviada lleva su propio rango; sin él se descarta el anterior.
+                covered_episode_start=covered[0],
+                covered_episode_end=covered[1],
                 source="manual"))
             session.refresh(t)
         if "tvdb_id" in provided:
@@ -597,6 +608,11 @@ def _save_cache_edit(db_engine, guid, data, *, snapshot=None, staged=None, inval
             selected = str(current.tvdb_id) if current else None
             if data.tvdb_id != selected or t.identity_source != "manual" or staged is not None:
                 manual_identity(session, t, data.tvdb_id)
+        if data.covered_episodes and t.series_id:
+            known = set(session.exec(select(Episode.episode_number).where(
+                Episode.series_id == t.series_id, Episode.season_number == data.parsed_season)).all())
+            if known and not set(data.covered_episodes) <= known:
+                raise ValueError("Ese episodio no existe en la temporada elegida de Sonarr.")
     return True
 
 
@@ -701,7 +717,7 @@ class CachedSearchForm(BaseModel):
 
 
 # ------------------------------------------------------------
-# Relee hasta200GUIDs al restaurar una búsqueda guardada en navegador. Solo SQL
+# Relee hasta 200 GUIDs al restaurar una búsqueda guardada en navegador. Solo SQL
 # mediante lector compartido, sin tracker/qB/IA ni nuevos jobs. Omite borrados,
 # deduplica IDs y devuelve DTOs actuales sin enlaces secretos; no guarda estado.
 # Body validado por CachedSearchForm; errores SQL siguen al handler global.
@@ -787,11 +803,13 @@ async def _collect_interactive_search(context, active_indexers, base_url, deadli
 
 # ------------------------------------------------------------
 # Adapta búsqueda interactiva al supervisor; valores copiados sin Request ni
-# credenciales en URLs. Retorna flags, emite GUIDs y libera DTOs al terminar.
+# credenciales en URLs. Retorna flags, emite GUIDs y libera DTOs al terminar. Sus
+# peticiones al tracker llevan la prioridad más baja (pacing.WEBUI).
 # ------------------------------------------------------------
 async def _run_interactive_search(context, active_indexers, base_url, emit, deadline):
-    _, partial, failed = await _collect_interactive_search(
-        context, active_indexers, base_url, deadline, emit)
+    with priority(WEBUI):
+        _, partial, failed = await _collect_interactive_search(
+            context, active_indexers, base_url, deadline, emit)
     return partial, failed
 
 
@@ -801,8 +819,8 @@ async def _run_interactive_search(context, active_indexers, base_url, emit, dead
 # retener conexiones SQLite y usa transacciones cortas por ficha obtenida;
 # aísla errores de red/parser/DB por proveedor en logs, despierta el worker y
 # depende del manager, credenciales cifradas y _persist_interactive_search_results.
-# Comparte prefiltro con Torznab, pero permite hasta15min para trabajo interactivo;
-# no está sujeta al presupuesto90s de Arr. No pagina la vista legacy pero
+# Comparte prefiltro con Torznab, pero permite hasta 15 min para trabajo interactivo;
+# no está sujeta al presupuesto 90s de Arr. No pagina la vista legacy pero
 # recorre todas las páginas/aliases permitidas por el plazo operativo. Informa
 # fallos/parcial sin exponer cuerpos; DTOs completos solo en lectura de respuesta.
 # SearchJobs conserva trabajo tras desconexión/plazo HTTP; lifespan cancela y
@@ -849,7 +867,7 @@ async def interactive_ui_search(q: str, request: Request):
         if isinstance(supervisor, SearchJobs):
             key = search_key(context, active_indexers, (str(engine.url), base_url), None)
             snapshot = await supervisor.collect(key,
-                bind(_run_interactive_search, context, active_indexers, base_url), deadline)
+                bind(_run_interactive_search, context, active_indexers, base_url), deadline, interactive=True)
             guids, partial, failed = snapshot.guids, snapshot.partial, snapshot.failed
         else:
             all_results, partial, failed = await _collect_interactive_search(
@@ -1440,6 +1458,62 @@ async def _record_rehydrate_progress(job_id: str, counters: dict, processed: int
     })
 
 # ------------------------------------------------------------
+# Pide al tracker la ficha guid por su id del indexador y fusiona lo raspado.
+# Devuelve "updated", "unchanged", "partial", "failed" o "skipped" y registra
+# el resultado sin secretos. Sesiones DB cortas alrededor del I/O y commit propio.
+# TrackerUnavailable se propaga para que el llamador detenga su trabajo. La usan
+# _run_rehydrate_job (en sus dos pasadas) y el checker de CatalogImportJobs;
+# depende de _load_rehydrate_context, rehydrate_torrent del indexador y
+# _merge_rehydrate_payload.
+# ------------------------------------------------------------
+async def _rehydrate_guid(guid: str, client) -> str:
+    try:
+        context, skip_reason = _load_rehydrate_context(guid)
+    except Exception as exc:
+        logger.error(f"❌ [CACHE] [REHYDRATE] Error preparando ficha {guid}: {exc}")
+        return "failed"
+    if not context:
+        logger.warning(f"⚠️ [CACHE] [REHYDRATE] SKIP | ID={guid} | Motivo='{skip_reason}'.")
+        return "skipped"
+    indexer = indexer_manager.get_indexer(context["indexer_id"])
+    if not indexer or not hasattr(indexer, "rehydrate_torrent"):
+        logger.warning(
+            f"⚠️ [CACHE] [REHYDRATE] SKIP | ID={guid} | "
+            f"Motivo='Indexador sin soporte de rehidratación: {context['indexer_id']}'."
+        )
+        return "skipped"
+    try:
+        payload = await indexer.rehydrate_torrent(
+            source_guid=context["source_guid"],
+            cookie_string=context["cookie_string"],
+            base_title=context["base_title"],
+            current_original_title=context["current_original_title"],
+            client=client,
+        )
+        await asyncio.sleep(0.5)
+        if not isinstance(payload, dict) or not payload:
+            logger.error(f"❌ [CACHE] [REHYDRATE] MISS | ID={guid} | source_guid={context['source_guid']}")
+            return "failed"
+        persisted, changed = _merge_rehydrate_payload(guid, payload, _utcnow_naive())
+        if not persisted:
+            logger.error(
+                f"❌ [CACHE] [REHYDRATE] INVALID | ID={guid} | "
+                "La ficha no superó la validación estructural o desapareció antes del commit."
+            )
+            return "failed"
+        is_partial = bool(payload.get("partial")) or bool(payload.get("warnings") or [])
+        logger.info(
+            f"♻️ [CACHE] [REHYDRATE] HIT | ID={guid} | "
+            f"cambios={'sí' if changed else 'no'} | parcial={'sí' if is_partial else 'no'}"
+        )
+        return "partial" if is_partial else ("updated" if changed else "unchanged")
+    except TrackerUnavailable:
+        raise
+    except Exception as exc:
+        logger.error(f"❌ [CACHE] [REHYDRATE] Error en ficha {guid}: {exc}")
+        return "failed"
+
+# ------------------------------------------------------------
 # Ejecuta secuencialmente un job con un AsyncClient compartido, sesiones DB
 # cortas alrededor del I/O y commit independiente por ficha. Recibe UUID y
 # selección efímera y no devuelve datos; realiza red/DB, actualiza progreso y
@@ -1447,7 +1521,10 @@ async def _record_rehydrate_progress(job_id: str, counters: dict, processed: int
 # shutdown en terminal failed/cancelled. Depende del indexer y helpers de
 # lifecycle/merge; siempre cierra el cliente y libera la referencia de su Task.
 # TrackerUnavailable detiene el job entero (terminal failed con motivo propio)
-# en vez de marcar cada ficha restante como fallida.
+# en vez de marcar cada ficha restante como fallida. Antes de cada ficha cede el
+# tracker a Sonarr (wait_turn) y, mientras espera, atiende la orden de detenerse.
+# Una segunda pasada repite una vez, por su id del tracker, las fichas fallidas
+# o parciales; el raspado de cada ficha lo hace _rehydrate_guid.
 # ------------------------------------------------------------
 async def _run_rehydrate_job(job_id: str, wanted_guids: list[str]) -> None:
     current_task = asyncio.current_task()
@@ -1490,6 +1567,7 @@ async def _run_rehydrate_job(job_id: str, wanted_guids: list[str]) -> None:
             "skipped": 0,
             "failed": 0,
         }
+        outcomes = {}
 
         async with httpx.AsyncClient(follow_redirects=False, timeout=30.0) as shared_client:
             for position, guid in enumerate(guid_queue, start=1):
@@ -1499,79 +1577,32 @@ async def _run_rehydrate_job(job_id: str, wanted_guids: list[str]) -> None:
                         f"procesadas={position - 1} | restantes={total - position + 1}"
                     )
                     return
-
-                context_load_failed = False
-                try:
-                    context, skip_reason = _load_rehydrate_context(guid)
-                except Exception as exc:
-                    context = None
-                    skip_reason = None
-                    context_load_failed = True
-                    counters["failed"] += 1
-                    logger.error(f"❌ [CACHE] [REHYDRATE] Error preparando ficha {guid}: {exc}")
-
-                if not context:
-                    if not context_load_failed:
-                        counters["skipped"] += 1
-                        logger.warning(f"⚠️ [CACHE] [REHYDRATE] SKIP | ID={guid} | Motivo='{skip_reason}'.")
-                else:
-                    indexer = indexer_manager.get_indexer(context["indexer_id"])
-                    if not indexer or not hasattr(indexer, "rehydrate_torrent"):
-                        counters["skipped"] += 1
-                        logger.warning(
-                            f"⚠️ [CACHE] [REHYDRATE] SKIP | ID={guid} | "
-                            f"Motivo='Indexador sin soporte de rehidratación: {context['indexer_id']}'."
-                        )
-                    else:
-                        try:
-                            payload = await indexer.rehydrate_torrent(
-                                source_guid=context["source_guid"],
-                                cookie_string=context["cookie_string"],
-                                base_title=context["base_title"],
-                                current_original_title=context["current_original_title"],
-                                client=shared_client,
-                            )
-                            await asyncio.sleep(0.5)
-
-                            if not isinstance(payload, dict) or not payload:
-                                counters["failed"] += 1
-                                logger.error(
-                                    f"❌ [CACHE] [REHYDRATE] MISS | ID={guid} | "
-                                    f"source_guid={context['source_guid']}"
-                                )
-                            else:
-                                persisted, changed = _merge_rehydrate_payload(
-                                    guid,
-                                    payload,
-                                    _utcnow_naive(),
-                                )
-                                if not persisted:
-                                    counters["failed"] += 1
-                                    logger.error(
-                                        f"❌ [CACHE] [REHYDRATE] INVALID | ID={guid} | "
-                                        "La ficha no superó la validación estructural o desapareció antes del commit."
-                                    )
-                                else:
-                                    warnings = payload.get("warnings") or []
-                                    is_partial = bool(payload.get("partial")) or bool(warnings)
-                                    counters["refreshed"] += 1
-                                    if is_partial:
-                                        counters["partial"] += 1
-                                    elif changed:
-                                        counters["updated"] += 1
-                                    else:
-                                        counters["unchanged"] += 1
-                                    logger.info(
-                                        f"♻️ [CACHE] [REHYDRATE] HIT | ID={guid} | "
-                                        f"cambios={'sí' if changed else 'no'} | parcial={'sí' if is_partial else 'no'}"
-                                    )
-                        except TrackerUnavailable:
-                            raise
-                        except Exception as exc:
-                            counters["failed"] += 1
-                            logger.error(f"❌ [CACHE] [REHYDRATE] Error en ficha {guid}: {exc}")
-
+                while not await wait_turn(2.0):
+                    if await _stop_rehydrate_if_requested(job_id):
+                        return
+                outcomes[guid] = await _rehydrate_guid(guid, shared_client)
+                counters[outcomes[guid]] += 1
+                if outcomes[guid] in ("updated", "unchanged", "partial"):
+                    counters["refreshed"] += 1
                 await _record_rehydrate_progress(job_id, counters, position, total)
+
+            # Segunda pasada: cada ficha fallida o parcial se pide otra vez al tracker
+            # por su id; si ahora sale completa sustituye al resultado de la primera.
+            for guid in [guid for guid, outcome in outcomes.items() if outcome in ("failed", "partial")]:
+                if await _stop_rehydrate_if_requested(job_id):
+                    return
+                while not await wait_turn(2.0):
+                    if await _stop_rehydrate_if_requested(job_id):
+                        return
+                outcome = await _rehydrate_guid(guid, shared_client)
+                if outcome in ("updated", "unchanged") or (outcome == "partial" and outcomes[guid] == "failed"):
+                    counters[outcomes[guid]] -= 1
+                    counters[outcome] += 1
+                    if outcomes[guid] == "failed":
+                        counters["refreshed"] += 1
+                    logger.info(f"♻️ [CACHE] [REHYDRATE] Reintento correcto | ID={guid} | antes={outcomes[guid]} | ahora={outcome}")
+                    outcomes[guid] = outcome
+            await _update_rehydrate_job(job_id, counters)
 
         final_status = await _finish_rehydrate_job(job_id, "completed", {
             **counters,
@@ -1795,7 +1826,9 @@ async def pair_torrent(data: PairTorrentForm):
 # Refresca por GUID la telemetría qB. Lee ficha/config, cierra SQLite durante el
 # GET y persiste después una observación válida; None confirmado marca not_found,
 # mientras auth/red/HTTP retorna success=false y conserva el último estado. Devuelve
-# métricas normalizadas y depende del cliente qB y _apply_telemetry_to_torrent.
+# métricas normalizadas y `tracker_failure` (None sin fallo, o el mensaje del tracker),
+# que no se guarda y cuyo error no invalida las métricas. Depende del cliente qB y
+# _apply_telemetry_to_torrent.
 # ------------------------------------------------------------
 @router.get("/torrent/{guid}/telemetry")
 async def get_torrent_client_telemetry(guid: str):
@@ -1822,6 +1855,19 @@ async def get_torrent_client_telemetry(guid: str):
         logger.warning(f"⚠️ qBittorrent no actualizó telemetría para {guid}: {exc}")
         return {"success": False, "error": str(exc)}
 
+    tracker_failure = None
+    if telemetry:
+        try:
+            tracker_failure = await get_tracker_failure(
+                sys_config.qbittorrent_url,
+                sys_config.qbittorrent_user,
+                password,
+                info_hash,
+                telemetry["client_status"],
+            )
+        except QBittorrentError as exc:
+            logger.debug(f"qBittorrent no devolvió los trackers de {guid}: {exc}")
+
     with Session(engine) as session:
         t = session.exec(select(TorrentCache).where(TorrentCache.guid == guid)).first()
         if not t:
@@ -1844,6 +1890,7 @@ async def get_torrent_client_telemetry(guid: str):
                 "eta": t.eta,
                 "peers_seeds": t.peers_seeds,
                 "peers_leechs": t.peers_leechs,
+                "tracker_failure": tracker_failure,
             }
         }
 

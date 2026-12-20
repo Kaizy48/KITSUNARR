@@ -3,7 +3,7 @@ import re
 from pathlib import Path
 
 
-_DEFAULT_APP_VERSION = "0.6.1"
+_DEFAULT_APP_VERSION = "0.6.2"
 _VERSION_FILE = Path(__file__).resolve().parents[2] / "VERSION"
 _VERSION_RE = re.compile(r"^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
 _BUILD_SHA_RE = re.compile(r"^[0-9a-fA-F]{40,64}$")

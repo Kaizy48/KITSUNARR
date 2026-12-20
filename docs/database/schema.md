@@ -91,6 +91,62 @@ Código: [core/database/models.py](../../core/database/models.py).
 | `api_key` | `Optional[str]` | `None` |
 | `status` | `str` | `'ok'` |
 
+## IndexerFeed
+
+Calendario de la consulta de últimas subidas de cada indexador (`indexer_feed`).
+`last_error` es un código cerrado, nunca un cuerpo remoto.
+
+Código: [core/database/models.py](../../core/database/models.py).
+
+| Campo | Tipo | Default y relación declarados |
+| --- | --- | --- |
+| `identifier` | `str` | `Obligatorio; primary_key=True` |
+| `interval_hours` | `int` | `FEED_DEFAULT_HOURS (8)` |
+| `highest_id` | `Optional[int]` | `None` |
+| `checked_at` | `Optional[datetime]` | `None` |
+| `next_check_at` | `Optional[datetime]` | `None` |
+| `failures` | `int` | `0` |
+| `last_error` | `Optional[str]` | `None` |
+
+Restricciones de estado/rango adicionales:
+
+- `interval_hours BETWEEN 4 AND 24` (`FEED_MIN_HOURS`, `FEED_MAX_HOURS`)
+
+## RecentUpload
+
+Últimas subidas de cada indexador (`recent_upload`), sean o no de la biblioteca.
+Independiente de `TorrentCache`: borrar una ficha no la quita de aquí ni hace que se
+recree. No participa en exportaciones.
+
+Código: [core/database/models.py](../../core/database/models.py).
+
+| Campo | Tipo | Default y relación declarados |
+| --- | --- | --- |
+| `identifier` | `str` | `Obligatorio; primary_key=True` |
+| `source_id` | `int` | `Obligatorio; primary_key=True` |
+| `guid` | `str` | `Obligatorio` |
+| `title` | `str` | `Obligatorio` |
+| `seen_at` | `datetime` | `Obligatorio` |
+| `published_at` | `Optional[datetime]` | `None` |
+| `snapshot` | `Optional[dict]` | `None; JSON` (ficha leída; None si falta leerla) |
+| `attempts` | `int` | `0` |
+| `saved` | `Optional[bool]` | `None` (sin comparar), `False` (ajena), `True` (dada de alta) |
+
+## SeriesSearch
+
+Series buscadas enteras en un indexador (`series_search`) y entregas pendientes del
+RSS. No participa en exportaciones.
+
+Código: [core/database/models.py](../../core/database/models.py).
+
+| Campo | Tipo | Default y relación declarados |
+| --- | --- | --- |
+| `identifier` | `str` | `Obligatorio; primary_key=True` |
+| `tvdb_id` | `int` | `Obligatorio; primary_key=True` |
+| `completed_at` | `Optional[datetime]` | `None` (última búsqueda completa sin cortes) |
+| `owed_seasons` | `Optional[list]` | `None; JSON` (temporadas recibidas incompletas; `[-1]` = serie entera) |
+| `owed_until` | `Optional[datetime]` | `None` |
+
 ## TorrentCache
 
 Snapshot, overrides, identidad, normalización y telemetría separados. GUID es PK. Último raspado no es fecha de publicación.
@@ -302,6 +358,24 @@ Código: [core/database/catalog_models.py](../../core/database/catalog_models.py
 Restricciones de estado/rango adicionales:
 
 - `input_revision >= 0`
+
+## SpecialRuntime
+
+Duración en minutos de cada especial S00 según Sonarr (`special_runtime`). Se llena
+al sincronizar los episodios de la serie; la usa la identificación de especiales por
+año y duración.
+
+Código: [core/database/catalog_models.py](../../core/database/catalog_models.py).
+
+| Campo | Tipo | Default y relación declarados |
+| --- | --- | --- |
+| `series_id` | `int` | `Obligatorio; primary_key=True; foreign_key='series.id'; ondelete='CASCADE'` |
+| `episode_number` | `int` | `Obligatorio; primary_key=True` |
+| `minutes` | `int` | `Obligatorio` |
+
+Restricciones de estado/rango adicionales:
+
+- `minutes > 0`
 
 ## ForumThread
 

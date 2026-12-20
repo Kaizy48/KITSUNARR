@@ -31,8 +31,8 @@ CATALOG_ERRORS = {
 # ------------------------------------------------------------
 # Divide el título literal por espacios, quitando solo el prefijo generado del
 # indexador, no el fansub incrustado ni Season/N. Cada consulta pierde la última
-# palabra hasta una. Sin red/SQL; máximo64 consultas/500caracteres. Títulos con
-# más palabras conservan la consulta completa y los63 prefijos finales; se evita
+# palabra hasta una. Sin red/SQL; máximo 64 consultas/500 caracteres. Títulos con
+# más palabras conservan la consulta completa y los 63 prefijos finales; se evita
 # trabajo ilimitado por datos remotos. No produce IDs ni recomendaciones.
 # Delega el troceado acotado a title_prefixes, compartido con comparación.
 # ------------------------------------------------------------
@@ -110,8 +110,8 @@ class SonarrCatalog:
     # ------------------------------------------------------------
     # Recibe engine del caller y factory inyectable. No abre DB/red al crear;
     # un lock serializa mutaciones por instancia sin colas implícitas ilimitadas.
-    # Guarda huellas/fechas y un índice ligero de aliases (5000IDs/5min), nunca
-    # credenciales ni respuestas HTTP completas. Lock/cola16 para GET del índice.
+    # Guarda huellas/fechas y un índice ligero de aliases (5000 IDs/5 min), nunca
+    # credenciales ni respuestas HTTP completas. Lock/cola 16 para GET del índice.
     # No persiste hipótesis al crear; lifespan descarta la caché al apagar.
     # ------------------------------------------------------------
     def __init__(self, engine, *, client_factory=SonarrClient):
@@ -273,8 +273,8 @@ class SonarrCatalog:
             return store.credentials(session)
 
     # ------------------------------------------------------------
-    # Lee índice ligero de biblioteca, máximo5000 DTOs/5min por conexión. Cola16
-    # y lock comparten un único GET; espera/red hasta15s, sin maestros ni episodios.
+    # Lee índice ligero de biblioteca, máximo 5000 DTOs/5 min por conexión. Cola 16
+    # y lock comparten un único GET; espera/red hasta 15s, sin maestros ni episodios.
     # Revalida credenciales tras red antes de sustituir caché; fallo conserva copia
     # pero no la sirve como éxito. after permite coalescer refreshes concurrentes
     # del mismo miss. Retorna candidatos, token y flag de cache hit.
@@ -318,7 +318,7 @@ class SonarrCatalog:
     # refresca una vez para detectar altas recientes sin esperar TTL. No lookup
     # ni persistencia de maestros/episodios; fuera del lock de escritura del worker.
     # Configuración/cancelación/fallos se propagan y no inventan candidatos.
-    # Plazo total15s; llamadas concurrentes no repiten refresh del mismo miss.
+    # Plazo total 15s; llamadas concurrentes no repiten refresh del mismo miss.
     # ------------------------------------------------------------
     async def query_hypothesis(self, tvdb_id):
         from services.metadata.identity import CandidateSet
@@ -344,13 +344,13 @@ class SonarrCatalog:
     # ------------------------------------------------------------
     # Obtiene candidatos SOLO del índice de biblioteca. Evalúa localmente título
     # completo/prefijos; sin lookup ni peticiones por palabra. Retorna TODOS los
-    # recomendados vigentes más los5adicionales mejor puntuados, distintos y con
+    # recomendados vigentes más los 5 adicionales mejor puntuados, distintos y con
     # evidencia>=0,5; no recomienda IDs por similitud. Excluye rechazos vigentes.
     # Aplica la compatibilidad de cifras/año incluso al recomendado y al padre S00.
     # Mantiene la edición base si el nombre sin año coincide con un homónimo.
-    # Guardas de conexión/100DTOs fallan cerrado. Sin maestros antes de confirmar.
+    # Guardas de conexión/100 DTOs fallan cerrado. Sin maestros antes de confirmar.
     # Logs por GUID muestran origen, variantes y IDs; database_call evita bloquear
-    # loop durante ranking de hasta5000series. progressive=False usa solo completo.
+    # loop durante ranking de hasta 5000 series. progressive=False usa solo completo.
     # Un padre con prefijo exacto de un especial puede completar plazas libres;
     # sigue siendo hipótesis, requiere contraste S00 y no cambia recomendaciones.
     # ------------------------------------------------------------
@@ -436,10 +436,12 @@ class SonarrCatalog:
     # Prepara maestro y episodios por ID externo sin materializar nada. Captura
     # baseline SQLite y conexión para invalidar resultados tardíos al escribir.
     # required_season y special_title prueban numeración bajo biblioteca Sonarr.
+    # special_work (año, minutos) acredita un especial cuyo título Sonarr escribe de otra
+    # forma: exige las dos evidencias y un solo episodio S00 (season_resolution.special_by_work).
     # Con expected_connection, el worker exige catálogo/episodios no vacíos.
     # ------------------------------------------------------------
     async def prepare_series(self, tvdb_id, *, episodes=True, expected_connection=None,
-                             required_season=None, special_title=None):
+                             required_season=None, special_title=None, special_work=None):
         tvdb_id = request_id(tvdb_id)
         if required_season is not None and (type(required_season) is not int or not 1 <= required_season <= 999):
             raise ValueError('Temporada de contraste inválida.')
@@ -457,8 +459,10 @@ class SonarrCatalog:
                 return None
             if special_title is not None:
                 from services.metadata.specials import matching_specials
-                if not matching_specials(special_title, [item.series.title, *item.series.aliases],
-                        [ep.model_dump() for ep in batch or ()]):
+                from services.metadata.season_resolution import special_by_work
+                rows = [ep.model_dump() for ep in batch or ()]
+                if (not matching_specials(special_title, [item.series.title, *item.series.aliases], rows)
+                        and (not special_work or None in special_work or special_by_work(special_work, rows) is None)):
                     return None
             return store.StagedSeries(item, batch, baseline.get(tvdb_id), token)
 
@@ -493,7 +497,7 @@ class SonarrCatalog:
                     poster=series.poster_url, sonarr_id=series.sonarr_series_id)
 
     # ------------------------------------------------------------
-    # Conserva hasta128 tarjetas de lookup/preview en RAM cinco minutos,
+    # Conserva hasta 128 tarjetas de lookup/preview en RAM cinco minutos,
     # aisladas por conexión. Solo dato necesario para proxy/resultado.
     # ------------------------------------------------------------
     def _remember_card(self, item, connection):
@@ -606,7 +610,7 @@ class SonarrCatalog:
     # Episodios solo biblioteca: GET ficha antes/después acredita pertenencia,
     # incluso ante lista vacía. Fallo conserva copia y devuelve stale+error seguro;
     # no confunde caché vieja con éxito remoto ni error con ausencia confirmada.
-    # require_linked sirve a futuros callers automáticos: revalida vínculo antes
+    # require_linked (False por defecto) exige fichas vinculadas: revalida vínculo antes
     # y después de red sin asignar ni modificar decisiones de torrents.
     # Actualización de episodios despierta fase local después del commit.
     # ------------------------------------------------------------

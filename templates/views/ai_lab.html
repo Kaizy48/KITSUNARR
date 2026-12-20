@@ -115,6 +115,6 @@
 {% endblock %}
 
 {% block extra_js %}
-<script src="{{ url_for('static', path='js/core/modals.js') }}"></script>
-<script src="{{ url_for('static', path='js/views/ai_lab.js') }}"></script>
+<script src="{{ url_for('static', path='js/core/modals.js') }}?v={{ asset_version('js/core/modals.js') }}"></script>
+<script src="{{ url_for('static', path='js/views/ai_lab.js') }}?v={{ asset_version('js/views/ai_lab.js') }}"></script>
 {% endblock %}

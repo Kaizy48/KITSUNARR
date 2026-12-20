@@ -9,7 +9,7 @@ STATIC_DIR = Path(__file__).resolve().parents[2] / 'static'
 
 # ------------------------------------------------------------
 # Resume un CSS/JS local. mtime_ns/size forman la clave para invalidar la lectura;
-# solo se conservan128huellas pequeñas, nunca binarios ni descriptores abiertos.
+# solo se conservan 128 huellas pequeñas, nunca binarios ni descriptores abiertos.
 # Errores de lectura se propagan para detectar un asset ausente al renderizar.
 # ------------------------------------------------------------
 @lru_cache(maxsize=128)

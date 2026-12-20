@@ -113,7 +113,7 @@ async def get_preview_artwork(request: Request, tvdb_id: int = ApiPath(..., ge=1
 # Arte de maestro neutral por ID externo estable y temporada opcional. -1
 # significa general, 0 especiales, años Int32 válidos. Sin lookup/autoalta;
 # identidad no acreditada cae al logo, no al cliente legacy TheTVDB. No acepta
-# referencias de proveedores futuros ni URLs arbitrarias.
+# referencias de otros proveedores ni URLs arbitrarias.
 # ------------------------------------------------------------
 @router.get('/series/{tvdb_id}/{kind}')
 async def get_series_artwork(request: Request, kind: Literal['poster', 'banner'],

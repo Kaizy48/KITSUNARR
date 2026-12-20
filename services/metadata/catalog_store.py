@@ -11,7 +11,8 @@ from sqlmodel import select
 from core.app.catalog_io import catalog_session
 from core.app.encrypt import decrypt_secret
 from core.database.catalog import add_catalog_record
-from core.database.models import Episode, Season, Series, SeriesSeasonAlias, SystemConfig, TorrentCache
+from core.database.models import (Episode, Season, Series, SeriesSeasonAlias, SpecialRuntime, SystemConfig,
+                                  TorrentCache)
 from services.arr.sonarr_client import normalize_sonarr_url, validate_api_key, SonarrError
 from services.arr.sonarr_contracts import SonarrEpisode, SonarrSeries
 from services.metadata.contracts import EpisodeBatch, SeriesData
@@ -71,7 +72,7 @@ def read_catalog(engine, tvdb_id=None, *, offset=0, limit=100, episodes=False):
 # ------------------------------------------------------------
 # Biblioteca WebUI: página y total consistentes en lectura local, título/alias/ID
 # filtrados con parámetros y comodines escapados. No hace red ni importa series;
-# proyecta solo metadatos ligeros, sin URLs remotas ni credenciales. Máximo200.
+# proyecta solo metadatos ligeros, sin URLs remotas ni credenciales. Máximo 200.
 # Una tarjeta por maestro acreditado con vínculo listo. Dos agregados acotados
 # por página añaden temporadas/vínculos sin N+1 ni datos sensibles.
 # ------------------------------------------------------------
@@ -194,6 +195,28 @@ def store_staged_series(session, staged, *, invalidate_catalog=False):
 
 
 # ------------------------------------------------------------
+# Añade a los episodios de una serie, ya copiados como diccionarios, la duración guardada de
+# sus especiales en la clave `runtime` (None si falta). Devuelve la misma lista. Solo lectura
+# en la sesión del caller. La usan: identity_store.normalized_decision y
+# forum_resolution.catalog_evidence.
+# ------------------------------------------------------------
+def with_special_minutes(session, series_id, episodes):
+    minutes = special_minutes(session, series_id)
+    for row in episodes:
+        row['runtime'] = minutes.get(row['episode_number']) if row['season_number'] == 0 else None
+    return episodes
+
+
+# ------------------------------------------------------------
+# Minutos guardados de los especiales de una serie por número de episodio S00. Solo lectura.
+# La usan: with_special_minutes y replace_episodes.
+# ------------------------------------------------------------
+def special_minutes(session, series_id):
+    return dict(session.exec(select(SpecialRuntime.episode_number, SpecialRuntime.minutes)
+                             .where(SpecialRuntime.series_id == series_id)).all())
+
+
+# ------------------------------------------------------------
 # Reemplaza episodios de una única serie solo con staging completo validado por
 # de cliente y EpisodeBatch. Asegura temporadas (incluye S00); DELETE/inserts/timestamp
 # comparten transacción. Colisión de IDs/SQL revierte todo en catalog_session.
@@ -201,6 +224,8 @@ def store_staged_series(session, staged, *, invalidate_catalog=False):
 # Marca normalización automática pendiente tras cambiar su catálogo, sin tocar
 # identidad/manuales: el worker consume esa señal una vez, usando episodios locales.
 # Datos idénticos (independiente de timestamp de sync) no reabren normalización.
+# La duración de los especiales se sustituye en la misma transacción (SpecialRuntime) y
+# también cuenta como cambio de catálogo.
 # ------------------------------------------------------------
 def replace_episodes(session, row, remote_episodes):
     batch = EpisodeBatch(series_id=row.id, episodes=[item.to_local(row.id) for item in remote_episodes])
@@ -216,13 +241,18 @@ def replace_episodes(session, row, remote_episodes):
         # ------------------------------------------------------------
         lambda entry: (entry.season_number, entry.episode_number)
     ))]
-    changed = prior != incoming
+    minutes = {item.episode_number: item.runtime for item in remote_episodes
+               if item.season_number == 0 and item.runtime is not None}
+    changed = prior != incoming or minutes != special_minutes(session, row.id)
     for number in {item.season_number for item in batch.episodes}:
         if session.get(Season, (row.id, number)) is None:
             session.add(Season(series_id=row.id, season_number=number))
     session.flush()
     session.execute(delete(Episode).where(Episode.series_id == row.id))
     session.add_all([Episode(**item.model_dump()) for item in batch.episodes])
+    session.execute(delete(SpecialRuntime).where(SpecialRuntime.series_id == row.id))
+    session.add_all([SpecialRuntime(series_id=row.id, episode_number=number, minutes=value)
+                     for number, value in minutes.items()])
     session.flush()
     row.episodes_synced_at = datetime.now(timezone.utc).replace(tzinfo=None)
     session.add(row)

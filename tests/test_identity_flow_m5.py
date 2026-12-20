@@ -73,6 +73,18 @@ class IdentityFlowTests(unittest.IsolatedAsyncioTestCase):
         with Session(self.engine) as session:
             return session.get(TorrentCache, guid).model_dump()
 
+    # ------------------------------------------------------------
+    # recognize identifica una ficha sin guardar con las reglas del worker y no
+    # escribe maestros; un título ajeno a la biblioteca devuelve None.
+    # ------------------------------------------------------------
+    async def test_recognize_does_not_write(self):
+        from types import SimpleNamespace
+        for title, expected in (('Anime', remote_series().series.tvdb_id), ('Otra obra distinta', None)):
+            snapshot = SimpleNamespace(guid='n', title=title, fansub=None, description='', files_json=None, forum_title=None)
+            self.assertEqual(await self.runner.recognize(snapshot), expected)
+        with Session(self.engine) as session:
+            self.assertEqual(session.exec(select(Series)).all(), [])
+
     # Descubrimiento conserva cinco adicionales de biblioteca, pero cero maestros.
     # Query por ID tampoco materializa maestros antes de confirmar episodios.
     async def test_discovery_and_query_do_not_create_metadata(self):

@@ -1,4 +1,4 @@
-"""Título original del foro como nombre alternativo y caché persistente de hilos."""
+"""Título original, archivos por torrent y caché persistente de los hilos del foro."""
 
 from datetime import datetime, timedelta
 import json
@@ -22,7 +22,8 @@ from services.metadata.identity_store import forum_original_title
 POST = ('<html><title>Serie traducida ‹ Foro</title><div class="post_body">'
         '<div class="portada"><img src="https://galeria.unionfansub.com/p.jpg"></div>'
         '<a href="https://torrent.unionfansub.com/details.php?id=7">t</a>'
-        '<div><strong>Título original: </strong>Obra Original 2nd Season</div></div></html>')
+        '<div><strong>Título original: </strong>Obra Original 2nd Season</div>'
+        '<table id="filelist"><tr><td>A.mkv</td><td>1 GB</td></tr></table></div></html>')
 URL = 'https://foro.unionfansub.com/showthread.php?tid=55'
 
 
@@ -89,6 +90,110 @@ class ForumThreadCacheTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(poster, again)
         self.assertEqual(first['original_title'], second['original_title'])
         self.assertEqual(second['torrent_ids'], [7])
+        self.assertEqual(second['files'], {'7': [{'path': 'A.mkv', 'size_bytes': 1024 ** 3}]})
+
+
+MULTI = ('<div class="post_body">'
+         '<a href="https://torrent.unionfansub.com/details.php?id=7">Serie - Parte 1</a>'
+         '<a href="https://torrent.unionfansub.com/details.php?id=8">Serie - Parte 2</a>'
+         '<table id="filelist" class="multifile"><tr><th colspan="2">Serie - Parte 1</th></tr>'
+         '<tr><td>Serie 01.mkv</td><td>1.005,77 MB</td></tr><tr><td>Serie 02.mkv</td><td>700 MB</td></tr>'
+         '<tr><th colspan="2">Serie - Parte 2</th></tr><tr><td>Serie&nbsp;03.mkv</td><td>1,50 GB</td></tr></table>'
+         '</div><div class="post_body"><table id="filelist"><tr><td>Ajeno.mkv</td><td>1 GB</td></tr></table></div>')
+
+
+class ForumFileListTests(unittest.IsolatedAsyncioTestCase):
+    # ------------------------------------------------------------
+    # Indexador sin red ni DB; cada prueba aporta su HTML sintético.
+    # ------------------------------------------------------------
+    def setUp(self):
+        self.indexer = UnionFansubIndexer()
+
+    # ------------------------------------------------------------
+    # Analiza un HTML sintético con _parse_forum_file_lists y devuelve las rutas
+    # por torrent. Auxiliar puro de esta clase.
+    # ------------------------------------------------------------
+    def paths(self, html):
+        lists = self.indexer._parse_forum_file_lists(BeautifulSoup(html, 'lxml'), URL)
+        return {key: [item['path'] for item in items] for key, items in lists.items()}
+
+    # ------------------------------------------------------------
+    # Cada torrent recibe solo los archivos bajo su cabecera, y las respuestas
+    # del hilo no aportan ninguno. Los espacios duros del nombre se normalizan.
+    # ------------------------------------------------------------
+    def test_files_are_split_by_torrent(self):
+        self.assertEqual(self.paths(MULTI), {'7': ['Serie 01.mkv', 'Serie 02.mkv'], '8': ['Serie 03.mkv']})
+
+    # ------------------------------------------------------------
+    # Con un solo torrent la tabla es suya aunque no tenga cabecera.
+    # ------------------------------------------------------------
+    def test_single_torrent_owns_the_table(self):
+        html = ('<div class="post_body"><a href="https://torrent.unionfansub.com/details.php?id=7">t</a>'
+                '<table id="filelist"><tr><td>A.mkv</td><td>1 GB</td></tr></table></div>')
+        self.assertEqual(self.paths(html), {'7': ['A.mkv']})
+
+    # ------------------------------------------------------------
+    # Nombres iguales, cabeceras repetidas, cabecera desconocida o ausencia de
+    # tabla no asignan archivos a nadie.
+    # ------------------------------------------------------------
+    def test_ambiguous_groups_are_not_assigned(self):
+        self.assertEqual(self.paths(MULTI.replace('Parte 2', 'Parte 1')), {})
+        self.assertEqual(self.paths(MULTI.replace('<th colspan="2">Serie - Parte 2', '<th colspan="2">Serie - Parte 1')), {})
+        self.assertEqual(self.paths(MULTI.replace('<th colspan="2">Serie - Parte 2', '<th colspan="2">Otra')),
+                         {'7': ['Serie 01.mkv', 'Serie 02.mkv']})
+        self.assertEqual(self.paths(MULTI.replace('id="filelist"', 'id="otra"')), {})
+
+    # ------------------------------------------------------------
+    # La lista del hilo solo vale si su recuento es el que anuncia la ficha y
+    # el dato guardado es válido.
+    # ------------------------------------------------------------
+    def test_forum_files_need_the_announced_count(self):
+        listed = [dict(path='A.mkv', size_bytes=1), dict(path='B.mkv', size_bytes=None)]
+        self.assertEqual([e.path for e in self.indexer._forum_file_entries(listed, 2)], ['A.mkv', 'B.mkv'])
+        for value, expected in ((listed, 3), (listed, None), (None, 2), ([], 0), ([{'path': ''}], 1), (['x'], 1)):
+            self.assertIsNone(self.indexer._forum_file_entries(value, expected))
+
+    # ------------------------------------------------------------
+    # Separador de miles y decimal en las dos convenciones, sin cambiar la
+    # lectura de un separador único.
+    # ------------------------------------------------------------
+    def test_sizes_with_thousands_separator(self):
+        size = self.indexer._parse_size_to_bytes
+        self.assertEqual(size('1.005,77 MB'), int(1005.77 * 1024 ** 2))
+        self.assertEqual(size('1,005.77 MB'), size('1.005,77 MB'))
+        self.assertEqual(size('1.234.567 B'), 1234567)
+        self.assertEqual(size('1,50 GB'), int(1.5 * 1024 ** 3))
+        self.assertEqual(size('1.50 GB'), size('1,50 GB'))
+
+    # ------------------------------------------------------------
+    # Con la lista en el hilo no se pide filelist.php, y la ficha no duplica esa
+    # lista en sus metadatos del foro. Si el recuento no cuadra, se pide.
+    # ------------------------------------------------------------
+    async def test_filelist_is_only_a_fallback(self):
+        snapshot = self.indexer._parse_ficha_snapshot(
+            (Path(__file__).parent / 'fixtures/unionfansub/details_valid.html').read_text(encoding='utf-8'), '12345')
+        ajax = (Path(__file__).parent / 'fixtures/unionfansub/filelist_ajax.html').read_text(encoding='utf-8')
+
+        for count, requests in ((12, 0), (11, 1)):
+            files = [dict(path=f'E{number}.mkv', size_bytes=1) for number in range(count)]
+
+            # --------------------------------------------------------
+            # Sustituye get_poster: entrega una observación verificada con los
+            # archivos de esta vuelta y una portada fija, sin red.
+            # --------------------------------------------------------
+            async def poster(*args, observation, **kwargs):
+                observation.update(version=1, verified=True, url=URL, relations=[], torrent_ids=[12345],
+                                   files={'12345': files})
+                return 'https://galeria.unionfansub.com/p.jpg'
+
+            response = httpx.Response(200, text=ajax, request=httpx.Request('GET', 'https://torrent.unionfansub.com/filelist.php'))
+            with patch.object(self.indexer, 'get_poster', new=poster), \
+                    patch.object(self.indexer, '_tracker_get', new=AsyncMock(return_value=response)) as get:
+                result = await self.indexer._complete_optional_snapshot_resources(snapshot, 'c', object())
+            self.assertEqual(get.await_count, requests)
+            self.assertEqual(len(result.file_entries), 12)
+            self.assertIn('file_entries', result.observed_fields)
+            self.assertNotIn('files', result.tracker_metadata['forum'])
 
 
 class AlternateNameIdentityTests(unittest.IsolatedAsyncioTestCase):

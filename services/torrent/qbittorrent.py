@@ -9,6 +9,15 @@ import httpx
 from core.app.logger import logger
 
 
+# Estados en los que qBittorrent anuncia el torrent al tracker.
+RUNNING_STATES = frozenset({
+    "metaDL", "forcedMetaDL", "downloading", "stalledDL", "forcedDL",
+    "uploading", "stalledUP", "forcedUP",
+})
+# Estado de un tracker en la WebAPI: 2 funciona; desde 4, distintas clases de fallo.
+TRACKER_WORKING, TRACKER_FAILING = 2, 4
+
+
 class QBittorrentError(RuntimeError):
     """Error base seguro de lectura y alta explícita con qBittorrent."""
 
@@ -438,6 +447,63 @@ async def get_torrent_telemetry(
         "name": torrent.get("name"),
         "size": torrent.get("size", 0),
     }
+
+
+# ------------------------------------------------------------
+# Mensaje de un tracker apto para mostrarse: en una línea, sin enlaces ni claves largas
+# (la URL de anuncio identifica al usuario) y con longitud acotada. Pura; la usa
+# get_tracker_failure.
+# ------------------------------------------------------------
+def _safe_tracker_message(value) -> str:
+    text = re.sub(r"\w+://\S+", "[enlace oculto]", " ".join(str(value or "").split()))
+    return re.sub(r"\w{32,}", "[clave oculta]", text)[:200]
+
+
+# ------------------------------------------------------------
+# Comprueba si un torrent en marcha se ha quedado sin tracker. Recibe credenciales, hash
+# válido y estado del cliente; devuelve None si no hay fallo o el mensaje del tracker, que
+# puede ser ''. Hay fallo cuando ninguno funciona y alguno falla; no cuentan DHT, PeX y
+# LSD (nivel negativo) ni los que se están actualizando, y el texto nunca decide. Parado o
+# en cola no consulta nada. Propaga errores qB tipados. Depende de _authenticated_get; la
+# usa el endpoint de telemetría.
+# ------------------------------------------------------------
+async def get_tracker_failure(
+    url: str,
+    username: str,
+    password: str,
+    info_hash: str,
+    client_status: str,
+) -> str | None:
+    if client_status not in RUNNING_STATES:
+        return None
+    response = await _authenticated_get(
+        url,
+        username,
+        password,
+        "/api/v2/torrents/trackers",
+        params={"hash": info_hash},
+    )
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise QBittorrentResponseError("qBittorrent devolvió JSON inválido.") from exc
+    if not isinstance(payload, list):
+        raise QBittorrentResponseError("qBittorrent devolvió una lista de trackers inválida.")
+
+    failing = []
+    for tracker in payload:
+        if not isinstance(tracker, dict) or str(tracker.get("url") or "").startswith("** ["):
+            continue
+        status, tier = tracker.get("status"), tracker.get("tier")
+        if not isinstance(status, int) or isinstance(tier, int) and tier < 0:
+            continue
+        if status == TRACKER_WORKING:
+            return None
+        if status >= TRACKER_FAILING and tracker.get("updating") is not True:
+            failing.append(_safe_tracker_message(tracker.get("msg")))
+    if not failing:
+        return None
+    return next(filter(None, failing), "")
 
 
 # ------------------------------------------------------------

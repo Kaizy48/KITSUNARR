@@ -43,13 +43,15 @@ class SonarrEpisode(MetadataContract):
     overview: str | None = Field(default=None, max_length=50000)
     air_date: date | None = None
     finale_type: FinaleType | None = None
+    # Minutos; solo se guarda la de los especiales (SpecialRuntime).
+    runtime: PositiveId | None = None
 
     # ------------------------------------------------------------
     # Remapea episodio al ID LOCAL resuelto por el catálogo; no escribe ni interpreta
-    # idioma. EpisodeData revalida datos y propaga ValidationError al caller.
+    # idioma. La duración no viaja: no es columna de Episode. EpisodeData revalida datos y propaga ValidationError al caller.
     # ------------------------------------------------------------
     def to_local(self, series_id: int) -> EpisodeData:
-        return EpisodeData(series_id=series_id, **self.model_dump(exclude={"sonarr_series_id"}))
+        return EpisodeData(series_id=series_id, **self.model_dump(exclude={"sonarr_series_id", "runtime"}))
 
 
 # ------------------------------------------------------------
@@ -179,10 +181,19 @@ def parse_series(row: dict, *, library: bool, validate_url) -> SonarrSeries:
 
 
 # ------------------------------------------------------------
+# Duración en minutos de un episodio de Sonarr, o None si falta, es 0 (Sonarr no la sabe) o
+# no es creíble. Nunca falla: un dato descriptivo no invalida el catálogo. Pura.
+# La usa: parse_episodes.
+# ------------------------------------------------------------
+def runtime(value):
+    return value if type(value) is int and 0 < value <= 1000 else None
+
+
+# ------------------------------------------------------------
 # Proyecta y valida dataset de episodios del ID Sonarr solicitado, sin SQL/red.
 # Un registro inválido/ajeno/duplicado aborta todo, nunca entrega una lista parcial.
 # Conserva NULL y S00/numeración cero; el campo tvdbId es ID del EPISODIO.
-# Usa: integer, optional_id, objects, calendar_date, finale_type.
+# Usa: integer, optional_id, objects, calendar_date, finale_type, runtime.
 # ------------------------------------------------------------
 def parse_episodes(rows: list, sonarr_series_id: int) -> list[SonarrEpisode]:
     result, numbers, identifiers, external = [], set(), set(), set()
@@ -197,7 +208,7 @@ def parse_episodes(rows: list, sonarr_series_id: int) -> list[SonarrEpisode]:
             scene_season_number=row.get("sceneSeasonNumber"), scene_episode_number=row.get("sceneEpisodeNumber"),
             scene_absolute_number=row.get("sceneAbsoluteEpisodeNumber"), title=row.get("title"),
             overview=row.get("overview"), air_date=calendar_date(row.get("airDate")),
-            finale_type=finale_type(row.get("finaleType")),
+            finale_type=finale_type(row.get("finaleType")), runtime=runtime(row.get("runtime")),
         )
         key = (item.season_number, item.episode_number)
         if key in numbers or item.sonarr_episode_id in identifiers or (item.tvdb_episode_id is not None and item.tvdb_episode_id in external):

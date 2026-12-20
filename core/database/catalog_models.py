@@ -112,6 +112,19 @@ class Episode(SQLModel, table=True):
     finale_type: str | None = None
 
 
+# ------------------------------------------------------------
+# Duración en minutos que Sonarr da a cada especial (S00). Tabla propia para no cambiar
+# la de episodios: se llena sola en la siguiente sincronización de la serie. La escribe
+# catalog_store.replace_episodes y la lee catalog_store.special_minutes.
+# ------------------------------------------------------------
+class SpecialRuntime(SQLModel, table=True):
+    __tablename__ = "special_runtime"
+    __table_args__ = (CheckConstraint("minutes > 0", name="ck_special_runtime"),)
+    series_id: int = Field(primary_key=True, foreign_key="series.id", ondelete="CASCADE")
+    episode_number: int = Field(primary_key=True)
+    minutes: int
+
+
 class TorrentCandidatePool(SQLModel, table=True):
     """Hipótesis de Sonarr sin maestros, episodios ni vínculo de identidad."""
     __tablename__ = "torrent_candidate_pool"

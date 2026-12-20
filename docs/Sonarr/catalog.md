@@ -20,7 +20,8 @@ El esquema acepta numeración por año de Sonarr; una base anterior con constrai
 más restrictivos no se actualiza con create_all. Los episodios guardan además la
 marca `finaleType` de Sonarr (`finale_type`), que delimita las partes de cada
 temporada. Las versiones 0.6.0 y 0.6.1 requieren base
-nueva: [esquema e integridad](../database/README.md).
+nueva; la 0.6.2 se actualiza sobre la 0.6.1 y guarda además la duración de los
+especiales (`special_runtime`): [esquema e integridad](../database/README.md).
 
 ## Código
 

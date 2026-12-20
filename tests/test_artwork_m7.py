@@ -128,6 +128,22 @@ class ImageTransportTests(unittest.IsolatedAsyncioTestCase):
                     'https://u:p@foro.unionfansub.com/a.png', 'https://foro.unionfansub.com/a.png?apikey=secret'):
             self.assertIsNone(tracker_url(url))
 
+    # ------------------------------------------------------------
+    # Un nombre con llaves sigue siendo válido tras validarlo dos veces, como hacen el
+    # plan y la descarga, y se pide codificado. Transporte simulado, sin red.
+    # ------------------------------------------------------------
+    async def test_tracker_name_with_braces(self):
+        requested = []
+        # ------------------------------------------------------------
+        # Anota la ruta pedida y devuelve una imagen válida.
+        # ------------------------------------------------------------
+        def respond(request):
+            requested.append(request.url.raw_path)
+            return httpx.Response(200, headers={'Content-Type': 'image/png'}, stream=Stream(PNG.content))
+        url = tracker_url('https://galeria.unionfansub.com/img/a_{1}.png')
+        self.assertIsNotNone(await fetch_tracker_image(url, transport=httpx.MockTransport(respond)))
+        self.assertEqual(requested, [b'/img/a_%7B1%7D.png'])
+
 
 class CacheTests(unittest.IsolatedAsyncioTestCase):
     # ------------------------------------------------------------

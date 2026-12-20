@@ -35,6 +35,7 @@ def valid_image(image):
 # ------------------------------------------------------------
 # Admite únicamente HTTPS tracker exacto sin userinfo/puerto/query/controles.
 # Query se rechaza deliberadamente: este resolvedor no es un proxy arbitrario.
+# Devuelve la misma URL, sin codificarla, para que se pueda validar más de una vez.
 # No hace DNS; hosts allowlisted son frontera de confianza del proveedor.
 # ------------------------------------------------------------
 def tracker_url(value):
@@ -44,7 +45,8 @@ def tracker_url(value):
         parts = urlsplit(value)
         if parts.scheme != 'https' or parts.hostname not in TRACKER_HOSTS or parts.username is not None or parts.password is not None or parts.port is not None:
             return None
-        return str(httpx.URL(value))
+        httpx.URL(value)
+        return value
     except (ValueError, httpx.InvalidURL):
         return None
 
@@ -52,7 +54,7 @@ def tracker_url(value):
 # ------------------------------------------------------------
 # Descarga una imagen tracker desde referencia validada, máximo tres redirects
 # al MISMO host y 12 MiB raw; no TVDB directo ni cookies a otros orígenes.
-# Referer fijo mantiene compatibilidad del tracker sin revelar ruta del usuario;
+# No envía Referer: el host de imágenes no lo necesita;
 # cookie inválida se omite. Cliente/stream cierran en error/cancelación. Image o None
 # ante fallo esperado; errores nunca incluyen URL/cookie/cuerpo remoto.
 # ------------------------------------------------------------
@@ -67,7 +69,7 @@ async def fetch_tracker_image(url, cookie='', *, transport=None):
                 trust_env=False, transport=transport) as client:
             for _ in range(4):
                 client.cookies.clear()
-                headers = {'Accept-Encoding': 'identity', 'Referer': 'https://foro.unionfansub.com/'}
+                headers = {'Accept-Encoding': 'identity'}
                 if cookie and original_host != 'static.unionfansub.com' and '\r' not in cookie and '\n' not in cookie:
                     headers['Cookie'] = cookie
                 async with client.stream('GET', current, headers=headers) as response:

@@ -127,6 +127,33 @@
              */
             item => item.severity === 'error') ? 'error' : data.notices.length ? 'warning' : 'ok', summary.textContent);
     }
+    /* Resumen de la consulta de últimas subidas de un indexador: intervalo, última y
+       próxima consulta, y el fallo si lo hubo. Texto plano con fechas locales. Lo usan
+       el indicador de la cabecera y la página de últimas subidas. */
+    function feedText(feed) {
+        const failure = {unavailable: 'El tracker no respondió', failed: 'La última consulta falló'}[feed.error];
+        return [failure, `Consulta cada ${feed.interval_hours} h`,
+            feed.checked_at ? `última: ${date(feed.checked_at)}` : 'primera consulta pendiente',
+            feed.next_check_at ? `próxima: ${date(feed.next_check_at)}` : ''].filter(Boolean).join(' · ');
+    }
+    /* Indicador RSS de la cabecera: verde con la última consulta correcta, naranja si
+       falló y gris sin indexador o sin primera consulta. Recibe los estados de read_health.
+       Solo cambia atributos; la usa refresh. */
+    function rss(feeds) {
+        const item = document.getElementById('rss_indicator');
+        if (!item) return;
+        const failed = feeds.some(
+            /* Comprueba si la última consulta del indexador falló. */
+            feed => feed.error);
+        const ready = feeds.length > 0 && feeds.every(
+            /* Comprueba si el indexador ya tiene una consulta correcta. */
+            feed => feed.checked_at);
+        item.dataset.severity = failed ? 'warning' : ready ? 'ok' : 'idle';
+        item.title = feeds.map(
+            /* Convierte el estado de cada indexador en una línea. */
+            feed => `RSS de ${feed.name} · ${feedText(feed)}`).join('\n') || 'RSS: no hay indexadores activos';
+        item.setAttribute('aria-label', item.title);
+    }
     /* Semáforo siempre visible: rojo esencial, naranja aviso/error de lectura,
        verde sin avisos. Texto accesible evita comunicar estado solo por color. */
     function indicator(severity, label) {
@@ -163,7 +190,7 @@
             if (response.status === 401) { summary.textContent = 'Estado no disponible · sesión caducada'; indicator('warning', summary.textContent); return; }
             if (!response.ok) throw new Error();
             const data = await response.json();
-            render(data); lastRead = Date.now();
+            render(data); rss(data.recent_feeds || []); lastRead = Date.now();
             const button = document.getElementById('health_refresh');
             button.disabled = Boolean(data.checks_running);
             button.textContent = data.checks_running ? 'Comprobando conexiones…' : 'Actualizar estado';
@@ -181,7 +208,7 @@
         }
         finally { clearTimeout(timer); controller = null; }
     }
-    window.KitsunarrUI = {request, date, provenance, state, source};
+    window.KitsunarrUI = {request, date, provenance, state, source, feedText};
     window.KitsunarrHealth = {refresh};
     window.addEventListener('pagehide',
         /*

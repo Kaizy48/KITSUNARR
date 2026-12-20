@@ -469,6 +469,7 @@ class UnionFansubHTTPContractTests(unittest.IsolatedAsyncioTestCase):
         def handler(request: httpx.Request) -> httpx.Response:
             requested_paths.append(request.url.path)
             if request.url.path.endswith("/details.php"):
+                self.assertEqual(dict(request.url.params), {"id": "12345"})
                 return httpx.Response(200, text=details_html)
             if request.url.path.endswith("/filelist.php"):
                 return httpx.Response(200, text=filelist_html)
@@ -493,8 +494,8 @@ class UnionFansubHTTPContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(payload)
         self.assertEqual(requested_paths, [
             "/details.php",
-            "/filelist.php",
             "/showthread.php",
+            "/filelist.php",
         ])
         self.assertEqual(payload["size_bytes"], 5_209_240_670)
         self.assertEqual(len(payload["file_entries"]), 12)
@@ -687,9 +688,27 @@ class UnionFansubHTTPContractTests(unittest.IsolatedAsyncioTestCase):
         fake_client.aclose.assert_awaited_once()
         self.assertEqual(requested_paths, [
             "/details.php",
-            "/filelist.php",
             "/showthread.php",
+            "/filelist.php",
         ])
+
+    # ------------------------------------------------------------
+    # Comprueba que una fila del listado pierde «hit» y conserva «id» en la URL
+    # de la ficha. Construye HTML mínimo en memoria y devuelve None; no hace
+    # red/DB. Falla por asserts y depende de UnionFansubIndexer._parse_search_rows.
+    # ------------------------------------------------------------
+    def test_search_row_url_does_not_count_a_visit(self) -> None:
+        cells = "<td></td>" * 9
+        html = (
+            '<table class="tlist"><tr><th></th></tr><tr><td><a href="browse.php?cat=1"></a></td>'
+            '<td><a href="details.php?id=12345&amp;hit=1"><b class="name">Serie</b></a></td>'
+            f"{cells}</tr></table>"
+        )
+        rows = UnionFansubIndexer()._parse_search_rows(html)
+        self.assertEqual(
+            [row["details_url"] for row in rows],
+            ["https://torrent.unionfansub.com/details.php?id=12345"],
+        )
 
 
 if __name__ == "__main__":
